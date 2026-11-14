@@ -67,7 +67,8 @@ def initialize(db, security, args):
         return
     username = args.admin_username or input('管理员用户名：').strip()
     if args.password_stdin:
-        password = sys.stdin.readline().rstrip('\r\n')
+        # Windows PowerShell 管道会在开头带 BOM，去掉以免密码与输入不一致。
+        password = sys.stdin.readline().lstrip('﻿').rstrip('\r\n')
     else:
         password = getpass.getpass('管理员密码：')
         if password != getpass.getpass('再次输入密码：'):

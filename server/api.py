@@ -10,6 +10,14 @@ from .admin_api import AdminAPI, pagination
 from .db import Database, now
 from .documents import Documents, fail
 from .ocr_client import ServiceError
+
+
+def read_version():
+    # 打包遗漏 VERSION 时不应让健康检查报 500。
+    try:
+        return (Path(__file__).resolve().parent.parent / 'VERSION').read_text(encoding='utf-8').strip()
+    except OSError:
+        return 'unknown'
 from .ocr_client import validate_page
 from .queue_worker import QueueWorker
 from .retention import Retention
@@ -64,7 +72,7 @@ class Application:
         parts = parsed.path.strip('/').split('/')[1:]
         query = {k: v[-1] for k, v in parse_qs(parsed.query).items()}
         if method in ('GET', 'HEAD') and parts == ['health']:
-            return dict(ok=True, version=(Path(__file__).resolve().parent.parent / 'VERSION').read_text(encoding='utf-8').strip(),
+            return dict(ok=True, version=read_version(),
                         mode='mock' if self.config.mock else 'live'), None, None
         if method == 'POST' and parts == ['auth', 'login']:
             if not isinstance(data.get('username'), str) or not isinstance(data.get('password'), str):

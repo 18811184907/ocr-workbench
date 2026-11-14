@@ -20,7 +20,7 @@ Remove-Item -Recurse -Force (Join-Path $stage 'server\tests')
 Copy-Item -Recurse (Join-Path $root 'web') $stage
 Remove-Item -Recurse -Force (Join-Path $stage 'web\tests')
 Copy-Item (Join-Path $root 'start.cmd'), (Join-Path $root 'start-mock.cmd'), `
-          (Join-Path $root 'config.example.json'), (Join-Path $root 'README.md') $stage
+          (Join-Path $root 'config.example.json'), (Join-Path $root 'README.md'), (Join-Path $root 'VERSION') $stage
 Get-ChildItem $stage -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force
 
 if (Test-Path $zip) { Remove-Item -Force $zip }
