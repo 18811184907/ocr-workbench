@@ -1,6 +1,7 @@
 """Image validation and OpenAI-compatible OCR transport."""
 import base64
 import binascii
+import http.client
 import json
 import random
 import re
@@ -42,6 +43,8 @@ def validate_page(data, config):
     mime, encoded = match.groups()
     if mime not in ('image/png', 'image/jpeg', 'image/webp'):
         raise ServiceError('UNSUPPORTED_TYPE', '不支持的图片类型', 415)
+    if len(encoded) * 3 // 4 - min(2, len(encoded) - len(encoded.rstrip('='))) > config.max_image_bytes:
+        raise ServiceError('TOO_LARGE', '图片超过大小限制', 413)
     try:
         raw = base64.b64decode(encoded, validate=True)
     except (ValueError, binascii.Error) as exc:
@@ -75,28 +78,41 @@ def recognize(data, size, config, mock=False):
     if config.api_key:
         headers['Authorization'] = 'Bearer ' + config.api_key
     request = Request(config.api_url, data=json.dumps(payload).encode('utf-8'), headers=headers)
+    del payload
+    data.pop('image', None)
     opener = build_opener(NoRedirect())
     for attempt in range(config.upstream_retries + 1):
+        response_received = False
         try:
             with opener.open(request, timeout=config.timeout_seconds) as response:
+                response_received = True
                 body = response.read()
             break
         except HTTPError as exc:
             if exc.code in (502, 503, 504) and attempt < config.upstream_retries:
                 exc.close()
+                time.sleep(1)
                 continue
-            with exc:
-                detail = exc.read(65536).decode('utf-8', errors='replace')
+            try:
+                with exc:
+                    detail = exc.read(65536).decode('utf-8', errors='replace')
+            except http.client.HTTPException as read_error:
+                raise ServiceError('UPSTREAM_BAD_RESPONSE', '模型响应不完整', 502, True) from read_error
             if config.api_key:
                 detail = detail.replace(config.api_key, '***')
             raise ServiceError('UPSTREAM_HTTP', '模型服务 HTTP {}: {}'.format(exc.code, detail[:300]),
                                502, exc.code >= 500 or exc.code == 429) from exc
+        except http.client.HTTPException as exc:
+            raise ServiceError('UPSTREAM_BAD_RESPONSE', '模型响应不完整', 502, True) from exc
         except (socket.timeout, TimeoutError) as exc:
             raise ServiceError('UPSTREAM_TIMEOUT', '模型服务在配置时限内未返回结果', 504, True) from exc
         except (URLError, OSError) as exc:
             if isinstance(getattr(exc, 'reason', None), (socket.timeout, TimeoutError)):
                 raise ServiceError('UPSTREAM_TIMEOUT', '模型服务在配置时限内未返回结果', 504, True) from exc
-            if attempt < config.upstream_retries:
+            reason = getattr(exc, 'reason', exc)
+            if (not response_received and isinstance(reason, (ConnectionRefusedError, socket.gaierror))
+                    and attempt < config.upstream_retries):
+                time.sleep(1)
                 continue
             raise ServiceError('UPSTREAM_UNREACHABLE', '无法连接模型服务', 502, True) from exc
     try:

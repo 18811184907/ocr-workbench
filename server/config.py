@@ -15,6 +15,8 @@ ENV = dict(api_url='OCR_API_URL', api_key='OCR_API_KEY', model='OCR_MODEL',
 
 
 def load_config(path=None, environ=None):
+    if path is not None and not os.path.exists(path):
+        raise ValueError('配置文件不存在：' + str(path))
     values = DEFAULTS.copy()
     if path is not None and os.path.exists(path):
         try:
