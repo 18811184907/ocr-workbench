@@ -22,7 +22,7 @@ from .ocr_client import validate_page
 from .queue_worker import QueueWorker
 from .retention import Retention
 from .security import Security, public_user, token_hash
-from .maintenance import maintenance_lock
+from .maintenance import operation_guard
 from .storage import Storage
 
 
@@ -100,6 +100,14 @@ class Application:
         # Region model requests must run without a database transaction held.
         if method == 'POST' and len(parts) == 5 and parts[0] == 'documents' and parts[2] == 'pages' and parts[4] == 'region':
             return self.region(parts, data, user, ip), None, user
+        if (method == 'PUT' and len(parts) == 5 and parts[0] == 'documents'
+                and parts[2] == 'pages' and parts[4] == 'image'
+                and parts[1].isdigit() and parts[3].isdigit()):
+            with operation_guard(self.config.data_dir) as acquired:
+                if not acquired:
+                    raise ServiceError('BUSY', '系统维护中，请稍后重试', 429, True)
+                result = self.upload_staged(parts, raw, mime, user, ip)
+            return result, None, user
         with self.db.transaction():
             if parts[:1] == ['admin']:
                 return self.admin.dispatch(method, parts[1:], data, query, user, ip), None, user
@@ -218,11 +226,6 @@ class Application:
 
     def page_action(self, method, action, doc, page, data, raw, mime, user, ip):
         docs = self.documents
-        if method == 'PUT' and action == 'image':
-            with maintenance_lock(self.config.data_dir) as acquired:
-                if not acquired:
-                    raise ServiceError('BUSY', '系统维护中，请稍后重试', 429, True)
-                return self.upload_page(doc, page, raw, mime, user, ip)
         if method == 'PUT' and action == 'text':
             docs.check_version(data, page, doc, user)
             return dict(ok=True, page=docs.save_text(doc, page, data.get('text'), user, ip))
@@ -230,30 +233,50 @@ class Application:
             return dict(ok=True, page=docs.save_text(doc, page, page['model_text'] or '', user, ip, True))
         if method == 'POST' and action == 'retry':
             # Nonblocking acquisition avoids lock inversion with cleanup/backup.
-            with maintenance_lock(self.config.data_dir) as acquired:
+            with operation_guard(self.config.data_dir) as acquired:
                 if not acquired:
                     raise ServiceError('BUSY', '系统维护中，请稍后重试', 429, True)
                 return self.retry_page(doc, page, user, ip)
         fail('NOT_FOUND', '接口不存在', 404)
 
-    def upload_page(self, doc, page, raw, mime, user, ip):
-        docs = self.documents
-        if page['status'] in ('queued', 'recognizing'):
-            fail('CONFLICT', '页正在识别，请先取消', 409)
-        if page['status'] == 'cancelled':
-            fail('CONFLICT', '本页已取消，请先重试再上传', 409)
-        if shutil.disk_usage(self.config.data_dir).free < self.config.min_free_disk_mb * 1024 * 1024:
+    def upload_staged(self, parts, raw, mime, user, ip):
+        # Validate authorization and state before disk work, then recheck in the short commit.
+        with self.db.lock:
+            doc = self.documents.get(parts[1], user, True)
+            page = self.documents.page(doc, parts[3])
+            self.check_upload_state(page)
+        if shutil.disk_usage(self.config.data_dir).free - len(raw) < self.config.min_free_disk_mb * 1024 * 1024:
             fail('DISK_FULL', '数据目录可用空间不足，请联系管理员', 507)
-        path, sha = self.storage.save(raw, mime)
-        old_path = page['image_path']
-        self.db.execute("UPDATE pages SET image_path=?,image_mime=?,image_bytes=?,image_sha256=?,image_purged_at=NULL,"
-                        "status='queued',version=version+1,updated_at=? WHERE id=?", (path, mime, len(raw), sha, now(), page['id']))
-        docs.reset_review(doc, user, ip)
-        docs.event('page_upload', doc, user, ip, page)
+        temporary, path, sha = self.storage.stage(raw, mime)
+        committed = False
+        old_path = None
+        try:
+            with self.db.transaction():
+                doc = self.documents.get(parts[1], user, True)
+                page = self.documents.page(doc, parts[3])
+                self.check_upload_state(page)
+                old_path = page['image_path']
+                self.db.execute("UPDATE pages SET image_path=?,image_mime=?,image_bytes=?,image_sha256=?,image_purged_at=NULL,"
+                                "status='queued',version=version+1,updated_at=? WHERE id=?",
+                                (path, mime, len(raw), sha, now(), page['id']))
+                self.documents.reset_review(doc, user, ip)
+                self.documents.event('page_upload', doc, user, ip, page)
+                self.storage.commit(temporary, path)
+                result = dict(ok=True, page=self.documents.page_detail(self.documents.page(doc, page['page_no'])))
+            committed = True
+        finally:
+            self.storage.discard(temporary)
+            if not committed:
+                self.storage.delete(path)
         self.worker.enqueue(page['id'])
         if old_path:
             self.storage.delete(old_path)
-        return dict(ok=True, page=docs.page_detail(docs.page(doc, page['page_no'])))
+        return result
+
+    @staticmethod
+    def check_upload_state(page):
+        if page['status'] in ('queued', 'recognizing', 'cancelled'):
+            fail('CONFLICT', '页状态不允许上传，请先取消或重试', 409)
 
     def retry_page(self, doc, page, user, ip):
         docs = self.documents
@@ -292,18 +315,22 @@ class Application:
             if query.get(key):
                 clauses.append('substr(d.created_at,1,10)' + op + '?')
                 params.append(query[key][:10])
+        prefix = 'WITH filtered AS (SELECT d.id FROM documents d WHERE ' + ' AND '.join(clauses) + ') '
         aggregate = ("SELECT document_id,CASE WHEN SUM(status IN ('waiting','queued','recognizing'))>0 THEN 'running' "
                      "WHEN SUM(status IN ('failed','truncated','empty','cancelled'))>0 THEN 'needs' ELSE 'done' END recognition "
-                     "FROM pages GROUP BY document_id")
+                     "FROM pages WHERE document_id IN (SELECT id FROM filtered) GROUP BY document_id")
+        clauses = []
         if query.get('recognition'):
             if query['recognition'] not in ('done', 'needs', 'running'):
                 fail()
             clauses.append("COALESCE(p.recognition,'done')=?")
             params.append(query['recognition'])
-        source = ' FROM documents d LEFT JOIN (' + aggregate + ') p ON p.document_id=d.id WHERE ' + ' AND '.join(clauses)
-        total = self.db.one('SELECT COUNT(*) n' + source, params)['n']
+        source = ' FROM documents d JOIN filtered f ON f.id=d.id LEFT JOIN (' + aggregate + ') p ON p.document_id=d.id'
+        if clauses:
+            source += ' WHERE ' + ' AND '.join(clauses)
+        total = self.db.one(prefix + 'SELECT COUNT(*) n' + source, params)['n']
         page, size = pagination(query)
-        rows = self.db.query('SELECT d.id' + source + ' ORDER BY d.created_at DESC,d.id DESC LIMIT ? OFFSET ?',
+        rows = self.db.query(prefix + 'SELECT d.id' + source + ' ORDER BY d.created_at DESC,d.id DESC LIMIT ? OFFSET ?',
                              params + [size, (page - 1) * size])
         items = [self.documents.summary(self.documents.get(r['id'], user), user) for r in rows]
         return dict(ok=True, items=items, total=total, page=page, page_size=size)

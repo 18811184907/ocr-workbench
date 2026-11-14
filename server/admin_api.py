@@ -14,7 +14,7 @@ from .security import public_user
 def pagination(query):
     try:
         page, size = int(query.get('page', '1')), int(query.get('page_size', '20'))
-        if page < 1 or size < 1:
+        if page < 1 or page > 100000 or size < 1:
             raise ValueError()
         return page, min(100, size)
     except (ValueError, TypeError):

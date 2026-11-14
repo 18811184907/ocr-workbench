@@ -16,7 +16,8 @@ DEFAULTS = dict(api_url='', api_key='', model='PaddleOCR-VL-1.6', prompt='OCR:',
                 cookie_secure=False, trusted_proxy=False, mock=False,
                 max_region_concurrency=1, max_documents_per_batch=200,
                 max_pages_per_batch=2000, min_free_disk_mb=1024,
-                max_connections=64, body_timeout_seconds=60)
+                max_connections=128, body_timeout_seconds=60, header_timeout_seconds=15,
+                service_user='ocr')
 ENV = dict(api_url='OCR_API_URL', api_key='OCR_API_KEY', model='OCR_MODEL',
            prompt='OCR_PROMPT', max_tokens='OCR_MAX_TOKENS', timeout_seconds='OCR_TIMEOUT',
            max_concurrency='OCR_MAX_CONCURRENCY', queue_wait_seconds='OCR_QUEUE_WAIT',

@@ -18,12 +18,13 @@ class MaintenanceTests(unittest.TestCase):
         self.assertTrue(pid_exists(os.getpid()))
         self.assertTrue(pid_exists(None))
 
-    def test_exact_two_hour_boundary_still_blocks(self):
+    def test_exact_ten_minute_heartbeat_boundary_still_blocks(self):
         with tempfile.TemporaryDirectory() as folder:
             marker = Path(folder) / '.maintenance.lock'
             marker.mkdir()
             (marker / 'owner.json').write_text(json.dumps({'pid': os.getpid(), 'time': 1000}), encoding='utf-8')
-            with patch('server.maintenance.time.time', return_value=8200):
+            os.utime(str(marker / 'owner.json'), (1000, 1000))
+            with patch('server.maintenance.time.time', return_value=1600):
                 with maintenance_lock(folder) as acquired:
                     self.assertFalse(acquired)
 
@@ -45,11 +46,13 @@ class MaintenanceTests(unittest.TestCase):
             self.assertFalse((Path(folder) / '.maintenance.lock').exists())
 
     def test_stale_age_and_dead_pid_are_recovered_with_warning(self):
-        for age, dead in [(7201, False), (0, True)]:
+        for age, dead in [(601, False), (0, True)]:
             with self.subTest(age=age, dead=dead), tempfile.TemporaryDirectory() as folder:
                 marker = Path(folder) / '.maintenance.lock'
                 marker.mkdir()
                 (marker / 'owner.json').write_text(json.dumps({'pid': os.getpid(), 'time': time.time()-age}), encoding='utf-8')
+                heartbeat = time.time() - age
+                os.utime(str(marker / 'owner.json'), (heartbeat, heartbeat))
                 with patch('server.maintenance.pid_exists', return_value=not dead, create=True), self.assertLogs('ocr.maintenance', 'WARNING'):
                     with maintenance_lock(folder) as acquired:
                         self.assertTrue(acquired)
@@ -108,12 +111,14 @@ class BusyTests(unittest.TestCase):
         from server.api import Application
         application = Application.__new__(Application)
         application.documents = object()
+        application.security = MagicMock()
+        application.security.authenticate.return_value = {'must_change_password': False}
         with tempfile.TemporaryDirectory() as folder:
             application.config = SimpleNamespace(data_dir=folder)
             with maintenance_lock(folder):
                 for method, action in [('PUT', 'image'), ('POST', 'retry')]:
                     with self.subTest(action=action), self.assertRaises(ServiceError) as raised:
-                        application.page_action(method, action, {}, {}, {}, b'', '', {}, '')
+                        application.dispatch(method, '/api/documents/1/pages/1/image', {}, b'', '', 'token', '', '') if action == 'image' else application.page_action(method, action, {}, {}, {}, b'', '', {}, '')
                     error = raised.exception
                     self.assertEqual((error.code, error.status, str(error)),
                                      ('BUSY', 429, '系统维护中，请稍后重试'))

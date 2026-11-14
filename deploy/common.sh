@@ -48,6 +48,41 @@ validate_secret_file() {
     [[ "$mode" =~ ^[0-7]{3,4}$ ]] || die '凭据文件权限无效。'
     (( (8#$mode & 077) == 0 )) || die '凭据文件不能被其他用户读取，请先 chmod 600。'
 }
+update_install_config() {
+    local path=$1 key_file=$2 behind_proxy=$3
+    [[ -n "$key_file" || "$behind_proxy" == 1 ]] || return 0
+    "$PYTHON" - "$path" "$key_file" "$behind_proxy" <<'PY' || return $?
+import ipaddress, json, os, sys, tempfile
+path, key_file, behind_proxy = sys.argv[1:]
+with open(path, encoding='utf-8') as source:
+    config = json.load(source)
+if key_file:
+    with open(key_file, encoding='utf-8-sig') as source:
+        config['api_key'] = source.readline().rstrip('\r\n')
+if behind_proxy == '1':
+    config.update(cookie_secure=True, trusted_proxy=True)
+if config.get('trusted_proxy'):
+    host = config.get('host', '127.0.0.1')
+    try:
+        loopback = ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        loopback = host.lower() == 'localhost'
+    if not loopback:
+        sys.exit('trusted_proxy=true requires a loopback host')
+descriptor, temporary = tempfile.mkstemp(prefix='.config-', dir=os.path.dirname(path))
+try:
+    with os.fdopen(descriptor, 'w', encoding='utf-8') as destination:
+        json.dump(config, destination, ensure_ascii=False, indent=2)
+        destination.flush()
+        os.fsync(destination.fileno())
+    os.replace(temporary, path)
+finally:
+    if os.path.exists(temporary):
+        os.unlink(temporary)
+PY
+    chown root:ocr "$path"
+    chmod 0640 "$path"
+}
 render_service() {
     local version=$1 unit=$2
     [[ "$version" =~ ^[0-9]+$ ]] || die '无法识别 systemd 版本。'

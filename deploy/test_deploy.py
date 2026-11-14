@@ -25,7 +25,7 @@ class SecurityRevisionTests(unittest.TestCase):
             self.assertEqual(manage.main(['check']), 0)
         umask.assert_called_once_with(0o027)
 
-    def test_restore_missing_data_uses_configuration_directory_owner(self):
+    def test_restore_missing_data_uses_service_account_owner(self):
         from server import manage
         from server.db import Database
         from server.config import load_config
@@ -39,12 +39,51 @@ class SecurityRevisionTests(unittest.TestCase):
                 archive.add(str(source / 'ocr.db'), arcname='ocr.db')
             config = load_config(environ={'OCR_DATA_DIR': str(root / 'new-data'), 'OCR_MOCK': 'true'})
             config._config_path = str(root / 'config.json')
-            owner = root.stat()
             with patch.object(manage, 'require_stopped'), patch.object(manage.os, 'geteuid', return_value=0, create=True), \
+                    patch.object(manage, 'service_owner', return_value=(123, 456)) as account, \
                     patch.object(manage.os, 'chown', create=True) as chown:
                 manage.restore(config, archive_path)
             self.assertTrue((root / 'new-data/ocr.db').is_file())
-            self.assertTrue(all(call.args[1:] == (owner.st_uid, owner.st_gid) for call in chown.call_args_list))
+            account.assert_called_once_with(config, None)
+            self.assertTrue(all(call.args[1:] == (123, 456) for call in chown.call_args_list))
+
+    def test_existing_config_key_file_updates_and_strips_cr(self):
+        bash = shutil.which('bash')
+        if not bash:
+            self.skipTest('bash unavailable')
+        import json
+        with tempfile.TemporaryDirectory(dir=str(ROOT)) as temp:
+            directory = pathlib.Path(temp)
+            (directory / 'config.json').write_text(json.dumps({'api_key': 'old', 'model': 'keep'}), encoding='utf-8')
+            (directory / 'key').write_bytes(b'replacement-key\r\n')
+            relative = directory.relative_to(ROOT).as_posix()
+            command = ('source deploy/common.sh; PYTHON=python; '
+                       'chown() { [[ "$1" == root:ocr ]]; }; '
+                       'chmod() { [[ "$1" == 0640 ]]; }; '
+                       'update_install_config "' + relative + '/config.json" "' + relative + '/key" 1')
+            result = subprocess.run([bash, '-c', command], cwd=str(ROOT), capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            config = json.loads((directory / 'config.json').read_text(encoding='utf-8'))
+            self.assertEqual(config['api_key'], 'replacement-key')
+            self.assertEqual(config['model'], 'keep')
+            self.assertTrue(config['cookie_secure'])
+            self.assertTrue(config['trusted_proxy'])
+
+    def test_proxy_update_rejects_non_loopback_without_replacing_config(self):
+        bash = shutil.which('bash')
+        if not bash:
+            self.skipTest('bash unavailable')
+        with tempfile.TemporaryDirectory(dir=str(ROOT)) as temp:
+            directory = pathlib.Path(temp)
+            path = directory / 'config.json'
+            original = '{"host":"0.0.0.0","api_key":"keep"}'
+            path.write_text(original, encoding='utf-8')
+            relative = path.relative_to(ROOT).as_posix()
+            result = subprocess.run([bash, '-c', 'source deploy/common.sh; PYTHON=python; '
+                                     'update_install_config "' + relative + '" "" 1'],
+                                    cwd=str(ROOT), capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(path.read_text(encoding='utf-8'), original)
 
     def test_restore_reapplies_permissions_and_original_owner(self):
         from server import manage
@@ -155,7 +194,7 @@ class SecurityRevisionTests(unittest.TestCase):
                     self.assertEqual(manage.check(config), 0)
                 self.assertIn('警告', output.getvalue())
                 self.assertIn(expected, output.getvalue())
-            config.host, config.cookie_secure = '127.0.0.1', True
+            config.host, config.cookie_secure, config.trusted_proxy = '127.0.0.1', True, True
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 self.assertEqual(manage.check(config), 0)

@@ -50,30 +50,10 @@ command -v systemctl >/dev/null || die '需要 systemd 服务管理器。'
 command -v runuser >/dev/null || die '缺少 runuser，请离线安装 util-linux。'
 choose_python
 validate_source
-enable_proxy() {
-    ((BEHIND_PROXY)) || return 0
-    "$PYTHON" - "$CONF" <<'PY'
-import json, os, sys, tempfile
-path = sys.argv[1]
-with open(path, encoding='utf-8') as source:
-    config = json.load(source)
-config.update(cookie_secure=True, trusted_proxy=True)
-descriptor, temporary = tempfile.mkstemp(prefix='.proxy-', dir=os.path.dirname(path))
-try:
-    with os.fdopen(descriptor, 'w', encoding='utf-8') as destination:
-        json.dump(config, destination, ensure_ascii=False, indent=2)
-    os.replace(temporary, path)
-finally:
-    if os.path.exists(temporary):
-        os.unlink(temporary)
-PY
-    chown root:ocr "$CONF"
-    chmod 0640 "$CONF"
-}
 if [[ -d "$APP" ]]; then
     [[ -x "$APP/.python" && -f "$CONF" ]] || die '发现不完整安装，请检查目录后处理，禁止直接覆盖。'
     echo '已有安装：保留程序、配置与管理员；版本替换请使用 upgrade.sh。'
-    enable_proxy
+    update_install_config "$CONF" "$API_KEY_FILE" "$BEHIND_PROXY"
     if [[ -n "$PASSWORD_FILE" ]]; then
         [[ -f "$PASSWORD_FILE" && ! -L "$PASSWORD_FILE" ]] || die '管理员密码文件必须是普通文件。'
         manage init --admin-username "$ADMIN" --password-stdin < "$PASSWORD_FILE"
@@ -110,12 +90,13 @@ if [[ ! -f "$CONF" ]]; then
         if [[ -z "$API_KEY_FILE" ]]; then
             read -r -s -p 'API Key（可留空）：' API_KEY; echo
         fi
-        echo '无 nginx 且需其他电脑访问时可填 0.0.0.0；请限制防火墙来源。'
+        echo '生产必须经 nginx，不要直接监听 0.0.0.0。'
         read -r -p "监听地址 [$HOST]：" INPUT; HOST=${INPUT:-$HOST}
         read -r -p "监听端口 [$PORT]：" INPUT; PORT=${INPUT:-$PORT}
     fi
     if [[ -n "$API_KEY_FILE" ]]; then
         IFS= read -r API_KEY < "$API_KEY_FILE" || true
+        API_KEY=${API_KEY%$'\r'}
     fi
     export API_URL MODEL API_KEY HOST PORT BEHIND_PROXY
     "$PYTHON" - "$SOURCE/config.example.json" "$CONF" <<'PY'
@@ -138,7 +119,7 @@ PY
 fi
 chown root:ocr "$CONF"
 chmod 0640 "$CONF"
-enable_proxy
+update_install_config "$CONF" "$API_KEY_FILE" "$BEHIND_PROXY"
 if [[ ! -f "$DATA/ocr.db" ]]; then
     if [[ -n "$PASSWORD_FILE" ]]; then
         [[ -f "$PASSWORD_FILE" && ! -L "$PASSWORD_FILE" ]] || die '管理员密码文件必须是普通文件。'

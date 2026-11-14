@@ -36,6 +36,14 @@ class Storage:
         return path
 
     def save(self, raw, mime):
+        temporary, relative, sha = self.stage(raw, mime)
+        try:
+            self.commit(temporary, relative)
+        finally:
+            self.discard(temporary)
+        return relative, sha
+
+    def stage(self, raw, mime):
         validate_image(raw, mime)
         extension = {'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp'}[mime]
         relative = 'images/{}/{}.{}'.format(datetime.now().strftime('%Y/%m'), uuid.uuid4().hex, extension)
@@ -47,11 +55,20 @@ class Storage:
                 output.write(raw)
                 output.flush()
                 os.fsync(output.fileno())
-            os.replace(temporary, str(path))
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
-        return relative, hashlib.sha256(raw).hexdigest()
+        except BaseException:
+            self.discard(temporary)
+            raise
+        return temporary, relative, hashlib.sha256(raw).hexdigest()
+
+    def commit(self, temporary, relative):
+        os.replace(temporary, str(self._path(relative)))
+
+    @staticmethod
+    def discard(temporary):
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
 
     def read(self, relative):
         return self._path(relative).read_bytes()

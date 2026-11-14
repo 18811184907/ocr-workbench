@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta
 import hashlib
 import hmac
+import ipaddress
 import math
 import secrets
 import sqlite3
@@ -70,6 +71,7 @@ class Security:
         self._dummy = hash_password(secrets.token_hex(16))
         self._attempt_lock = threading.Lock()
         self._failed_ips = {}
+        self._next_ip_cleanup = 0
 
     def create_user(self, username, display_name, role, password=None, must_change=True,
                     actor=None, ip=''):
@@ -101,21 +103,44 @@ class Security:
             return ServiceError('LOCKED', '账号已锁定，剩余{}分钟'.format(minutes), 423)
         return None
 
-    def _ip_failure(self, ip, record=False):
+    @staticmethod
+    def _ip_bucket(ip):
+        try:
+            address = ipaddress.ip_address(ip)
+            return str(ipaddress.ip_network(str(address) + '/64', strict=False)) if address.version == 6 else str(address)
+        except ValueError:
+            return ip
+
+    def _reserve_login(self, ip):
+        address = self._ip_bucket(ip)
         with self._attempt_lock:
-            cutoff = time.monotonic() - 60
-            # Expire buckets so arbitrary source addresses cannot grow memory forever.
-            for address in list(self._failed_ips):
-                bucket = self._failed_ips[address]
-                while bucket and bucket[0] <= cutoff:
-                    bucket.popleft()
+            stamp = time.monotonic()
+            cutoff = stamp - 60
+            if stamp >= self._next_ip_cleanup:
+                for key in list(self._failed_ips):
+                    bucket = self._failed_ips[key]
+                    while bucket and bucket[0][0] <= cutoff:
+                        bucket.popleft()
+                    if not bucket:
+                        del self._failed_ips[key]
+                self._next_ip_cleanup = stamp + 60
+            bucket = self._failed_ips.setdefault(address, deque())
+            while bucket and bucket[0][0] <= cutoff:
+                bucket.popleft()
+            if len(bucket) >= 20:
+                raise ServiceError('TOO_MANY_ATTEMPTS', '登录失败次数过多，请一分钟后重试', 429)
+            reservation = (stamp, object())
+            bucket.append(reservation)
+            return address, reservation
+
+    def _release_login(self, reservation):
+        address, entry = reservation
+        with self._attempt_lock:
+            bucket = self._failed_ips.get(address)
+            if bucket and entry in bucket:
+                bucket.remove(entry)
                 if not bucket:
                     del self._failed_ips[address]
-            bucket = self._failed_ips.get(ip)
-            if bucket is not None and len(bucket) >= 20:
-                raise ServiceError('TOO_MANY_ATTEMPTS', '登录失败次数过多，请一分钟后重试', 429)
-            if record:
-                self._failed_ips.setdefault(ip, deque()).append(time.monotonic())
 
     def _password_failure(self, user):
         if user and not user['disabled']:
@@ -128,9 +153,8 @@ class Security:
         return ServiceError('BAD_CREDENTIALS', '用户名或密码错误', 401)
 
     def login(self, username, password, ip='', user_agent=''):
-        self._ip_failure(ip)
+        reservation = self._reserve_login(ip)
         if not isinstance(username, str) or not isinstance(password, str) or len(password) > 1024:
-            self._ip_failure(ip, True)
             raise ServiceError('BAD_CREDENTIALS', '用户名或密码错误', 401)
         snapshot = self.db.one('SELECT * FROM users WHERE username=?', (username,))
         # PBKDF2 never runs under the connection/write lock, including locked users.
@@ -155,8 +179,8 @@ class Security:
             else:
                 audit.write(self.db, 'login_failed', user, ip)
         if failure:
-            self._ip_failure(ip, True)
             raise failure
+        self._release_login(reservation)
         return result
 
     def authenticate(self, token):

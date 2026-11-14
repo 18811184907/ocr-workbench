@@ -3,6 +3,8 @@ import argparse
 from datetime import datetime
 import getpass
 import json
+import locale
+import ipaddress
 import os
 from pathlib import Path, PurePosixPath
 import shutil
@@ -58,7 +60,16 @@ def parser():
             child.add_argument('--keep', type=int)
         elif name == 'restore':
             child.add_argument('archive')
+            child.add_argument('--owner', help='数据目录不存在时使用的服务账号（默认 ocr）')
     return result
+
+
+def read_password_stdin(stream=None, fallback_encoding=None):
+    raw = (sys.stdin.buffer if stream is None else stream).readline()
+    try:
+        return raw.decode('utf-8-sig').rstrip('\r\n')
+    except UnicodeDecodeError:
+        return raw.decode(fallback_encoding or locale.getpreferredencoding()).rstrip('\r\n')
 
 
 def initialize(db, security, args):
@@ -68,7 +79,7 @@ def initialize(db, security, args):
     username = args.admin_username or input('管理员用户名：').strip()
     if args.password_stdin:
         # Windows PowerShell 管道会在开头带 BOM，去掉以免密码与输入不一致。
-        password = sys.stdin.readline().lstrip('﻿').rstrip('\r\n')
+        password = read_password_stdin()
     else:
         password = getpass.getpass('管理员密码：')
         if password != getpass.getpass('再次输入密码：'):
@@ -229,13 +240,27 @@ def safe_members(archive):
         raise ValueError('备份包缺少数据库')
 
 
-def restore(config, archive_path):
+def service_owner(config, override=None):
+    import pwd
+    name = override or getattr(config, 'service_user', 'ocr')
+    try:
+        account = pwd.getpwnam(name)
+    except KeyError as exc:
+        raise ValueError('服务账号不存在：' + name) from exc
+    return account.pw_uid, account.pw_gid
+
+
+def restore(config, archive_path, owner_name=None):
     require_stopped(config)
     data = Path(config.data_dir).resolve()
-    owner = data.stat() if data.exists() else None
-    if owner is None:
-        config_path = getattr(config, '_config_path', None)
-        owner = Path(config_path).parent.stat() if config_path else data.parent.stat()
+    root = hasattr(os, 'geteuid') and os.geteuid() == 0
+    owner = None
+    if root:
+        if data.exists():
+            metadata = data.stat()
+            owner = (metadata.st_uid, metadata.st_gid)
+        else:
+            owner = service_owner(config, owner_name)
     # A directory replacement is not safe for a filesystem root.
     if data == data.parent:
         raise ValueError('数据目录不能是磁盘根目录')
@@ -271,8 +296,8 @@ def restore(config, archive_path):
         # Apply explicit permissions before publishing the restored directory.
         for target in [staging] + list(staging.rglob('*')):
             os.chmod(str(target), 0o750 if target.is_dir() else 0o640)
-            if hasattr(os, 'geteuid') and os.geteuid() == 0:
-                os.chown(str(target), owner.st_uid, owner.st_gid)
+            if root:
+                os.chown(str(target), *owner)
         require_stopped(config)
         preserved = data.with_name(data.name + '.before-restore-' + datetime.now().strftime('%Y%m%d-%H%M%S-%f'))
         moved = False
@@ -290,6 +315,14 @@ def restore(config, archive_path):
 
 def check(config, path=None):
     results = []
+    try:
+        loopback = ipaddress.ip_address(config.host).is_loopback
+    except ValueError:
+        loopback = config.host.lower() == 'localhost'
+    if config.trusted_proxy and not loopback:
+        results.append((False, 'trusted_proxy=true 时 host 必须为回环地址'))
+    if loopback and not config.trusted_proxy:
+        print('警告：若经 nginx 访问，所有用户将共用 127.0.0.1 计数，请加 --behind-proxy')
     if config.host in ('127.0.0.1', '::1', 'localhost') and not config.cookie_secure:
         print('警告：回环监听且 cookie_secure=false；经 HTTPS 反向代理访问时应打开 cookie_secure')
     if config.host in ('0.0.0.0', '::'):
@@ -348,7 +381,7 @@ def main(argv=None):
             path = args.config or (DEFAULT_PATH if DEFAULT_PATH.exists() else None)
             return check(config, path)
         if args.command == 'restore':
-            restore(config, args.archive)
+            restore(config, args.archive, args.owner)
             return 0
         db = Database(config.data_dir)
         db.migrate()

@@ -1,5 +1,6 @@
 """Multi-user HTTP entry point, including embedded Python bootstrap."""
 import argparse
+import errno
 import json
 import logging
 import signal
@@ -66,6 +67,39 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
         client_gone = False
         response_started = False
 
+        def handle_one_request(self):
+            source = self.rfile
+            connection = self.connection
+            class DeadlineReader:
+                deadline = time.monotonic() + getattr(config, 'header_timeout_seconds', 15)
+
+                def readline(self, limit=-1):
+                    if self.deadline is None:
+                        return source.readline(limit)
+                    result = bytearray()
+                    while limit < 0 or len(result) < limit:
+                        remaining = self.deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise socket.timeout()
+                        connection.settimeout(remaining)
+                        chunk = source.read1(1)
+                        if not chunk:
+                            break
+                        result.extend(chunk)
+                        if chunk == b'\n':
+                            break
+                    return bytes(result)
+
+                def __getattr__(self, name):
+                    return getattr(source, name)
+
+            self.header_reader = DeadlineReader()
+            self.rfile = self.header_reader
+            try:
+                super().handle_one_request()
+            finally:
+                self.rfile = source
+
         def parse_request(self):
             self.client_gone = self.response_started = False
             self.body_complete = False
@@ -83,6 +117,8 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
                 return super().parse_request()
             finally:
                 self.rfile = source
+                self.header_reader.deadline = None
+                self.connection.settimeout(self.timeout)
 
         def log_message(self, *args):
             pass
@@ -150,7 +186,7 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
         def body(self, image=False, limit=None, oversize_status=413):
             size = self.body_size()
             if limit is None:
-                limit = config.max_image_bytes if image else int(config.max_image_bytes * 1.4) + 65536
+                limit = config.max_image_bytes if image else 65536
             if size > limit:
                 raise ServiceError('TOO_LARGE' if oversize_status == 413 else 'BAD_REQUEST',
                                    '请求体超过大小限制', oversize_status)
@@ -187,8 +223,15 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
                 data = json.loads(raw)
                 if not isinstance(data, dict):
                     raise ValueError()
+                pending = [(data, 1)]
+                while pending:
+                    value, depth = pending.pop()
+                    if depth > 64:
+                        raise ValueError()
+                    children = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+                    pending.extend((child, depth + 1) for child in children if isinstance(child, (dict, list)))
                 return data, raw
-            except (ValueError, UnicodeError):
+            except (ValueError, UnicodeError, RecursionError):
                 raise ServiceError('BAD_REQUEST', 'JSON 必须为有效对象', 400)
 
         def handle_request(self):
@@ -227,6 +270,8 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
                     image = self.command == 'PUT' and path.endswith('/image')
                     material_json = path.startswith('/api/documents') and '/pages/' not in path
                     limit = 4096 if public else (256 * 1024 if material_json else None)
+                    if not public and self.command == 'POST' and path.endswith('/region'):
+                        limit = ((config.max_image_bytes + 2) // 3) * 4 + 65536
                     data, raw = self.body(image, limit, 400 if material_json and not public else 413) \
                         if self.command not in ('GET', 'HEAD') else ({}, b'')
                     ip = self.client_address[0]
@@ -277,19 +322,23 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
         block_on_close = False
 
         def __init__(self, *args, **kwargs):
-            self.connection_slots = threading.BoundedSemaphore(getattr(config, 'max_connections', 64))
+            self.connection_slots = threading.BoundedSemaphore(getattr(config, 'max_connections', 128))
             super().__init__(*args, **kwargs)
+
+        def server_bind(self):
+            if sys.platform == 'win32' and hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+                self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            super().server_bind()
 
         def process_request(self, request, client_address):
             if not self.connection_slots.acquire(blocking=False):
                 try:
                     body = json.dumps(ServiceError('BUSY', '服务繁忙，请稍后重试', 503, True).response(),
                                       ensure_ascii=False).encode('utf-8')
-                    request.settimeout(1)
+                    request.setblocking(False)
                     request.sendall(('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n'
                                      'Content-Type: application/json\r\nContent-Length: {}\r\n\r\n'
                                      .format(len(body))).encode('ascii') + body)
-                    shutdown_write_and_drain(request)
                 except OSError:
                     pass
                 finally:
@@ -347,8 +396,11 @@ def main():
     try:
         server = create_server(config, args.host, args.port, args.mock)
     except OSError as exc:
-        print('启动失败：无法监听 {}:{}（{}）。端口可能已被其他程序占用，请关闭占用程序或修改配置中的 port。'.format(
-            args.host or config.host, args.port or config.port, exc.strerror or exc), file=sys.stderr)
+        if exc.errno in (errno.EADDRINUSE, errno.EACCES, getattr(errno, 'WSAEADDRINUSE', 10048)) or getattr(exc, 'winerror', None) in (10048, 10013):
+            print('启动失败：无法监听 {}:{}（{}）。端口可能已被其他程序占用，请关闭占用程序或修改配置中的 port。'.format(
+                args.host or config.host, args.port or config.port, exc.strerror or exc), file=sys.stderr)
+        else:
+            print('启动失败：{}'.format(exc), file=sys.stderr)
         return 2
     import os
     pidfile = Path(config.data_dir) / 'server.pid'

@@ -22,6 +22,7 @@ class QueueWorker:
         self.region_slots = threading.BoundedSemaphore(config.max_region_concurrency)
         self.region_users = set()
         self.recovering = set()
+        self.lock_failures = {}
         self.activity = threading.Condition()
         self.active = 0
         self.last_ok_at, self.last_error = None, None
@@ -100,32 +101,59 @@ class QueueWorker:
                 page_id = self.queue.get(timeout=0.1)
             except queue.Empty:
                 continue
+            terminal_only = self.lock_failures.get(page_id, 0) >= 5
             try:
-                self.process(page_id)
+                if terminal_only:
+                    self._fail_internal(page_id)
+                else:
+                    self.process(page_id)
+                self.lock_failures.pop(page_id, None)
             except Exception as exc:
                 # Never log exception messages: upstream/database details may contain data.
                 logging.getLogger('ocr.worker').error('worker_failure page_id=%s type=%s', page_id, type(exc).__name__)
                 self.last_error = dict(code='INTERNAL', time=now())
                 retry = isinstance(exc, sqlite3.OperationalError) and any(
                     word in str(exc).lower() for word in ('locked', 'busy'))
+                count = self.lock_failures.get(page_id, 0) + 1
+                if retry:
+                    self.lock_failures[page_id] = count
+                if retry and terminal_only:
+                    # Persist the terminal state after recovery, without another model call.
+                    self.stopping.wait(min(10, .5 * (2 ** min(count - 1, 5))))
+                    self.enqueue(page_id)
+                    continue
                 try:
-                    with self.db.transaction():
-                        if retry:
+                    if retry and count < 5:
+                        with self.db.transaction():
                             self.db.execute("UPDATE pages SET status='queued' WHERE id=? AND status='recognizing'", (page_id,))
-                            self.enqueue(page_id)
-                        else:
-                            self.db.execute("UPDATE pages SET status='failed',error_code='INTERNAL',"
-                                            "error_message='识别处理失败',version=version+1,updated_at=? "
-                                            "WHERE id=? AND status IN ('queued','recognizing')", (now(), page_id))
+                        self.stopping.wait(min(10, .5 * (2 ** min(count - 1, 5))))
+                        self.enqueue(page_id)
+                    else:
+                        self._fail_internal(page_id)
+                        self.lock_failures.pop(page_id, None)
                 except sqlite3.OperationalError:
                     # Claim may have succeeded before a transient database lock.
                     # Queue recovery handles recognizing on the next pass as well.
                     with self.activity:
                         self.recovering.add(page_id)
+                    self.stopping.wait(min(10, .5 * (2 ** min(count - 1, 5))))
                     self.enqueue(page_id)
-                    self.stopping.wait(.1)
             finally:
                 self.queue.task_done()
+
+    def _fail_internal(self, page_id):
+        with self.db.transaction():
+            page = self.db.one('SELECT p.*,d.user_id,d.batch_id FROM pages p '
+                               'JOIN documents d ON d.id=p.document_id WHERE p.id=?', (page_id,))
+            if not page or page['status'] not in ('queued', 'recognizing'):
+                return
+            self.db.execute("UPDATE pages SET status='failed',error_code='INTERNAL',"
+                            "error_message='识别处理失败',version=version+1,updated_at=? WHERE id=?", (now(), page_id))
+            owner = self.db.one('SELECT * FROM users WHERE id=?', (page['user_id'],))
+            audit.write(self.db, 'recognize_failed', owner, batch_id=page['batch_id'],
+                        document_id=page['document_id'], page_no=page['page_no'], detail={'code': 'INTERNAL'})
+        with self.activity:
+            self.recovering.discard(page_id)
 
     def process(self, page_id):
         with self.db.transaction():

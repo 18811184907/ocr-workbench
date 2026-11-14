@@ -45,7 +45,7 @@ bash deploy/install.sh --dry-run
 sudo bash deploy/install.sh
 ```
 
-安装程序询问模型地址、名称、可留空的 API Key、监听地址和端口；模型默认值只从随包示例读取。默认 127.0.0.1:8765，推荐配置本机 nginx。没有 nginx 且需要其他电脑访问时，可设 0.0.0.0，防火墙只允许批准的终端网段访问。
+安装程序询问模型地址、名称、可留空的 API Key、监听地址和端口；模型默认值只从随包示例读取。默认 127.0.0.1:8765。生产必须经 nginx，不要直接监听 0.0.0.0；防火墙只允许批准的终端网段访问 nginx。
 
 非交互安装先使用安全编辑器创建仅 root 可读的密码文件，内容为单行初始密码，以换行结束，不把密码写进命令历史。首次密码至少 8 位且含字母和数字，不能与用户名相同。
 
@@ -56,7 +56,7 @@ sudo bash deploy/install.sh --non-interactive --admin-username admin \
   --behind-proxy --host 127.0.0.1 --port 8765
 ```
 
-模型参数使用 `--api-url`、`--model`、`--api-key-file`；API 密钥也可在交互提示中输入。安装拒绝其他用户可访问的密钥或管理员密码文件，也拒绝链接文件，建议权限 0600。环境变量 OCR_API_URL、OCR_MODEL、OCR_API_KEY 可用于受控环境注入；监听支持 OCR_HOST、OCR_PORT，管理员名支持 OCR_ADMIN_USERNAME。首次生成配置后保留已有模型参数。`--behind-proxy` 同时设置 cookie_secure=true、trusted_proxy=true，重复安装也会更新这两个值；使用前须配置 HTTPS 代理并限制绕过代理的直连。凭据文件使用后按行内制度处理。
+模型参数使用 `--api-url`、`--model`、`--api-key-file`；API 密钥也可在交互提示中输入。安装拒绝其他用户可访问的密钥或管理员密码文件，也拒绝链接文件，建议权限 0600。环境变量 OCR_API_URL、OCR_MODEL、OCR_API_KEY 可用于受控环境注入；监听支持 OCR_HOST、OCR_PORT，管理员名支持 OCR_ADMIN_USERNAME。首次生成配置后保留已有模型参数；再次指定 `--api-key-file` 会更新已有配置中的 api_key，去掉行尾 CRLF，保持配置为 0640 root:ocr。`--behind-proxy` 同时设置 cookie_secure=true、trusted_proxy=true，重复安装也会更新这两个值；使用前须配置 HTTPS 代理并限制绕过代理的直连。凭据文件使用后按行内制度处理。
 
 安装目录与权限：
 
@@ -99,7 +99,8 @@ sudo -u ocr /opt/ocr-workbench/.python /opt/ocr-workbench/server/manage.py reset
 | max_region_concurrency | 局部识别独立并发，默认 1；每用户同时最多 1 个请求 |
 | max_documents_per_batch / max_pages_per_batch | 每个 open 作业最多 200 份、2000 页；超过返回 413 QUOTA_EXCEEDED |
 | min_free_disk_mb | 默认 1024 MiB；剩余空间低于该值时上传返回 507 DISK_FULL |
-| max_connections | 最大并发连接线程 64；超出返回 503 并关闭连接 |
+| max_connections | 最大并发连接线程 128；超出直接关闭连接或返回一次 503 后关闭 |
+| header_timeout_seconds | 请求头整体读取时限，默认 15 秒；超时关闭连接 |
 | body_timeout_seconds | 请求体整体读取时限，默认 60 秒 |
 | upstream_retries | 重试 1 次；后端同时接受 retries 别名，主键优先 |
 | max_image_bytes | 单页图片上限，示例 15728640 字节（15 MiB） |
@@ -156,7 +157,7 @@ sudo systemctl start ocr-workbench
 sudo -u ocr /opt/ocr-workbench/.python /opt/ocr-workbench/server/manage.py check --config /etc/ocr-workbench/config.json
 ```
 
-restore 按约定要求服务已停，并把原数据目录改名留存，因此以 root 执行以允许修改 /var/lib 下的目录名。恢复前设置 umask 0027，恢复后的数据目录为 0750、数据库和图片为 0640；root 执行时沿用原数据目录所有者，数据目录不存在时采用配置目录原所有者。验收登录、历史材料数量、抽样原件、识别文本、字段、审计与新任务，确认通过后才按制度处理留存副本。备份与还原均不能恢复未包含在包中的原件。
+restore 按约定要求服务已停，并把原数据目录改名留存，因此以 root 执行以允许修改 /var/lib 下的目录名。恢复前设置 umask 0027，恢复后的数据目录为 0750、数据库和图片为 0640；root 执行时沿用原数据目录所有者，数据目录不存在时使用配置 service_user 指定的服务账号（默认 ocr），也可用 `restore --owner 账号` 指定；账号不存在时退出。验收登录、历史材料数量、抽样原件、识别文本、字段、审计与新任务，确认通过后才按制度处理留存副本。备份与还原均不能恢复未包含在包中的原件。
 
 ## 升级与回滚
 
