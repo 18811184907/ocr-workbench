@@ -9,6 +9,7 @@ from . import audit
 from .admin_api import AdminAPI, pagination
 from .db import Database, now
 from .documents import Documents, fail
+from .ocr_client import ServiceError
 from .ocr_client import validate_page
 from .queue_worker import QueueWorker
 from .retention import Retention
@@ -212,7 +213,7 @@ class Application:
         if method == 'PUT' and action == 'image':
             with maintenance_lock(self.config.data_dir) as acquired:
                 if not acquired:
-                    fail('BUSY', '图片维护正在进行，请稍后重试', 429)
+                    raise ServiceError('BUSY', '系统维护中，请稍后重试', 429, True)
                 return self.upload_page(doc, page, raw, mime, user, ip)
         if method == 'PUT' and action == 'text':
             docs.check_version(data, page, doc, user)
@@ -223,7 +224,7 @@ class Application:
             # Nonblocking acquisition avoids lock inversion with cleanup/backup.
             with maintenance_lock(self.config.data_dir) as acquired:
                 if not acquired:
-                    fail('BUSY', '图片维护正在进行，请稍后重试', 429)
+                    raise ServiceError('BUSY', '系统维护中，请稍后重试', 429, True)
                 return self.retry_page(doc, page, user, ip)
         fail('NOT_FOUND', '接口不存在', 404)
 

@@ -7,6 +7,7 @@ import socket
 import threading
 import time
 from http.cookies import SimpleCookie
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -270,6 +271,8 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
         do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = do_PATCH = do_OPTIONS = handle_request
 
     class Server(ThreadingHTTPServer):
+        # Windows 上 SO_REUSEADDR 允许多个进程同时绑定同一端口，导致请求落到旧进程；只在非 Windows 平台开启复用。
+        allow_reuse_address = sys.platform != 'win32'
         daemon_threads = True
         block_on_close = False
 
@@ -305,9 +308,11 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
                 self.connection_slots.release()
 
         def server_close(self):
-            self.stopping.set()
+            # 绑定端口失败时父类构造函数会调用本方法，此时下列属性尚未建立。
+            if hasattr(self, 'stopping'):
+                self.stopping.set()
             super().server_close()
-            if not self.closed:
+            if hasattr(self, 'closed') and not self.closed:
                 self.closed = True
                 self.application.close()
         def handle_error(self, request, address):
@@ -339,7 +344,12 @@ def main():
     except ValueError as exc:
         parser.error(str(exc))
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(message)s')
-    server = create_server(config, args.host, args.port, args.mock)
+    try:
+        server = create_server(config, args.host, args.port, args.mock)
+    except OSError as exc:
+        print('启动失败：无法监听 {}:{}（{}）。端口可能已被其他程序占用，请关闭占用程序或修改配置中的 port。'.format(
+            args.host or config.host, args.port or config.port, exc.strerror or exc), file=sys.stderr)
+        return 2
     import os
     pidfile = Path(config.data_dir) / 'server.pid'
     pidfile.write_text(json.dumps(dict(pid=os.getpid(), host=server.server_address[0], port=server.server_port)), encoding='utf-8')
@@ -361,4 +371,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())

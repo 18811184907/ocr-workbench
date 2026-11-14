@@ -93,10 +93,14 @@ class Revision3Test(unittest.TestCase):
         for value in ([{}] * 201, [{'key': 'x' * 65}], [{'label': 'x' * 65}], [{'value': 'x' * 2001}], ['bad']):
             with self.assertRaises(ServiceError):
                 self.call('PUT', path, dict(version=doc['version'], fields=value))
-        with self.assertRaises(ServiceError):
-            self.call('PUT', path, dict(version=doc['version'], checklist=[{}] * 51))
+        # 契约修订 5：清单为字符串数组；超 50 项、超长项、对象项均拒绝。
+        for value in (['x'] * 51, ['x' * 65], [{}], [{'checked': True}]):
+            with self.assertRaises(ServiceError):
+                self.call('PUT', path, dict(version=doc['version'], checklist=value))
+        accepted = self.call('PUT', path, dict(version=doc['version'], checklist=['户名', '账号']))
+        doc = accepted.get('document', doc) if isinstance(accepted, dict) else doc
         result = self.call('PUT', path, dict(version=doc['version'], fields=[dict(name='n' * 100, value='ok', key='k' * 64)]))
-        detail = json.loads(self.app.db.one("SELECT detail_json FROM audit_log WHERE action='fields_update'")['detail_json'])
+        detail = json.loads(self.app.db.one("SELECT detail_json FROM audit_log WHERE action='fields_update' ORDER BY id DESC LIMIT 1")['detail_json'])
         self.assertLessEqual(len(detail['changes'][0]['name']), 64)
         self.assertEqual(len(result['document']['fields']), 1)
 

@@ -24,7 +24,7 @@ function render(){
  if(readonly){$('editor').readOnly=true;['category','retry','cancel','remove','restore','editToggle','confirm','supplemented','recognizeRotation','regionSelect'].forEach(id=>{const node=document.getElementById(id);if(node)node.disabled=true;});document.querySelectorAll('#fieldsPanel input,#fieldsPanel > button,#checklist input').forEach(node=>node.disabled=true);}
  ['pageUp','pageDown'].forEach(id=>{if(readonly)$(id).disabled=true;$(id).title='调整材料页序并保存到服务器';});
  if(p&&p.image_purged){$('regionSelect').disabled=true;$('recognizeRotation').disabled=true;}
- ['import','entrySingle','entryBatch','entryMerge','files'].forEach(id=>$(id).disabled=!canWork()||!A.getHealth());
+ ['import','importMerge','entrySingle','entryBatch','entryMerge','files'].forEach(id=>$(id).disabled=!canWork()||!A.getHealth());
  document.querySelectorAll('.overview').forEach(node=>node.hidden=['history','admin'].includes(view));
  // 只在历史/管理视图强制隐藏；作业台视图下的显隐由 r5.js 按剩余上传数决定，这里不能强制显示。
  ['pauseQueue','remainingTime'].forEach(id=>{const node=document.getElementById(id);if(node&&['history','admin'].includes(view))node.hidden=true;});

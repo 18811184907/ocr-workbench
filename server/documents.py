@@ -131,6 +131,11 @@ class Documents:
                 if not isinstance(value, list) or len(value) > (200 if key == 'fields' else 50):
                     fail()
                 for item in value:
+                    if key == 'checklist':
+                        # 契约修订 5：核对清单为已勾选项名称的字符串数组。
+                        if not isinstance(item, str) or len(item) > 64:
+                            fail()
+                        continue
                     if not isinstance(item, dict):
                         fail()
                     for field, limit in (('key', 64), ('label', 64), ('value', 2000)):

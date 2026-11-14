@@ -33,8 +33,11 @@ main{display:grid;grid-template-columns:260px minmax(0,1fr);gap:12px;flex:1;min-
 @media(min-width:1101px){header{flex-wrap:nowrap;gap:10px}header .brand small{font-size:11px}.sessionLabel{display:none}.textTabs{flex-wrap:nowrap}.textTabs button{padding:3px 4px}}
 @media(max-width:600px){.resultSummary .resultCard{min-height:52px;gap:4px}.resultCard b{font-size:22px}#regionSelect i{font-size:16px}}
 /* Claude 验收修正：字段行压到 30px 保证 1366×768 下完整显示 8 行；字号守住正文不小于 13px；确认按钮恢复通栏 */
-#fieldsPanel th,#fieldsPanel td{height:30px;padding:1px 4px}
-#fieldsPanel input{height:25px;min-height:25px}
+#fieldsPanel th,#fieldsPanel td{height:28px;padding:1px 4px}
+#fieldsPanel input{height:24px;min-height:24px}
 #fieldsPanel .fieldLink,#fieldsPanel .fieldLink i{font-size:13px}
 #fieldsPanel .badge,#fieldsPanel small{font-size:12px}
 .fieldsOpen #confirm{flex:1 1 auto;min-width:50%}
+/* 作业已有材料时空状态入口不再显示，合并导入需常驻入口 */
+#importMerge{padding:3px 6px;font-size:13px;min-height:28px}
+@media(max-width:600px){#importMerge{display:none}}

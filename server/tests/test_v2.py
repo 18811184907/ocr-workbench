@@ -235,7 +235,7 @@ class V2Test(unittest.TestCase):
         self.assertIn('document', conflict)
         status, value, _ = self.call('PUT', '/api/documents/{}'.format(document['id']), {
             'version': document['version'], 'category': 'contract',
-            'fields': [{'name': 'company', 'value': 'Fictional Company'}], 'checklist': [{'checked': True}]})
+            'fields': [{'name': 'company', 'value': 'Fictional Company'}], 'checklist': ['户名', '账号']})
         self.assertEqual(status, 200, value)
         document = self.get_document(document)
         self.assertEqual(document['category'], 'contract')

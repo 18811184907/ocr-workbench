@@ -86,7 +86,7 @@ class QueueWorker:
         try:
             return recognize(data, size, self.config, self.config.mock)
         except ServiceError as exc:
-            self.last_error = dict(code=exc.code)
+            self.last_error = dict(code=exc.code, time=now())
             raise ServiceError(exc.code, '识别失败，请重试或联系管理员', exc.status, exc.retryable) from None
         finally:
             slots.release()
@@ -105,7 +105,7 @@ class QueueWorker:
             except Exception as exc:
                 # Never log exception messages: upstream/database details may contain data.
                 logging.getLogger('ocr.worker').error('worker_failure page_id=%s type=%s', page_id, type(exc).__name__)
-                self.last_error = dict(code='INTERNAL')
+                self.last_error = dict(code='INTERNAL', time=now())
                 retry = isinstance(exc, sqlite3.OperationalError) and any(
                     word in str(exc).lower() for word in ('locked', 'busy'))
                 try:
@@ -168,7 +168,7 @@ class QueueWorker:
                 return
             latency = int((time.monotonic() - started) * 1000)
             if error:
-                self.last_error = dict(code=error.code)
+                self.last_error = dict(code=error.code, time=now())
                 self.db.execute("UPDATE pages SET status='failed',error_code=?,error_message=?,latency_ms=?,"
                                 'version=version+1,updated_at=? WHERE id=?',
                                 (error.code, '识别失败，请重试或联系管理员', latency, now(), page_id))
