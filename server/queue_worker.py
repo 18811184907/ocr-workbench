@@ -1,0 +1,141 @@
+"""FIFO OCR workers; the database is the durable source of truth."""
+import base64
+import queue
+import threading
+import time
+
+from . import audit
+from .db import now
+from .ocr_client import ServiceError, recognize
+
+
+class QueueWorker:
+    def __init__(self, db, storage, config):
+        self.db, self.storage, self.config = db, storage, config
+        self.queue = queue.Queue()
+        self.stopping = threading.Event()
+        self.closed = threading.Event()
+        self.threads = []
+        self.slots = threading.BoundedSemaphore(config.max_concurrency)
+        self.activity = threading.Condition()
+        self.active = 0
+        self.last_ok_at, self.last_error = None, None
+
+    def start(self):
+        with self.db.transaction():
+            self.db.execute("UPDATE pages SET status='queued' WHERE status='recognizing'")
+            pending = self.db.query("SELECT p.id FROM pages p JOIN documents d ON d.id=p.document_id "
+                                    "JOIN batches b ON b.id=d.batch_id WHERE p.status='queued' "
+                                    "AND d.deleted_at IS NULL AND b.status='open' ORDER BY p.id")
+            for item in pending:
+                self.enqueue(item['id'])
+        for number in range(self.config.max_concurrency):
+            thread = threading.Thread(target=self.run, name='ocr-worker-' + str(number), daemon=True)
+            self.threads.append(thread)
+            thread.start()
+
+    def enqueue(self, page_id):
+        if not self.stopping.is_set():
+            self.queue.put(page_id)
+
+    def stop(self, timeout=10):
+        self.stopping.set()
+        deadline = time.monotonic() + timeout
+        for thread in self.threads:
+            thread.join(max(0, deadline - time.monotonic()))
+        with self.activity:
+            while self.active and time.monotonic() < deadline:
+                self.activity.wait(max(0, deadline - time.monotonic()))
+        with self.db.lock:
+            self.closed.set()
+
+    def cancel(self, document_id):
+        self.db.execute("UPDATE pages SET status='cancelled',version=version+1,updated_at=? "
+                        "WHERE document_id=? AND status IN ('waiting','queued','recognizing')", (now(), document_id))
+
+    def region(self, data, size):
+        deadline = time.monotonic() + self.config.queue_wait_seconds
+        while True:
+            if self.stopping.is_set():
+                raise ServiceError('BUSY', '服务正在关闭', 503, True)
+            if self.slots.acquire(timeout=min(0.1, max(0, deadline - time.monotonic()))):
+                break
+            if time.monotonic() >= deadline:
+                raise ServiceError('BUSY', '识别服务繁忙，请稍后重试', 429, True)
+        with self.activity:
+            if self.stopping.is_set():
+                self.slots.release()
+                raise ServiceError('BUSY', '服务正在关闭', 503, True)
+            self.active += 1
+        try:
+            return recognize(data, size, self.config, self.config.mock)
+        finally:
+            self.slots.release()
+            with self.activity:
+                self.active -= 1
+                self.activity.notify_all()
+
+    def run(self):
+        while not self.stopping.is_set():
+            try:
+                page_id = self.queue.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            try:
+                self.process(page_id)
+            finally:
+                self.queue.task_done()
+
+    def process(self, page_id):
+        with self.db.transaction():
+            page = self.db.one('SELECT p.*,d.name,d.page_count,d.user_id,d.batch_id FROM pages p '
+                               'JOIN documents d ON d.id=p.document_id JOIN batches b ON b.id=d.batch_id '
+                               "WHERE p.id=? AND p.status='queued' AND d.deleted_at IS NULL AND b.status='open'",
+                               (page_id,))
+            if not page:
+                return
+            self.db.execute("UPDATE pages SET status='recognizing',attempts=attempts+1,updated_at=? WHERE id=?",
+                            (now(), page_id))
+            attempt = page['attempts'] + 1
+        started = time.monotonic()
+        error = None
+        try:
+            raw = self.storage.read(page['image_path'])
+            data = dict(image='data:{};base64,{}'.format(page['image_mime'], base64.b64encode(raw).decode('ascii')),
+                        filename=page['name'], page=page['page_no'], pages=page['page_count'], request_id=str(page_id))
+            text, finish, _ = self.region(data, len(raw))
+            status = 'truncated' if finish == 'length' else ('empty' if not text.strip() else 'done')
+        except ServiceError as exc:
+            error = exc
+        except Exception:
+            error = ServiceError('INTERNAL', '识别处理失败', 500)
+        with self.db.lock:
+            if self.closed.is_set():
+                # A timed-out shutdown leaves recognizing rows for next-start recovery.
+                return
+            self.finish(page_id, page, attempt, started, error, text if not error else None,
+                        finish if not error else None, status if not error else None)
+
+    def finish(self, page_id, page, attempt, started, error, text, finish, status):
+        with self.db.transaction():
+            current = self.db.one('SELECT * FROM pages WHERE id=?', (page_id,))
+            if current['status'] != 'recognizing' or current['attempts'] != attempt:
+                return
+            latency = int((time.monotonic() - started) * 1000)
+            if error:
+                self.last_error = dict(code=error.code, time=now())
+                self.db.execute("UPDATE pages SET status='failed',error_code=?,error_message=?,latency_ms=?,"
+                                'version=version+1,updated_at=? WHERE id=?',
+                                (error.code, '识别失败，请重试或联系管理员', latency, now(), page_id))
+            else:
+                self.last_ok_at, self.last_error = now(), None
+                unchanged = current['text'] == current['model_text'] or current['text'] is None
+                self.db.execute('UPDATE pages SET status=?,model_text=?,text=?,finish_reason=?,latency_ms=?, '
+                                'error_code=NULL,error_message=NULL,version=version+1,updated_at=? WHERE id=?',
+                                (status, text, text if unchanged else current['text'], finish, latency, now(), page_id))
+            self.db.execute('UPDATE documents SET version=version+1,updated_at=? WHERE id=?',
+                            (now(), page['document_id']))
+            owner = self.db.one('SELECT * FROM users WHERE id=?', (page['user_id'],))
+            audit.write(self.db, 'recognize_failed' if error else 'recognize_done', owner,
+                        batch_id=page['batch_id'], document_id=page['document_id'], page_no=current['page_no'],
+                        detail={'code': error.code} if error else {'status': status})

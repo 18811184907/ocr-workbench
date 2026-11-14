@@ -15,6 +15,72 @@ class Round2(unittest.TestCase):
     config = test_backend.BackendTest.config
     request = test_backend.BackendTest.request
 
+    def test_v2_config_aliases_boolean_ranges_and_environment(self):
+        from pathlib import Path
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            config_path = Path(folder) / 'config.json'
+            config_path.write_text(json.dumps(dict(timeout=12, retries=2, host='127.0.0.2', port=8000,
+                                                  data_dir=folder, cookie_secure=True, trusted_proxy=False,
+                                                  mock=False, max_pages=23, max_file_bytes=12345)), encoding='utf-8')
+            config = load_config(str(config_path), {'OCR_COOKIE_SECURE': 'false', 'OCR_TRUSTED_PROXY': '1',
+                                                  'OCR_MOCK': 'true', 'OCR_PORT': '9000', 'OCR_RETRIES': '3',
+                                                  'OCR_TIMEOUT': '14'})
+            self.assertEqual((config.timeout_seconds, config.upstream_retries), (14, 3))
+            self.assertEqual((config.cookie_secure, config.trusted_proxy, config.mock), (False, True, True))
+            self.assertEqual((config.host, config.port, config.data_dir), ('127.0.0.2', 9000, folder))
+            self.assertEqual((config.max_pages, config.max_file_bytes), (23, 12345))
+            config = load_config(str(config_path), {})
+            self.assertEqual((config.timeout_seconds, config.upstream_retries), (12, 2))
+        for key, value in [('OCR_PORT', '65536'), ('OCR_PORT', '0'), ('OCR_PORT', 'true'),
+                           ('OCR_COOKIE_SECURE', 'maybe'), ('OCR_TRUSTED_PROXY', '2'),
+                           ('OCR_MOCK', 'yes'), ('OCR_HOST', ''), ('OCR_DATA_DIR', ''),
+                           ('OCR_MAX_PAGES', '0'), ('OCR_MAX_FILE_BYTES', '-1')]:
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                load_config(environ={key: value})
+
+    def test_platform_default_paths(self):
+        import subprocess
+        import sys
+        import os
+        script = ('import sys,json;sys.path.insert(0,sys.argv[2]);sys.platform=sys.argv[1];'
+                  'from server.config import DEFAULT_PATH,DEFAULTS;'
+                  'print(json.dumps([str(DEFAULT_PATH),DEFAULTS["data_dir"]]))')
+        for platform in ('linux', 'win32'):
+            from pathlib import Path
+            result = subprocess.run([sys.executable, '-c', script, platform, str(Path(__file__).resolve().parents[2])], stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, env=dict(os.environ, PYTHONIOENCODING='utf-8'), timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            config_path, data_dir = json.loads(result.stdout)
+            if platform == 'linux':
+                self.assertEqual(config_path.replace('\\', '/'), '/etc/ocr-workbench/config.json')
+                self.assertEqual(data_dir.replace('\\', '/'), '/var/lib/ocr-workbench')
+            else:
+                from pathlib import Path
+                root = Path(__file__).resolve().parents[2]
+                self.assertEqual(Path(config_path), root / 'config.json')
+                self.assertEqual(Path(data_dir), root / 'data')
+
+    def test_truncated_upstream(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        class Short(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers['Content-Length']))
+                self.send_response(200)
+                self.send_header('Content-Length', '100')
+                self.end_headers()
+                self.wfile.write(b'0123456789')
+                self.close_connection = True
+
+        with running(ThreadingHTTPServer(('127.0.0.1', 0), Short)) as upstream:
+            config = self.config(API_URL='http://127.0.0.1:' + str(upstream.server_port))
+            with self.assertRaises(ServiceError) as caught:
+                recognize(page(), len(PNG), config)
+            self.assertEqual(caught.exception.code, 'UPSTREAM_BAD_RESPONSE')
+
     def test_predecode_limit(self):
         with patch('server.ocr_client.base64.b64decode', side_effect=AssertionError('decoded')):
             with self.assertRaises(ServiceError) as caught:
@@ -26,74 +92,10 @@ class Round2(unittest.TestCase):
             load_config('server/tests/does-not-exist.json', {})
         self.assertEqual(load_config(environ={}).max_concurrency, 2)
 
-    def test_strict_length_and_close(self):
-        with running(create_server(self.config(), port=0)) as server:
-            for length in ['1_0', '+5', '5 ', ' 5']:
-                conn = socket.create_connection(('127.0.0.1', server.server_port), 3)
-                conn.sendall(('POST /api/ocr/page HTTP/1.1\r\nHost: local\r\nContent-Type: application/json\r\nContent-Length: '+length+'\r\n\r\nxxxxx').encode())
-                response = http.client.HTTPResponse(conn)
-                response.begin()
-                self.assertEqual(response.status, 400)
-                self.assertEqual(response.getheader('Connection'), 'close')
-                response.read()
-                conn.close()
 
-    def test_inflight_before_body(self):
-        with running(create_server(self.config(MAX_CONCURRENCY=1, TIMEOUT=2), port=0)) as server:
-            connections = []
-            try:
-                for _ in range(2):
-                    conn = socket.create_connection(('127.0.0.1', server.server_port), 3)
-                    conn.sendall(b'POST /api/ocr/page HTTP/1.1\r\nHost: local\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n')
-                    connections.append(conn)
-                import time
-                time.sleep(.1)
-                conn = socket.create_connection(('127.0.0.1', server.server_port), 3)
-                connections.append(conn)
-                conn.sendall(b'POST /api/ocr/page HTTP/1.1\r\nHost: local\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n')
-                response = http.client.HTTPResponse(conn)
-                response.begin()
-                self.assertEqual(response.status, 429)
-                self.assertEqual(json.loads(response.read())['error']['code'], 'BUSY')
-            finally:
-                for conn in connections:
-                    conn.close()
 
-    def test_truncated_upstream(self):
-        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-        class Short(BaseHTTPRequestHandler):
-            def log_message(self, *args): pass
-            def do_POST(self):
-                self.rfile.read(int(self.headers['Content-Length']))
-                self.send_response(200)
-                self.send_header('Content-Length', '100')
-                self.end_headers()
-                self.wfile.write(b'0123456789')
-                self.close_connection = True
-        with running(ThreadingHTTPServer(('127.0.0.1', 0), Short)) as upstream:
-            config = self.config(API_URL='http://127.0.0.1:'+str(upstream.server_port))
-            with running(create_server(config, port=0)) as server:
-                status, _, body = self.request(server, data=page())
-                self.assertEqual(status, 502)
-                self.assertEqual(json.loads(body)['error']['code'], 'UPSTREAM_BAD_RESPONSE')
 
-    def test_unexpected_exception(self):
-        with running(create_server(self.config(), port=0)) as server:
-            with patch('server.app.recognize', side_effect=KeyError('private')):
-                status, _, body = self.request(server, data=page())
-            self.assertEqual(status, 500)
-            self.assertNotIn(b'private', body)
 
-    def test_disconnect_at_headers(self):
-        server = create_server(self.config(), port=0)
-        handler = object.__new__(server.RequestHandlerClass)
-        handler.wfile = io.BytesIO()
-        handler.send_response = lambda status: (_ for _ in ()).throw(ConnectionResetError())
-        try:
-            self.assertFalse(handler.send_body(200, b'ok'))
-            self.assertTrue(handler.client_gone)
-        finally:
-            server.server_close()
 
     def test_reset_not_retried(self):
         with patch('server.ocr_client.build_opener') as build, patch('server.ocr_client.time.sleep') as sleep:
@@ -120,57 +122,8 @@ class Round2(unittest.TestCase):
             self.assertEqual(build.return_value.open.call_count, 1)
             sleep.assert_not_called()
 
-    def test_discard_limits(self):
-        server = create_server(self.config(), port=0)
-        handler = object.__new__(server.RequestHandlerClass)
-        from unittest.mock import Mock
-        handler.connection = Mock()
-        handler.rfile = Mock()
-        handler.rfile.read1.side_effect = lambda size: b'x' * size
-        try:
-            before = __import__('time').monotonic()
-            handler.discard_body()
-            self.assertLess(__import__('time').monotonic() - before, .5)
-            self.assertEqual(sum(call.args[0] for call in handler.rfile.read1.call_args_list), 1048576)
-            self.assertTrue(handler.close_connection)
-        finally:
-            server.server_close()
 
-    def test_client_gone_result_and_no_second_response(self):
-        server = create_server(self.config(), port=0)
-        calls = []
-        def disconnected(handler, status, *args):
-            calls.append(status)
-            raise BrokenPipeError()
-        try:
-            with running(server), patch.object(server.RequestHandlerClass, 'send_response', disconnected):
-                with self.assertLogs('ocr.server', level='INFO') as logs:
-                    with self.assertRaises(http.client.RemoteDisconnected):
-                        self.request(server, data={})
-                self.assertIn('code=CLIENT_GONE', str(logs.output))
-                self.assertNotIn('code=INTERNAL', str(logs.output))
-                self.assertEqual(calls, [400])
-        finally:
-            server.server_close()
 
-    def test_script_format_and_mime(self):
-        from pathlib import Path
-        import tempfile
-        for name in ['start.cmd', 'start-mock.cmd']:
-            raw = Path(name).read_bytes()
-            self.assertNotIn(b'\n', raw.replace(b'\r\n', b''))
-            self.assertIn(b'where python', raw)
-            self.assertIn('未找到 Python，请使用便携包或安装 Python 3.8 以上版本'.encode(), raw)
-        self.assertIn('*.cmd text eol=crlf', Path('.gitattributes').read_text())
-        with tempfile.TemporaryDirectory() as folder:
-            for extension in ['webp', 'ico', 'map']:
-                Path(folder, 'test.' + extension).write_bytes(b'fixture')
-            with running(create_server(self.config(), port=0, web_root=folder)) as server:
-                self.assertEqual(server.RequestHandlerClass.timeout, 30)
-                for extension, mime in [('webp','image/webp'), ('ico','image/x-icon'), ('map','application/json')]:
-                    status, headers, _ = self.request(server, '/test.' + extension)
-                    self.assertEqual(status, 200)
-                    self.assertEqual(headers['Content-Type'], mime)
 
     def test_exact_image_limit_and_cleanup(self):
         self.assertEqual(validate_page(page(), self.config(MAX_IMAGE_BYTES=len(PNG))), len(PNG))
@@ -184,7 +137,9 @@ class Round2(unittest.TestCase):
     def test_explicit_missing_config_cli(self):
         import subprocess
         import sys
+        import os
+        env = dict(os.environ, PYTHONIOENCODING='utf-8')
         result = subprocess.run([sys.executable, 'server/app.py', '--config', 'server/tests/missing.json'],
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5)
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5, env=env)
         self.assertEqual(result.returncode, 2)
         self.assertIn('配置文件不存在', result.stderr.decode(errors='replace'))

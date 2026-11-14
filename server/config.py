@@ -2,22 +2,33 @@
 import json
 import math
 import os
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 DEFAULTS = dict(api_url='', api_key='', model='PaddleOCR-VL-1.6', prompt='OCR:',
                 max_tokens=4096, timeout_seconds=180, max_concurrency=2,
-                queue_wait_seconds=300, max_image_bytes=15728640, upstream_retries=1)
+                queue_wait_seconds=300, max_image_bytes=15728640, upstream_retries=1,
+                max_pages=100, max_file_bytes=52428800, host='127.0.0.1', port=8765,
+                data_dir=str(Path('/var/lib/ocr-workbench') if sys.platform.startswith('linux')
+                             else Path(__file__).resolve().parent.parent / 'data'),
+                cookie_secure=False, trusted_proxy=False, mock=False)
 ENV = dict(api_url='OCR_API_URL', api_key='OCR_API_KEY', model='OCR_MODEL',
            prompt='OCR_PROMPT', max_tokens='OCR_MAX_TOKENS', timeout_seconds='OCR_TIMEOUT',
            max_concurrency='OCR_MAX_CONCURRENCY', queue_wait_seconds='OCR_QUEUE_WAIT',
            max_image_bytes='OCR_MAX_IMAGE_BYTES', upstream_retries='OCR_RETRIES')
+ENV.update({key: 'OCR_' + key.upper() for key in DEFAULTS if key not in ENV})
+DEFAULT_PATH = (Path('/etc/ocr-workbench/config.json') if sys.platform.startswith('linux')
+                else Path(__file__).resolve().parent.parent / 'config.json')
 
 
 def load_config(path=None, environ=None):
     if path is not None and not os.path.exists(path):
         raise ValueError('配置文件不存在：' + str(path))
     values = DEFAULTS.copy()
+    if path is None and DEFAULT_PATH.exists():
+        path = DEFAULT_PATH
     if path is not None and os.path.exists(path):
         try:
             with open(path, encoding='utf-8-sig') as source:
@@ -27,12 +38,26 @@ def load_config(path=None, environ=None):
         if not isinstance(data, dict):
             raise ValueError('配置文件必须为 JSON 对象')
         values.update({key: data[key] for key in DEFAULTS if key in data})
+        for alias, key in [('timeout', 'timeout_seconds'), ('retries', 'upstream_retries')]:
+            if alias in data and key not in data:
+                values[key] = data[alias]
     env = os.environ if environ is None else environ
     for key, variable in ENV.items():
         if variable in env:
             values[key] = env[variable]
+    for key in DEFAULTS:
+        generic = 'OCR_' + key.upper()
+        if generic in env:
+            values[key] = env[generic]
     for key, default in DEFAULTS.items():
         value = values[key]
+        if isinstance(default, bool):
+            if isinstance(value, str) and value.lower() in ('true', 'false', '1', '0'):
+                value = value.lower() in ('true', '1')
+            if type(value) is not bool:
+                raise ValueError(key + ' 必须为布尔值')
+            values[key] = value
+            continue
         if isinstance(default, str):
             if not isinstance(value, str):
                 raise ValueError(key + ' 必须为字符串')
@@ -51,6 +76,10 @@ def load_config(path=None, environ=None):
             values[key] = number
         except (ValueError, TypeError, OverflowError) as exc:
             raise ValueError(key + ' 必须为有效的非负数（容量及超时必须大于零，计数必须为整数）') from exc
+    if not 1 <= values['port'] <= 65535:
+        raise ValueError('port 必须为 1–65535')
+    if not values['data_dir'] or not values['host']:
+        raise ValueError('data_dir 和 host 不能为空')
     if values['api_url']:
         try:
             parts = urlsplit(values['api_url'])

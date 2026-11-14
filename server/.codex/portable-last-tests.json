@@ -1,0 +1,11 @@
+{
+  "command": [
+    "python",
+    "verify.py"
+  ],
+  "returncode": 0,
+  "fingerprint": "37684549ce6a62f13aabf18c619730dad0fa564fbe1f0194ea96d9c593a9250a",
+  "passed": true,
+  "stdout": "ͨ����������� C:\\Users\\Hebb\\AppData\\Local\\Temp\\tmp16wv1d6k\\data\\backups\\ocr-backup-20261114-000059.tar.gz\n",
+  "stderr": "..................................................................\n----------------------------------------------------------------------\nRan 66 tests in 64.634s\n\nOK\n"
+}

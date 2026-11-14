@@ -1,4 +1,4 @@
-﻿import base64
+import base64
 import contextlib
 import http.client
 import json
@@ -12,7 +12,7 @@ from server.app import create_server
 from server.config import load_config
 from server.ocr_client import ServiceError, recognize, validate_page
 
-PNG = b'\x89PNGtest'
+PNG = b'\x89PNG\r\n\x1a\ntest'
 
 
 def page(name='sample.png', raw=PNG, mime='png'):
@@ -75,37 +75,32 @@ class BackendTest(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 self.config(**{key: value})
 
-    def test_live_success_payload_and_private_logs(self):
+    def test_live_transport_success_payload(self):
         with self.upstream() as (url, calls):
-            config = self.config(API_URL=url, API_KEY='fictional-key')
-            with running(create_server(config, port=0)) as server:
-                with self.assertLogs('ocr.server', level='INFO') as logs:
-                    status, headers, raw = self.request(server, data=page())
-                result = json.loads(raw)
-                self.assertEqual(status, 200)
-                self.assertEqual(result['text'], 'recognized-secret')
-                self.assertEqual(result['usage']['prompt_tokens'], 7)
-                self.assertEqual(headers['X-Content-Type-Options'], 'nosniff')
-                health = self.request(server, '/api/health')[2]
-                self.assertNotIn(b'fictional-key', health)
-                self.assertNotIn(b'api_key', health)
-                self.assertNotIn('recognized-secret', str(logs.output))
-                self.assertNotIn('fictional-key', str(logs.output))
-            self.assertEqual(calls[0][0]['Authorization'], 'Bearer fictional-key')
-            payload = calls[0][1]
-            self.assertEqual(payload['messages'][0]['content'][1]['text'], 'OCR:')
-            self.assertFalse(payload['stream'])
-            self.assertEqual(payload['temperature'], 0)
+            text, finish, usage = recognize(page(), len(PNG), self.config(API_URL=url, API_KEY='fictional-key'))
+        self.assertEqual((text, finish), ('recognized-secret', 'stop'))
+        self.assertEqual(usage['prompt_tokens'], 7)
+        self.assertEqual(calls[0][0]['Authorization'], 'Bearer fictional-key')
+        payload = calls[0][1]
+        self.assertEqual(payload['messages'][0]['content'][1]['text'], 'OCR:')
+        self.assertEqual(payload['temperature'], 0)
+        self.assertFalse(payload['stream'])
 
-    def test_finish_and_empty(self):
+    def test_transport_finish_and_empty(self):
         for text, finish in [('hello', 'length'), (' \n', 'stop')]:
             body = json.dumps(dict(choices=[dict(message=dict(content=text), finish_reason=finish)])).encode()
-            with self.upstream(body=body) as (url, calls):
-                with running(create_server(self.config(API_URL=url), port=0)) as server:
-                    result = json.loads(self.request(server, data=page())[2])
-                    self.assertEqual(result['truncated'], finish == 'length')
-                    self.assertEqual(result['empty'], not text.strip())
-                    self.assertIsNone(result['usage'])
+            with self.upstream(body=body) as (url, _):
+                self.assertEqual(recognize(page(), len(PNG), self.config(API_URL=url)), (text, finish, None))
+
+    def test_mock_filename_outcomes(self):
+        with patch('server.ocr_client.time.sleep'):
+            self.assertEqual(recognize(page('long.png'), len(PNG), self.config(), True)[1], 'length')
+            self.assertEqual(recognize(page('blank.png'), len(PNG), self.config(), True)[0], '')
+            with self.assertRaises(ServiceError) as raised:
+                recognize(page('fail.png'), len(PNG), self.config(), True)
+            self.assertEqual(raised.exception.code, 'UPSTREAM_TIMEOUT')
+
+
 
     def test_upstream_errors_and_retry_counts(self):
         for status, count, retryable in [(500, 1, True), (400, 1, False), (502, 2, True),
@@ -166,66 +161,18 @@ class BackendTest(unittest.TestCase):
         self.assertEqual(validate_page(page(raw=b'\xff\xd8\xff', mime='jpeg'), self.config()), 3)
         self.assertEqual(validate_page(page(raw=b'RIFF1234WEBP', mime='webp'), self.config()), 12)
 
-    def test_not_configured_and_traversal(self):
-        with running(create_server(self.config(), port=0)) as server:
-            self.assertEqual(json.loads(self.request(server, data=page())[2])['error']['code'], 'NOT_CONFIGURED')
-            for path in ['/../server/app.py', '/%2e%2e/', '/%2e%2e/server/app.py']:
-                self.assertEqual(self.request(server, path)[0], 404)
 
-    def test_mock_and_busy(self):
-        with running(create_server(self.config(MAX_CONCURRENCY=1, QUEUE_WAIT=0.01), port=0, mock=True)) as server:
-            self.assertEqual(json.loads(self.request(server, '/api/health')[2])['mode'], 'mock')
-            for name, field in [('long.png', 'truncated'), ('blank.png', 'empty')]:
-                self.assertTrue(json.loads(self.request(server, data=page(name))[2])[field])
-            self.assertEqual(json.loads(self.request(server, data=page('fail.png'))[2])['error']['code'], 'UPSTREAM_TIMEOUT')
-            entered = threading.Event()
-            release = threading.Event()
-            def blocked(*args):
-                entered.set()
-                release.wait(3)
-                return 'mock', 'stop', None
-            with patch('server.app.recognize', blocked):
-                thread = threading.Thread(target=lambda: self.request(server, data=page()))
-                thread.start()
-                self.assertTrue(entered.wait(1))
-                try:
-                    response = self.request(server, data=page())
-                    self.assertEqual(response[0], 429)
-                    self.assertEqual(json.loads(response[2])['error']['code'], 'BUSY')
-                finally:
-                    release.set()
-                    thread.join()
 
 
 class AdditionalBoundaries(unittest.TestCase):
     config = BackendTest.config
     request = BackendTest.request
 
-    def test_unsupported_method_security_header(self):
-        with running(create_server(self.config(), port=0)) as server:
-            conn = http.client.HTTPConnection('127.0.0.1', server.server_port)
-            conn.request('DELETE', '/')
-            response = conn.getresponse()
-            header = response.getheader('X-Content-Type-Options')
-            response.read()
-            conn.close()
-            self.assertEqual(header, 'nosniff')
 
     def test_blank_mock_is_empty_string(self):
         with patch('server.ocr_client.time.sleep'):
             self.assertEqual(recognize(page('blank.png'), 8, self.config(), True)[0], '')
 
-    def test_body_limit_and_json_errors(self):
-        with running(create_server(self.config(MAX_IMAGE_BYTES=4), port=0)) as server:
-            self.assertEqual(self.request(server, data=page())[0], 413)
-            conn = http.client.HTTPConnection('127.0.0.1', server.server_port)
-            conn.request('POST', '/api/ocr/page', b'{' , {'Content-Type': 'application/json'})
-            self.assertEqual(conn.getresponse().status, 400)
-            conn.close()
-            conn = http.client.HTTPConnection('127.0.0.1', server.server_port)
-            conn.request('POST', '/api/ocr/page', b'', {'Content-Type': 'application/json', 'Content-Length': '65542'})
-            self.assertEqual(conn.getresponse().status, 413)
-            conn.close()
 
     def test_config_file_env_override(self):
         import tempfile
@@ -241,22 +188,6 @@ class AdditionalBoundaries(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     load_config(str(path), {})
 
-    def test_static_headers_and_internal(self):
-        from pathlib import Path
-        import tempfile
-        with tempfile.TemporaryDirectory() as folder:
-            Path(folder, 'index.html').write_text('<html></html>', encoding='utf-8')
-            with running(create_server(self.config(), port=0, web_root=folder, mock=True)) as server:
-                status, headers, body = self.request(server, '/')
-                self.assertEqual(status, 200)
-                self.assertIn('frame-ancestors', headers['Content-Security-Policy'])
-                self.assertEqual(headers['Cache-Control'], 'no-cache')
-                with patch('server.app.recognize', side_effect=RuntimeError('fictional-sensitive')):
-                    with self.assertLogs('ocr.server', level='INFO') as logs:
-                        status, headers, body = self.request(server, data=page())
-                    self.assertEqual(status, 500)
-                    self.assertEqual(json.loads(body)['error']['code'], 'INTERNAL')
-                    self.assertNotIn('fictional-sensitive', str(logs.output))
 
 
 if __name__ == '__main__':

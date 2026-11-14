@@ -1,0 +1,180 @@
+"""Ownership, document projections and editable resource operations."""
+import json
+import difflib
+
+from . import audit
+from .db import now
+from .ocr_client import ServiceError
+
+
+def fail(code='BAD_REQUEST', message='请求参数无效', status=400):
+    raise ServiceError(code, message, status)
+
+
+class Documents:
+    def __init__(self, db, worker):
+        self.db, self.worker = db, worker
+
+    def get(self, document_id, user, edit=False):
+        doc = self.db.one('SELECT d.*,b.status AS batch_status,u.username,u.display_name FROM documents d '
+                          'JOIN batches b ON b.id=d.batch_id JOIN users u ON u.id=d.user_id '
+                          'WHERE d.id=? AND d.deleted_at IS NULL', (document_id,))
+        if not doc or (doc['user_id'] != user['id'] and user['role'] != 'admin'):
+            fail('NOT_FOUND', '材料不存在', 404)
+        doc['editable'] = doc['user_id'] == user['id'] and doc['batch_status'] == 'open'
+        if edit and not doc['editable']:
+            fail('FORBIDDEN', '材料只读，不能修改', 403)
+        return doc
+
+    def page(self, doc, number):
+        page = self.db.one('SELECT * FROM pages WHERE document_id=? AND page_no=?', (doc['id'], number))
+        if not page:
+            fail('NOT_FOUND', '页不存在', 404)
+        return page
+
+    def summary(self, doc, user, detail=False):
+        pages = self.db.query('SELECT * FROM pages WHERE document_id=? ORDER BY page_no', (doc['id'],))
+        states = [p['status'] for p in pages]
+        running = any(s in ('waiting', 'queued', 'recognizing') for s in states)
+        needs = any(s in ('failed', 'truncated', 'empty', 'cancelled') for s in states)
+        keys = ('id', 'batch_id', 'name', 'category', 'page_count', 'review_status', 'export_count',
+                'created_at', 'updated_at', 'version', 'username', 'display_name', 'batch_status')
+        result = {key: doc[key] for key in keys if key in doc}
+        result.update(recognition='running' if running else ('needs' if needs else 'done'),
+                      pages_done=states.count('done'), pages_failed=sum(s in ('failed', 'truncated', 'empty', 'cancelled') for s in states),
+                      image_purged=any(p['image_purged_at'] for p in pages),
+                      editable=doc['user_id'] == user['id'] and doc['batch_status'] == 'open' and not doc['deleted_at'])
+        if detail:
+            result.update(fields=json.loads(doc['fields_json']), checklist=json.loads(doc['checklist_json']),
+                          pages=[self.page_detail(p) for p in pages])
+        return result
+
+    @staticmethod
+    def page_detail(page):
+        keys = ('id', 'page_no', 'status', 'finish_reason', 'latency_ms', 'error_code', 'error_message', 'attempts', 'version')
+        result = {key: page[key] for key in keys}
+        result.update(text=page['text'] or '', model_text=page['model_text'] or '',
+                      model_text_changed=(page['text'] or '') != (page['model_text'] or ''),
+                      image_url='/api/pages/{}/image'.format(page['id']) if page['image_path'] else None,
+                      image_purged=bool(page['image_purged_at']))
+        return result
+
+    def current(self, user, ip):
+        batch = self.db.one("SELECT * FROM batches WHERE user_id=? AND status='open' ORDER BY id DESC LIMIT 1", (user['id'],))
+        if not batch:
+            cursor = self.db.execute("INSERT INTO batches(user_id,status,created_at) VALUES(?,'open',?)", (user['id'], now()))
+            batch = self.db.one('SELECT * FROM batches WHERE id=?', (cursor.lastrowid,))
+            audit.write(self.db, 'batch_open', user, ip, batch_id=batch['id'])
+        return batch
+
+    def event(self, action, doc, user, ip, page=None, detail=None):
+        audit.write(self.db, action, user, ip, batch_id=doc['batch_id'], document_id=doc['id'],
+                    page_no=page['page_no'] if page else None, detail=detail)
+
+    def check_version(self, data, resource, doc, user):
+        if type(data.get('version')) is not int:
+            fail()
+        if data['version'] != resource['version']:
+            error = ServiceError('CONFLICT', '版本冲突，请读取最新材料', 409)
+            error.document = self.summary(self.get(doc['id'], user), user, True)
+            raise error
+
+    def touch(self, doc):
+        self.db.execute('UPDATE documents SET version=version+1,updated_at=? WHERE id=?', (now(), doc['id']))
+
+    def reset_review(self, doc, user, ip):
+        if doc['review_status'] == 'reviewed':
+            self.db.execute("UPDATE documents SET review_status='pending',reviewed_at=NULL WHERE id=?", (doc['id'],))
+            self.event('review_reset', doc, user, ip)
+
+    def create(self, data, user, ip, config):
+        count = data.get('page_count')
+        if type(count) is not int or count < 1:
+            fail()
+        if count > config.max_pages:
+            fail('TOO_LARGE', '页数超过限制', 413)
+        name, category = data.get('name'), data.get('category', '未分类')
+        if not isinstance(name, str) or not name.strip() or len(name) > 1024 or not isinstance(category, str) or len(category) > 256:
+            fail()
+        batch = self.current(user, ip)
+        stamp = now()
+        cursor = self.db.execute('INSERT INTO documents(batch_id,user_id,name,category,page_count,created_at,updated_at) '
+                                 'VALUES(?,?,?,?,?,?,?)', (batch['id'], user['id'], name, category, count, stamp, stamp))
+        document_id = cursor.lastrowid
+        for number in range(1, count + 1):
+            self.db.execute("INSERT INTO pages(document_id,page_no,status,updated_at) VALUES(?,?,'waiting',?)",
+                            (document_id, number, stamp))
+        doc = self.get(document_id, user)
+        self.event('document_create', doc, user, ip)
+        return self.summary(doc, user, True)
+
+    def update(self, doc, data, user, ip):
+        self.check_version(data, doc, doc, user)
+        for key, column in [('name', 'name'), ('category', 'category'), ('fields', 'fields_json'), ('checklist', 'checklist_json')]:
+            if key not in data:
+                continue
+            value = data[key]
+            if key in ('name', 'category'):
+                if not isinstance(value, str) or not value.strip() or len(value) > 1024:
+                    fail()
+            else:
+                if not isinstance(value, list):
+                    fail()
+                value = json.dumps(value, ensure_ascii=False)
+            # Column is selected exclusively from the literal whitelist above.
+            self.db.execute('UPDATE documents SET ' + column + '=? WHERE id=?', (value, doc['id']))
+            if key == 'category':
+                self.event('category_change', doc, user, ip)
+            if key in ('fields', 'checklist'):
+                changes = []
+                before = json.loads(doc[column])
+                if key == 'fields':
+                    def entries(items):
+                        return {str(item.get('name', item.get('key', index))): item.get('value', '')
+                                for index, item in enumerate(items) if isinstance(item, dict)}
+                    old, new = entries(before), entries(data[key])
+                    for name in sorted(set(old) | set(new)):
+                        if old.get(name) != new.get(name):
+                            changes.append({'name': name, 'old': str(old.get(name, ''))[:6] + '…',
+                                            'new': str(new.get(name, ''))[:6] + '…'})
+                self.event('fields_update', doc, user, ip, detail={'kind': key, 'count': len(data[key]), 'changes': changes})
+                self.reset_review(doc, user, ip)
+        self.touch(doc)
+        return self.summary(self.get(doc['id'], user), user, True)
+
+    def save_text(self, doc, page, text, user, ip, restore=False):
+        if not isinstance(text, str):
+            fail()
+        old = page['text'] or ''
+        self.db.execute('UPDATE pages SET text=?,version=version+1,updated_at=? WHERE id=?', (text, now(), page['id']))
+        self.reset_review(doc, user, ip)
+        self.touch(doc)
+        added, removed = 0, 0
+        for tag, left, right, new_left, new_right in difflib.SequenceMatcher(
+                a=old.splitlines(), b=text.splitlines(), autojunk=False).get_opcodes():
+            if tag in ('replace', 'delete'):
+                removed += right - left
+            if tag in ('replace', 'insert'):
+                added += new_right - new_left
+        self.event('text_restore' if restore else 'text_edit', doc, user, ip, page,
+                   {'before_chars': len(old), 'after_chars': len(text),
+                    'added_lines': added, 'removed_lines': removed})
+        return self.page_detail(self.page(doc, page['page_no']))
+
+    def reorder(self, doc, data, user, ip):
+        self.check_version(data, doc, doc, user)
+        ids = data.get('page_ids')
+        pages = self.db.query('SELECT id,page_no FROM pages WHERE document_id=?', (doc['id'],))
+        if (not isinstance(ids, list) or any(type(value) is not int for value in ids)
+                or len(ids) != len(pages) or set(ids) != {p['id'] for p in pages}):
+            fail()
+        # Move every row out of the positive range before assigning the permutation.
+        # The surrounding transaction preserves the UNIQUE(document_id,page_no) key.
+        self.db.execute('UPDATE pages SET page_no=-page_no WHERE document_id=?', (doc['id'],))
+        for number, page_id in enumerate(ids, 1):
+            self.db.execute('UPDATE pages SET page_no=?,version=version+1,updated_at=? WHERE id=?',
+                            (number, now(), page_id))
+        self.reset_review(doc, user, ip)
+        self.touch(doc)
+        self.event('page_reorder', doc, user, ip)
+        return self.summary(self.get(doc['id'], user), user, True)

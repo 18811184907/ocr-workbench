@@ -5,7 +5,7 @@ const C=require('../core.js'),F=require('../fields.js'),R=require('../results.js
 // Only the DOM surface used by setupR5 is emulated; business modules run unchanged.
 function harness(docs,hash='',mutate=source=>source){
   let document,clock=0,current=0,api,paused=false;
-  const downloads=[],blobs=[],timers=[],calls={rows:[],summaries:[],sensitive:[],dirty:[]},messages=[];
+  const downloads=[],blobs=[],timers=[],calls={rows:[],summaries:[],sensitive:[],dirty:[],persisted:[]},messages=[];
   class Element{
     constructor(tag){this.tagName=tag.toUpperCase();this.children=[];this.parentNode=null;this.dataset={};this.style={};this.attributes={};this.listeners={};this.className='';this.hidden=false;this.value='';this._text='';
       this.classList={contains:c=>this.className.split(/\s+/).includes(c),add:(...cs)=>{this.className=Array.from(new Set(this.className.split(/\s+/).filter(Boolean).concat(cs))).join(' ');},remove:c=>{this.className=this.className.split(/\s+/).filter(x=>x!==c).join(' ');},toggle:(c,on)=>{const active=on===undefined?!this.classList.contains(c):on;active?this.classList.add(c):this.classList.remove(c);return active;}};
@@ -47,7 +47,7 @@ function harness(docs,hash='',mutate=source=>source){
   for(const [tag,cls] of [['main',''],['div','overview'],['div','editorPane'],['div','viewerTools']]){const n=new Element(tag);n.className=cls;document.body.append(n);}
   document.getElementById('modal').hidden=true;
   const A={docs:()=>docs,doc:()=>docs[current],page:()=>docs[current]&&docs[current].pages[0],pageIndex:()=>0,session:()=>1,
-    render:()=>api.render(),dirty:d=>{d.reviewed=false;d.exported=false;calls.dirty.push(d);},message:m=>messages.push(m),modal:async()=>null,sensitive:async list=>{calls.sensitive.push(list);return true;},trackURL(){},releaseURL(){},stopEditing(){},focusField(){},retry(){},select:id=>{current=docs.findIndex(d=>d.id===id);},paused:()=>paused,pause:v=>paused=v,eta:()=>2};
+    render:()=>api.render(),dirty:d=>{d.reviewed=false;d.exported=false;calls.dirty.push(d);},persistFields:d=>calls.persisted.push(d),message:m=>messages.push(m),modal:async()=>null,sensitive:async list=>{calls.sensitive.push(list);return true;},trackURL(){},releaseURL(){},stopEditing(){},focusField(){},retry(){},select:id=>{current=docs.findIndex(d=>d.id===id);},paused:()=>paused,pause:v=>paused=v,eta:()=>2};
   const results={...R,rows:list=>{const value=R.rows(list);calls.rows.push(value);return value;},summarize:(list,rows)=>{calls.summaries.push(rows);return R.summarize(list,rows);}};
   const context={document,window:{addEventListener(){},confirm:()=>true},location:{hash},OCRCore:C,OCRFields:F,OCRResults:results,Blob,URL:{createObjectURL:blob=>{blobs.push(blob);return String(Math.random());},revokeObjectURL(){}},setTimeout:(fn,ms)=>{const t={fn,ms,at:clock+ms};timers.push(t);return t;},clearTimeout:t=>{const at=timers.indexOf(t);if(at>=0)timers.splice(at,1);},console};
   vm.runInNewContext(mutate(source),context);api=context.setupR5(A);
@@ -56,6 +56,12 @@ function harness(docs,hash='',mutate=source=>source){
 }
 const material=(id,extra={})=>({id,name:'material'+id+'.png',category:'未分类',reviewed:true,pages:[{status:'完成',text:'项目：值',original:'项目：值'}],fields:[],...extra});
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
+
+test('编辑文本后的字段重新抽取也提交服务器保存队列',()=>{
+ const d=material(1,{category:'业务凭证',reviewed:false}),h=harness([d]);h.api.render();
+ d.pages[0].text='付款账号：12345678';h.$('editor').dispatchEvent({type:'input'});h.advance(399);assert.equal(h.calls.persisted.length,0);h.advance(1);
+ assert.equal(d.fields.find(f=>f.key==='payerAccount').value,'12345678');assert.equal(h.calls.persisted.length,1);assert.equal(h.calls.persisted[0],d);
+});
 
 test('结果视图隐藏时不构建行，显示时汇总复用同一份行',()=>{
   const h=harness([material(1)]);h.api.render();assert.equal(h.calls.rows.length,0);

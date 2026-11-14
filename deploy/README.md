@@ -1,0 +1,208 @@
+# OCR 工作台 Linux 离线运维手册
+
+本手册面向行内 Linux 运维人员，适用于 v2。根目录 README 尚含 v1 的临时存储描述；v2 数据以本手册和接口约定为准。上线前须在与生产相同的架构、发行版上完成安装、模型识别、备份恢复和升级演练。
+
+## 环境要求
+
+- 目标架构：x86_64 或 aarch64（鲲鹏），两种架构分别准备运行时。
+- 目标发行版：麒麟 V10、统信 UOS、openEuler、CentOS 7/8、Ubuntu 20.04+，使用 bash、systemd、util-linux（runuser）、标准文件工具。
+- Python 3.8+，包含 sqlite3，SQLite 3.8+。安装程序依次尝试 python3.12 至 python3.8、python3、包内 runtime/python/bin/python3，并实际导入 sqlite3。
+- 数据目录使用支持 SQLite WAL 锁机制的本地磁盘，不放在 NFS 共享盘。容量按原件、数据库、备份、升级留存目录和恢复临时副本合计预留。
+- 安装、升级、卸载需要 root。应用以 nologin 的 ocr 用户运行，程序由 root 管理。服务器时区应按行内标准设置，并通过内网时间源同步。
+- 未附运行时且系统 Python 过低时，通过批准的离线软件源安装发行版 python38/python3.9 及其 sqlite 支持包；不要替换系统 Python。也可在打包时附带同架构、适配目标 glibc 的独立 Python。
+
+本材料未在上述全部发行版实装。CentOS 7 的 systemd 219 使用 ProtectSystem=full、ReadWriteDirectories，删除不支持的 ProtectKernelTunables；较新版本使用 strict 加固。219 的文件系统只读范围较窄，应依靠程序目录 root 所有权和 0755/0644 权限补充限制。
+
+## 离线打包与拷贝
+
+打包机需要 Python 3.9+。脚本只读取本地文件并写 dist，不下载组件。无运行时的包可跨两种架构使用；附运行时的包只能用于对应架构。打包前先核实 server/manage.py 已合流；安装会拒绝缺少该文件的包。
+
+```bash
+bash build-linux.sh
+bash build-linux.sh --arch x86_64 --with-python /path/to/extracted/python
+bash build-linux.sh --arch aarch64 --with-python /offline/cpython-aarch64-install_only.tar.gz
+```
+
+Windows 执行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build-linux.ps1
+powershell -ExecutionPolicy Bypass -File build-linux.ps1 -Arch x86_64 -WithPython C:\offline\python
+powershell -ExecutionPolicy Bypass -File build-linux.ps1 --arch aarch64 --with-python C:\offline\cpython-aarch64-install_only.tar.gz
+```
+
+`--with-python` 接收 python-build-standalone install_only 的 tar.gz，或已解压目录（内含 bin/python3，也接受其上一级含 python/ 的目录）。`--arch x86_64|aarch64` 指定目标架构，默认 x86_64；打包器检查 Python 的 Linux ELF 架构，不匹配则拒绝。压缩包直接读入归档，不向工作区解压；拒绝越界路径、链接和特殊文件。Windows 参数同时接受 -WithPython/-Arch 与 --with-python/--arch。通过批准的渠道预先取得运行时并校验发布方摘要，不把 Windows Python 放进 Linux 包。应在目标发行版验证动态链接库和架构；脚本不保证任意运行时的 glibc 兼容性。
+
+产物为 dist/ocr-workbench-2.0.0-linux-x86_64.tar.gz 或 dist/ocr-workbench-2.0.0-linux-aarch64.tar.gz。包内 manifest.json 校验普通文件完整性，不能代替来源认证。请通过内网文件传输或审批后的移动介质拷贝，在两端计算 sha256sum 比较，避免在工单中附带配置密钥或密码文件。
+
+```bash
+sha256sum ocr-workbench-2.0.0-linux-x86_64.tar.gz
+mkdir -p /srv/ocr-release/2.0.0
+tar -xzf ocr-workbench-2.0.0-linux-x86_64.tar.gz -C /srv/ocr-release/2.0.0
+cd /srv/ocr-release/2.0.0
+bash deploy/install.sh --dry-run
+sudo bash deploy/install.sh
+```
+
+安装程序询问模型地址、名称、可留空的 API Key、监听地址和端口；模型默认值只从随包示例读取。默认 127.0.0.1:8765，推荐配置本机 nginx。没有 nginx 且需要其他电脑访问时，可设 0.0.0.0，防火墙只允许批准的终端网段访问。
+
+非交互安装先使用安全编辑器创建仅 root 可读的密码文件，内容为单行初始密码，以换行结束，不把密码写进命令历史。首次密码至少 8 位且含字母和数字，不能与用户名相同。
+
+```bash
+sudo chmod 600 /root/ocr-admin.password
+sudo bash deploy/install.sh --non-interactive --admin-username admin \
+  --admin-password-file /root/ocr-admin.password --host 127.0.0.1 --port 8765
+```
+
+模型参数可用 `--api-url`、`--model`、`--api-key`，或环境变量 OCR_API_URL、OCR_MODEL、OCR_API_KEY；监听支持 OCR_HOST、OCR_PORT，管理员名支持 OCR_ADMIN_USERNAME。密钥优先通过受控环境注入，命令行参数可能被进程列表和历史记录看到。sudo 是否保留环境由本机策略决定，应显式配置允许的变量。以上变量用于首次生成配置，已有配置不会被覆盖。初始密码文件使用后按行内凭据处理制度删除。
+
+安装目录与权限：
+
+| 路径 | 用途与权限 |
+|---|---|
+| /opt/ocr-workbench | 程序 root 所有；.python 指向选中的系统或包内解释器 |
+| /etc/ocr-workbench | 0750 root:ocr |
+| /etc/ocr-workbench/config.json | 0640 root:ocr，包含模型密钥 |
+| /var/lib/ocr-workbench | 0750 ocr:ocr；ocr.db、images/、backups/ |
+
+重复安装保留程序、配置和账号，仅复核初始化并启用服务；版本替换使用 upgrade.sh。已有 ocr 账号必须不是 root 且 shell 为 nologin。不要把选中的系统解释器装在 /root 或普通用户家目录，ProtectHome 会阻止读取。
+
+## 首次登录与建账号
+
+使用安装时创建的管理员登录。首个管理员由 init 创建，约定规定无需强制改密；仍应遵守行内口令制度。管理员在账号管理界面创建 operator 或 admin，临时密码只显示一次，通过批准渠道交付。新建、重置账号首次登录必须修改密码。不得共用管理员账号；不能禁用或改为普通操作员最后一个启用管理员。
+
+命令行应以 ocr 用户执行，避免数据库变成 root 所有。以下操作会输出临时密码，应在受控终端执行，避免录屏、日志和工单泄露。
+
+```bash
+sudo -u ocr /opt/ocr-workbench/.python /opt/ocr-workbench/server/manage.py create-user \
+  --username operator01 --display-name 操作员 --role operator --config /etc/ocr-workbench/config.json
+sudo -u ocr /opt/ocr-workbench/.python /opt/ocr-workbench/server/manage.py reset-password \
+  --username operator01 --config /etc/ocr-workbench/config.json
+```
+
+## 配置项
+
+修改前备份配置到受控目录，使用 sudo 编辑，保持 root:ocr 0640，重启服务后执行 check。环境变量 OCR_* 可覆盖同名键；systemd 默认不继承安装终端环境，需持久覆盖时用受限权限的服务配置，不把密钥写入可公开读取的 unit。生产建议直接管理 config.json。
+
+| 键 | 用途与默认值 |
+|---|---|
+| api_url | 模型完整接口地址；首次安装取示例，不在本手册写真实地址 |
+| api_key | 模型密钥，可为空 |
+| model | 模型标识，取示例默认值 |
+| prompt | 识别提示词，示例 OCR: |
+| max_tokens | 单页输出上限，示例 4096；达到上限需人工检查截断 |
+| timeout_seconds | 模型超时 180 秒；后端同时接受 timeout 别名，主键优先 |
+| max_concurrency | 模型并发，示例 2，按模型承载能力调整 |
+| queue_wait_seconds | 排队等待上限 300 秒 |
+| upstream_retries | 重试 1 次；后端同时接受 retries 别名，主键优先 |
+| max_image_bytes | 单页图片上限，示例 15728640 字节（15 MiB） |
+| max_pages / max_file_bytes | 示例单份 100 页、52428800 字节（50 MiB）；PDF 由浏览器转页图后逐页上传 |
+| host | 监听地址，默认 127.0.0.1 |
+| port | 监听端口，默认 8765，范围 1–65535 |
+| data_dir | 安装固定 /var/lib/ocr-workbench；修改需同时调整服务可写路径、备份和恢复流程 |
+| cookie_secure | 默认 false；HTTPS 代理部署设 true |
+| trusted_proxy | 默认 false；本机可信 HTTPS 代理设 true，禁止客户端绕过代理直连 |
+| mock | 默认 false；true 为模拟模式，不能用作真实模型验收 |
+| image_retention_days | 管理界面设置，默认 90，范围 1–3650 天；不是本约定确认的 JSON 配置键 |
+| session_idle_minutes | 管理界面设置，默认 30，范围 5–480 分钟；会话绝对时长 12 小时 |
+
+### 接入模型
+
+将 api_url、model、api_key 改为批准的内网模型参数，确认 mock=false，按下列命令重启和检查。check 会访问模型，必须使用已批准的内网目标；不能把模拟模式跳过连通检查当成接入成功。
+
+```bash
+sudo systemctl restart ocr-workbench
+sudo -u ocr /opt/ocr-workbench/.python /opt/ocr-workbench/server/manage.py check --config /etc/ocr-workbench/config.json
+```
+
+check 逐项输出配置、权限、空间和模型连通性，失败退出码非 0。通过后还需登录上传脱敏样本，核对识别、编辑、导出和权限。
+
+## HTTPS 代理
+
+离线安装发行版 nginx 包，复制 deploy/nginx.conf.example 到发行版的 nginx 配置目录，替换域名和行内证书路径，私钥仅授权人员可读。旧版 nginx/OpenSSL 不支持 TLSv1.3 时，仅保留 TLSv1.2。不要关闭证书校验解决客户端证书错误。
+
+config 设置 cookie_secure=true、trusted_proxy=true，host 保持 127.0.0.1。示例将 X-Forwarded-For 覆盖为连接来源，防止客户端伪造首个 IP；若前面还有多层代理，应由网络管理员配置可信来源链。上传限制 20m，读取超时 300s，HTTP 跳转 HTTPS。HSTS 启用后浏览器会持续要求 HTTPS，请先确认域名与证书可用。
+
+```bash
+sudo nginx -t
+sudo systemctl reload nginx
+sudo systemctl restart ocr-workbench
+```
+
+## 备份与恢复演练
+
+在线备份用 SQLite 备份 API 导出数据库并包含原件，不直接复制正在运行的 ocr.db。默认在数据目录 backups/，备份本身包含敏感数据，限制读取权限并复制到受控异机存储。备份包不含 config.json，配置和密钥另按行内制度加密保管。在线图片一致性仍须由后端实现验证；正式演练可暂停业务上传后备份。
+
+```bash
+sudo -u ocr /opt/ocr-workbench/.python /opt/ocr-workbench/server/manage.py backup --keep 14 --config /etc/ocr-workbench/config.json
+sudo install -o root -g root -m 0644 deploy/backup-cron.example /etc/cron.d/ocr-workbench
+```
+
+任务每天 02:30 按服务器本地时区执行，保留最近 14 份；确认 crond（RPM 系）或 cron（Ubuntu）已启用。结果经 logger 写系统日志，可用 journalctl -t ocr-backup 检查。安装定时任务前人工执行备份并确认退出码、包大小和归档内容。清理旧程序时先确认备份可恢复。
+
+恢复会替换数据，先在隔离演练机使用相同版本程序和独立数据目录验证，禁止在运行中的生产库试验。恢复前另做当前备份并核对目标备份的时间、摘要、版本和权限。
+
+```bash
+sudo systemctl stop ocr-workbench
+sudo /opt/ocr-workbench/.python /opt/ocr-workbench/server/manage.py restore /secure/ocr-backup-YYYYmmdd-HHMMSS.tar.gz --config /etc/ocr-workbench/config.json
+sudo chown -R ocr:ocr /var/lib/ocr-workbench
+sudo chmod 0750 /var/lib/ocr-workbench
+sudo systemctl start ocr-workbench
+sudo -u ocr /opt/ocr-workbench/.python /opt/ocr-workbench/server/manage.py check --config /etc/ocr-workbench/config.json
+```
+
+restore 按约定要求服务已停，并把原数据目录改名留存，因此以 root 执行以允许修改 /var/lib 下的目录名；恢复后纠正所有权。需后端确认 root 还原支持和恢复后的文件权限。验收登录、历史材料数量、抽样原件、识别文本、字段、审计与新任务，确认通过后才按制度处理留存副本。备份与还原均不能恢复未包含在包中的原件。
+
+## 升级与回滚
+
+先在演练机验证新旧版本兼容性、磁盘空间和备份可恢复，再安排业务停机窗口。解压可信新包到不同目录，禁止覆盖 /opt 中的现有程序。
+
+```bash
+cd /srv/ocr-release/NEW_VERSION
+sudo bash deploy/upgrade.sh
+```
+
+顺序为校验文件摘要、在线备份、暂存新程序、停服务、替换程序、启动自动迁移、check。配置和数据保留，选用的 Python 随新包重新检查。旧程序留在 /opt/ocr-workbench.previous-时间-进程号。失败会尝试恢复旧程序并重新启动；失败的新程序也保留用于排查。若启动前备份或暂存失败，不停止原服务。
+
+自动回滚只恢复程序。迁移可能使数据库不兼容旧版，此时立即停服务，保留失败现场，按上一节还原升级前备份，再启动旧程序。不要反复启动不同版本尝试修库。
+
+需要人工回滚时，停服务，将当前程序目录改名留存，把明确对应本次升级的 previous 目录改回 /opt/ocr-workbench；如迁移不兼容再还原对应备份。确认 .python 指向有效解释器，然后启动并 check、执行业务抽查。不要用通配符批量移动 previous 目录。
+
+## 日志与数据保留
+
+```bash
+systemctl status ocr-workbench --no-pager
+journalctl -u ocr-workbench -n 100 --no-pager
+journalctl -u ocr-workbench -f
+journalctl -t ocr-backup -n 30
+```
+
+应用 stderr 交 journald 管理。按约定，日志不得含识别文本、字段值、图片、密码和 Cookie。日志容量与留存按行内制度配置，避免 system journal 占满数据盘。
+
+原件默认保留 90 天，清理线程每小时检查；软删除超过 7 天的材料原件会清理，页图清理后不再可预览。文本、字段和审计不自动删除。原件过期不会同步删除旧备份中的副本；异机备份、失败升级目录和恢复前数据副本分别按保留制度管理。手工 purge-now 会立即触发清理，应先确认设置和备份。
+
+## 常见故障
+
+| 现象 | 排查与处理 |
+|---|---|
+| 端口占用 | 用 ss -lntp 查看 8765；核实进程归属后调整配置端口及 nginx upstream，禁止直接杀不明进程 |
+| 权限失败 | namei -l 检查目录逐级权限；配置应 root:ocr 0640，数据应 ocr:ocr 0750；不要 chmod 777；检查运行时是否位于受 ProtectHome 限制的路径 |
+| SELinux 拒绝 | 用 getenforce、ausearch -m AVC -ts recent 查看；程序和数据用 restorecon -Rv 恢复发行版默认上下文；自定义策略由管理员用 semanage fcontext 持久配置；nginx 代理可能需 setsebool -P httpd_can_network_connect 1，按行内审批使用，不关闭 SELinux |
+| 防火墙阻断 | firewalld 可用 firewall-cmd --permanent --add-service=https 后 reload；ufw 可用 ufw allow from APPROVED_SUBNET to any port 443 proto tcp；将 APPROVED_SUBNET 换为批准网段，firewalld 也应使用相应来源限制的 zone/rich rule；直接服务模式对实际端口设置相同来源限制 |
+| Python/SQLite 太旧或缺模块 | 离线安装匹配发行版的软件包，或重新打包附带同架构运行时；执行解释器 -c 'import sys,sqlite3; print(sys.version,sqlite3.sqlite_version)' 核实 |
+| 运行时 Exec format/动态库错误 | 检查 uname -m、运行时架构、glibc 版本和解释器执行权限，换用兼容构建；不要在服务器联网安装依赖 |
+| 模型不通 | 检查配置、内网路由、DNS、端口、模型名、密钥、超时及 mock 标记，运行 manage.py check；勿将密钥复制到工单 |
+| 磁盘满 | df -h、df -i 检查空间与 inode；先转存经验证的备份、清理批准的旧程序及日志；禁止删除 ocr.db、-wal、-shm 或当前图片目录；释放空间后 check 并核对任务状态 |
+| HTTPS 后不能登录 | 检查客户端确实使用 HTTPS、cookie_secure、代理配置、证书和服务器时间；HTTP 下 Secure Cookie 不会发送 |
+| 升级回滚后仍起不来 | 查看迁移日志和备份时间；停服务，恢复对应数据备份，修正所有权，再启动旧程序 |
+
+## 卸载
+
+卸载停止并禁用服务，删除固定程序目录；默认保留配置、数据、本地备份和 ocr 用户。先删除 /etc/cron.d/ocr-workbench，停用对应 nginx 配置并验证 nginx -t，避免残留任务及代理错误。建议从解压包目录执行卸载，避免删除脚本自身目录。
+
+```bash
+sudo bash deploy/uninstall.sh
+sudo bash deploy/uninstall.sh --purge
+```
+
+默认要求输入 UNINSTALL；--purge 还要求输入 PURGE，才删除配置和数据。删除不可逆，确认异机备份可恢复并取得行内授权后使用。previous、failed、next 目录和恢复留存副本不会自动删除，需人工核对；ocr 账号可在确认没有归属文件与定时任务后由管理员删除。

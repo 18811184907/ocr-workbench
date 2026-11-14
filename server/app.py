@@ -1,43 +1,47 @@
-"""Local OCR HTTP entry point (Python 3.8+)."""
+"""Multi-user HTTP entry point, including embedded Python bootstrap."""
 import argparse
 import json
 import logging
-from logging.handlers import RotatingFileHandler
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
+import signal
 import threading
 import time
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import unquote, urlsplit
 import webbrowser
 
 if __package__:
     from .config import load_config
-    from .ocr_client import ServiceError, recognize, validate_page
+    from .api import Application, route_exists
+    from .ocr_client import ServiceError
 else:
     import sys
-    # 便携包的嵌入式 Python 受 ._pth 约束，不会自动把脚本目录加入导入路径。
+    # 便携包的嵌入式 Python 受 ._pth 约束，需显式加入模块与包目录。
     _HERE = str(Path(__file__).resolve().parent)
-    if _HERE not in sys.path:
-        sys.path.insert(0, _HERE)
-    from config import load_config
-    from ocr_client import ServiceError, recognize, validate_page
+    for _directory in (_HERE, str(Path(_HERE).parent)):
+        if _directory not in sys.path:
+            sys.path.insert(0, _directory)
+    from server.config import load_config
+    from server.api import Application, route_exists
+    from server.ocr_client import ServiceError
 
 ROOT = Path(__file__).resolve().parent.parent
 LOG = logging.getLogger('ocr.server')
 MIME = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
         '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
         '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg',
-        '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml',
-        '.webp': 'image/webp', '.ico': 'image/x-icon', '.map': 'application/json',
-        '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf'}
-CSP = "default-src 'self'; img-src 'self' blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+        '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.webp': 'image/webp',
+        '.ico': 'image/x-icon', '.map': 'application/json', '.woff2': 'font/woff2',
+        '.woff': 'font/woff', '.ttf': 'font/ttf'}
+CSP = ("default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; "
+       "worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
 
 
-def create_server(config, host='127.0.0.1', port=8765, mock=False, web_root=None):
+def create_server(config, host=None, port=None, mock=None, web_root=None):
+    if mock is not None:
+        config.mock = mock
     web = (Path(web_root) if web_root else ROOT / 'web').resolve()
-    slots = threading.BoundedSemaphore(config.max_concurrency)
-
-    inflight = threading.BoundedSemaphore(config.max_concurrency * 2)
 
     class Handler(BaseHTTPRequestHandler):
         timeout = 30
@@ -45,206 +49,217 @@ def create_server(config, host='127.0.0.1', port=8765, mock=False, web_root=None
         response_started = False
 
         def parse_request(self):
-            self.client_gone = False
-            self.response_started = False
+            self.client_gone = self.response_started = False
             self.raw_lengths = []
-            source = self.rfile
-            lengths = self.raw_lengths
-
+            source, lengths = self.rfile, self.raw_lengths
             class HeaderReader:
                 def readline(self, *args):
                     line = source.readline(*args)
                     if line.lower().startswith(b'content-length:'):
                         value = line.split(b':', 1)[1].rstrip(b'\r\n')
-                        if value.startswith(b' '):
-                            value = value[1:]
-                        lengths.append(value)
+                        lengths.append(value[1:] if value.startswith(b' ') else value)
                     return line
-
             self.rfile = HeaderReader()
             try:
                 return super().parse_request()
             finally:
                 self.rfile = source
 
+        def log_message(self, *args):
+            pass
+
+        def __getattr__(self, name):
+            if name.startswith('do_'):
+                return self.handle_request
+            raise AttributeError(name)
+
         def end_headers(self):
-            self.send_header('X-Content-Type-Options', 'nosniff')
-            self.send_header('Content-Security-Policy', CSP)
+            for key, value in [('X-Content-Type-Options', 'nosniff'), ('X-Frame-Options', 'DENY'),
+                               ('Referrer-Policy', 'no-referrer'), ('Content-Security-Policy', CSP)]:
+                self.send_header(key, value)
             super().end_headers()
 
-        def log_message(self, format, *args):
-            pass  # HTTP paths and exception text can contain secrets.
-
-        def send_body(self, status, body, mime='application/json'):
+        def send_body(self, status, body, mime='application/json', cache=None, cookie=None):
             if self.client_gone or self.response_started:
                 return False
             self.response_started = True
+            self.status_code = status
             try:
                 self.send_response(status)
                 self.send_header('Content-Type', mime)
                 self.send_header('Content-Length', str(len(body)))
-                self.send_header('Cache-Control', 'no-cache')
-                if self.close_connection:
-                    self.send_header('Connection', 'close')
+                self.send_header('Cache-Control', cache or ('no-store' if urlsplit(self.path).path.startswith('/api/') else 'no-cache'))
+                if cookie is not None:
+                    value = 'ocr_sid={}; HttpOnly; SameSite=Strict; Path=/'.format(cookie)
+                    if not cookie:
+                        value += '; Max-Age=0'
+                    if config.cookie_secure:
+                        value += '; Secure'
+                    self.send_header('Set-Cookie', value)
+                self.close_connection = True
+                self.send_header('Connection', 'close')
                 self.end_headers()
-                self.wfile.write(body)
+                if self.command != 'HEAD':
+                    self.wfile.write(body)
                 return True
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 self.client_gone = True
-                self.close_connection = True
                 return False
 
-        def discard_body(self):
-            # Bound both buffered reads and socket waits on rejected requests.
-            self.close_connection = True
-            deadline = time.monotonic() + 0.5
-            remaining = 1048576
+        def send_json(self, status, value, cookie=None):
+            return self.send_body(status, json.dumps(value, ensure_ascii=False).encode('utf-8'), cookie=cookie)
+
+        def body(self, image=False):
+            lengths = self.headers.get_all('Content-Length', [])
+            if not lengths and not self.headers.get('Transfer-Encoding'):
+                return {}, b''
+            value = lengths[0] if len(lengths) == 1 else ''
+            if (not value or not value.isascii() or not value.isdigit() or len(value) > 16
+                    or len(self.raw_lengths) != 1 or self.raw_lengths[0] != value.encode('ascii')
+                    or self.headers.get('Transfer-Encoding')):
+                raise ServiceError('BAD_REQUEST', 'Content-Length 无效', 400)
+            size = int(value)
+            limit = config.max_image_bytes if image else int(config.max_image_bytes * 1.4) + 65536
+            if size > limit:
+                raise ServiceError('TOO_LARGE', '请求体超过大小限制', 413)
             try:
-                while remaining and time.monotonic() < deadline:
-                    self.connection.settimeout(max(0.001, deadline - time.monotonic()))
-                    chunk = self.rfile.read1(min(65536, remaining))
-                    if not chunk:
-                        break
-                    remaining -= len(chunk)
+                raw = self.rfile.read(size)
             except OSError:
-                pass
+                raise ServiceError('BAD_REQUEST', '请求体未完整接收', 400)
+            if len(raw) != size:
+                raise ServiceError('BAD_REQUEST', '请求体未完整接收', 400)
+            if image:
+                return {}, raw
+            if not raw:
+                return {}, b''
+            if self.headers.get_content_type() != 'application/json':
+                raise ServiceError('BAD_REQUEST', '请求必须为 application/json', 400)
+            try:
+                data = json.loads(raw)
+                if not isinstance(data, dict):
+                    raise ValueError()
+                return data, raw
+            except (ValueError, UnicodeError):
+                raise ServiceError('BAD_REQUEST', 'JSON 必须为有效对象', 400)
 
-        def send_json(self, status, value):
-            self.send_body(status, json.dumps(value, ensure_ascii=False).encode('utf-8'))
-
-        def do_GET(self):
+        def handle_request(self):
+            started, username = time.monotonic(), ''
+            self.status_code = 500
             path = unquote(urlsplit(self.path).path)
-            if path == '/api/health':
-                self.send_json(200, dict(ok=True, mode='mock' if mock else 'live',
-                                        model=config.model, upstream_configured=bool(config.api_url),
-                                        limits=dict(max_image_bytes=config.max_image_bytes, max_pages=100,
-                                                    max_file_bytes=52428800), version='1.0.0'))
-                return
-            if '\\' in path or '..' in path.split('/') or '\x00' in path:
-                self.send_body(404, b'Not found', 'text/plain')
-                return
-            target = (web / (path.lstrip('/') or 'index.html')).resolve()
             try:
-                target.relative_to(web)
-                body = target.read_bytes()
-            except (ValueError, OSError):
-                self.send_body(404, b'Not found', 'text/plain')
-                return
-            self.send_body(200, body, MIME.get(target.suffix.lower(), 'application/octet-stream'))
-
-        def do_POST(self):
-            if self.path != '/api/ocr/page':
-                self.send_body(404, b'Not found', 'text/plain')
-                return
-            admitted = False
-            body_read = False
-            started, code, size, data = time.monotonic(), 'INTERNAL', 0, {}
-            try:
-                admitted = inflight.acquire(blocking=False)
-                if not admitted:
-                    raise ServiceError('BUSY', '识别服务繁忙，请稍后重试', 429, True)
-                if self.headers.get_content_type() != 'application/json':
-                    raise ServiceError('BAD_REQUEST', '请求必须为 application/json', 400)
-                lengths = self.headers.get_all('Content-Length', [])
-                length_text = lengths[0] if len(lengths) == 1 else ''
-                if (not length_text.isascii() or not length_text.isdigit() or
-                        len(self.raw_lengths) != 1 or
-                        self.raw_lengths[0] != length_text.encode('ascii')):
-                    raise ServiceError('BAD_REQUEST', 'Content-Length 无效', 400)
-                length = int(length_text)
-                if length > int(config.max_image_bytes * 1.4) + 65536:
-                    raise ServiceError('TOO_LARGE', '请求体超过大小限制', 413)
-                self.connection.settimeout(config.timeout_seconds)
-                try:
-                    raw = self.rfile.read(length)
-                    body_read = True
+                if server.stopping.is_set():
+                    raise ServiceError('BUSY', '服务正在关闭', 503, True)
+                if path.startswith('/api/'):
+                    if self.command not in ('GET', 'HEAD') and self.headers.get('X-OCR-Request') != '1':
+                        raise ServiceError('CSRF', '缺少有效请求校验头', 403)
+                    if not route_exists(self.command, urlsplit(self.path).path):
+                        raise ServiceError('NOT_FOUND', '接口不存在', 404)
+                    image = self.command == 'PUT' and path.endswith('/image')
+                    data, raw = self.body(image) if self.command not in ('GET', 'HEAD') else ({}, b'')
+                    cookie = SimpleCookie()
                     try:
-                        data = json.loads(raw)
-                    finally:
-                        del raw
-                except (ValueError, UnicodeError) as exc:
-                    raise ServiceError('BAD_REQUEST', 'JSON 无效', 400) from exc
-                except (TimeoutError, OSError) as exc:
-                    raise ServiceError('BAD_REQUEST', '请求体未完整接收', 400) from exc
-                size = validate_page(data, config)
-                if not slots.acquire(timeout=config.queue_wait_seconds):
-                    raise ServiceError('BUSY', '识别服务繁忙，请稍后重试', 429, True)
-                try:
-                    text, finish, usage = recognize(data, size, config, mock)
-                finally:
-                    slots.release()
-                    data.pop('image', None)
-                code = 'OK'
-                self.send_json(200, dict(ok=True, text=text, finish_reason=finish,
-                                        truncated=finish == 'length', empty=not text.strip(),
-                                        latency_ms=int((time.monotonic() - started) * 1000),
-                                        mode='mock' if mock else 'live', usage=usage))
+                        cookie.load(self.headers.get('Cookie', ''))
+                    except Exception:
+                        pass
+                    sid = cookie['ocr_sid'].value if 'ocr_sid' in cookie else ''
+                    ip = self.client_address[0]
+                    if config.trusted_proxy:
+                        ip = self.headers.get('X-Forwarded-For', ip).split(',')[0].strip()[:128]
+                    result, new_cookie, user = app.dispatch(self.command, self.path, data, raw,
+                                                           self.headers.get_content_type(), sid, ip,
+                                                           self.headers.get('User-Agent', ''))
+                    username = user['username'] if user else ''
+                    if isinstance(result, tuple):
+                        status, body, mime = result
+                        self.send_body(status, body, mime, cache='private, no-store')
+                    else:
+                        self.send_json(200, result, new_cookie)
+                elif self.command in ('GET', 'HEAD'):
+                    if '\\' in path or '..' in path.split('/') or '\x00' in path:
+                        raise ServiceError('NOT_FOUND', '文件不存在', 404)
+                    target = (web / (path.lstrip('/') or 'index.html')).resolve()
+                    try:
+                        target.relative_to(web)
+                        body = target.read_bytes()
+                    except (OSError, ValueError):
+                        raise ServiceError('NOT_FOUND', '文件不存在', 404)
+                    self.send_body(200, body, MIME.get(target.suffix.lower(), 'application/octet-stream'),
+                                   cache='no-cache' if target.name == 'index.html' else 'public, max-age=3600')
+                else:
+                    raise ServiceError('NOT_FOUND', '接口不存在', 404)
             except ServiceError as exc:
-                code = exc.code
-                if exc.status in (400, 413, 415, 429):
-                    if not body_read:
-                        self.discard_body()
-                    self.close_connection = True
-                self.send_json(exc.status, exc.response())
-            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
-                self.client_gone = True
-                code = 'CLIENT_GONE'
+                value = exc.response()
+                if hasattr(exc, 'document'):
+                    value['document'] = exc.document
+                self.send_json(exc.status, value)
             except Exception:
-                code = 'INTERNAL'
-                LOG.exception('Unhandled request failure', exc_info=(RuntimeError, RuntimeError('internal failure'), None))
-                self.send_json(500, ServiceError(code, '服务内部错误', 500).response())
+                self.send_json(500, ServiceError('INTERNAL', '服务内部错误', 500).response())
             finally:
-                if admitted:
-                    inflight.release()
-                if isinstance(data, dict):
-                    data.pop('image', None)
-                if self.client_gone:
-                    code = 'CLIENT_GONE'
-                def safe(value):
-                    value = str(value)
-                    if config.api_key:
-                        value = value.replace(config.api_key, '***')
-                    return value[:200].replace('\r', '').replace('\n', '')
-                metadata = data if isinstance(data, dict) else {}
-                LOG.info('request_id=%s filename=%s page=%s bytes=%s latency_ms=%s code=%s',
-                         safe(metadata.get('request_id', '')), safe(metadata.get('filename', '')),
-                         safe(metadata.get('page', '')), size,
-                         int((time.monotonic() - started) * 1000), code)
+                safe_path = path.replace('\r', '').replace('\n', '')[:256]
+                if config.api_key:
+                    safe_path = safe_path.replace(config.api_key, '***')
+                LOG.info('method=%s path=%s status=%s latency_ms=%s username=%s', self.command,
+                         safe_path, self.status_code, int((time.monotonic() - started) * 1000), username)
 
-    return ThreadingHTTPServer((host, port), Handler)
+        do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = do_PATCH = do_OPTIONS = handle_request
+
+    class Server(ThreadingHTTPServer):
+        daemon_threads = True
+        block_on_close = False
+        def server_close(self):
+            self.stopping.set()
+            super().server_close()
+            if not self.closed:
+                self.closed = True
+                self.application.close()
+        def handle_error(self, request, address):
+            pass
+
+    server = Server((host if host is not None else config.host, port if port is not None else config.port), Handler)
+    server.stopping, server.closed = threading.Event(), False
+    try:
+        app = Application(config)
+    except Exception:
+        ThreadingHTTPServer.server_close(server)
+        raise
+    server.application = app
+    for name in ('db', 'security', 'worker', 'storage'):
+        setattr(server, name, getattr(app, name))
+    return server
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Local OCR server')
-    parser.add_argument('--host', default='127.0.0.1')
-    parser.add_argument('--port', type=int, default=8765)
-    parser.add_argument('--config', default=None)
-    parser.add_argument('--mock', action='store_true')
+    parser = argparse.ArgumentParser(description='OCR workbench server')
+    parser.add_argument('--host')
+    parser.add_argument('--port', type=int)
+    parser.add_argument('--config')
+    parser.add_argument('--mock', action='store_true', default=None)
     parser.add_argument('--open', action='store_true')
     args = parser.parse_args()
     try:
-        default_path = ROOT / 'config.json'
-        config_path = args.config
-        if config_path is None and default_path.exists():
-            config_path = str(default_path)
-        config = load_config(config_path)
+        config = load_config(args.config)
     except ValueError as exc:
         parser.error(str(exc))
-    (ROOT / 'logs').mkdir(exist_ok=True)
-    logging.basicConfig(level=logging.INFO, format='%(asctime)s %(message)s', handlers=[
-        logging.StreamHandler(), RotatingFileHandler(str(ROOT / 'logs/ocr-server.log'),
-                                                     maxBytes=1048576, backupCount=3, encoding='utf-8')])
+    logging.basicConfig(level=logging.INFO, format='%(asctime)s %(message)s')
     server = create_server(config, args.host, args.port, args.mock)
-    url = 'http://{}:{}/'.format(args.host, server.server_port)
-    LOG.info('访问地址 %s', url)
+    import os
+    pidfile = Path(config.data_dir) / 'server.pid'
+    pidfile.write_text(json.dumps(dict(pid=os.getpid(), host=server.server_address[0], port=server.server_port)), encoding='utf-8')
+    def stop(signum, frame):
+        server.stopping.set()
+        threading.Thread(target=server.shutdown, daemon=True).start()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, stop)
     if args.open:
-        webbrowser.open(url)
+        webbrowser.open('http://{}:{}/'.format(server.server_address[0], server.server_port))
     try:
         server.serve_forever()
-    except KeyboardInterrupt:
-        pass
     finally:
         server.server_close()
+        try:
+            pidfile.unlink()
+        except FileNotFoundError:
+            pass
 
 
 if __name__ == '__main__':

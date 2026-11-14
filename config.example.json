@@ -1,5 +1,5 @@
 {
-  "api_url": "http://139.9.0.234:30201/v1/chat/completions",
+  "api_url": "",
   "api_key": "",
   "model": "PaddleOCR-VL-1.6",
   "prompt": "OCR:",
@@ -8,5 +8,13 @@
   "max_concurrency": 2,
   "queue_wait_seconds": 300,
   "max_image_bytes": 15728640,
-  "upstream_retries": 1
+  "upstream_retries": 1,
+  "max_pages": 100,
+  "max_file_bytes": 52428800,
+  "host": "127.0.0.1",
+  "port": 8765,
+  "data_dir": "data",
+  "cookie_secure": false,
+  "trusted_proxy": false,
+  "mock": false
 }

@@ -32,11 +32,11 @@ def validate_page(data, config):
         raise ServiceError('BAD_REQUEST', '请求必须为对象', 400)
     for field in ('image', 'filename', 'request_id'):
         if not isinstance(data.get(field), str) or not data[field]:
-            raise ServiceError('BAD_REQUEST', field + ' 缺失或无效', 400)
+            raise ServiceError('BAD_REQUEST', field + ' 未提供或无效', 400)
     page, pages = data.get('page'), data.get('pages')
     if (type(page) is not int or type(pages) is not int or
-            not 1 <= page <= pages <= 100):
-        raise ServiceError('BAD_REQUEST', '页码必须满足 1 <= page <= pages <= 100', 400)
+            not 1 <= page <= pages <= getattr(config, 'max_pages', 100)):
+        raise ServiceError('BAD_REQUEST', '页码超出允许范围', 400)
     match = re.fullmatch(r'data:([^;,]+);base64,(.*)', data['image'], re.DOTALL)
     if not match:
         raise ServiceError('BAD_REQUEST', 'data URL 格式无效', 400)
@@ -51,7 +51,7 @@ def validate_page(data, config):
         raise ServiceError('BAD_REQUEST', 'base64 无效', 400) from exc
     if len(raw) > config.max_image_bytes:
         raise ServiceError('TOO_LARGE', '图片超过大小限制', 413)
-    valid = {'image/png': raw.startswith(b'\x89PNG'),
+    valid = {'image/png': raw.startswith(b'\x89PNG\r\n\x1a\n'),
              'image/jpeg': raw.startswith(b'\xff\xd8\xff'),
              'image/webp': raw.startswith(b'RIFF') and raw[8:12] == b'WEBP'}
     if not valid[mime]:

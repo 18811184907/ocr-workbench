@@ -54,7 +54,7 @@ schema_version(version INTEGER NOT NULL)
 
 ### 审计动作 action
 
-`login`、`login_failed`、`logout`、`password_change`、`user_create`、`user_update`、`password_reset`、`settings_update`、`batch_open`、`batch_close`、`document_create`、`page_upload`、`recognize_done`、`recognize_failed`、`retry`、`cancel`、`region_recognize`、`text_edit`、`text_restore`、`fields_update`、`category_change`、`review_confirm`、`review_reset`、`export`、`document_delete`、`view_history_document`、`image_purge`（系统动作，user 为空）、`backup`。
+`login`、`login_failed`、`logout`、`password_change`、`user_create`、`user_update`、`password_reset`、`settings_update`、`batch_open`、`batch_close`、`document_create`、`page_upload`、`recognize_done`、`recognize_failed`、`retry`、`cancel`、`region_recognize`、`text_edit`、`text_restore`、`page_reorder`、`fields_update`、`category_change`、`review_confirm`、`review_reset`、`export`、`document_delete`、`view_history_document`、`image_purge`（系统动作，user 为空）、`backup`。
 
 ## 4. 接口
 
@@ -84,10 +84,11 @@ schema_version(version INTEGER NOT NULL)
 | `PUT /documents/{id}/pages/{n}/text` | `{version,text}` 保存人工修改；若材料已核对则自动退回 `pending` 并记 `review_reset`。409 同上 |
 | `POST /documents/{id}/pages/{n}/restore` | 文本恢复为 `model_text` |
 | `POST /documents/{id}/pages/{n}/retry` | 仅 `failed/truncated/empty/cancelled` 可重试，重新入队 |
-| `POST /documents/{id}/cancel` | 取消该材料所有 `queued` 页（进行中的页完成后丢弃结果、状态记 `cancelled`） |
+| `POST /documents/{id}/cancel` | 取消该材料所有 `waiting` 与 `queued` 页（改为 `cancelled`；之后对 `cancelled` 页上传图片返回 409 `CONFLICT`，需先 retry）（进行中的页完成后丢弃结果、状态记 `cancelled`） |
 | `POST /documents/{id}/pages/{n}/region` | `{image:dataURL}` 同步识别局部图片，返回 `{ok,text,latency_ms}`；不改页文本（由前端决定追加/替换后调保存接口），记 `region_recognize` |
 | `POST /documents/{id}/review` | `{version, acknowledged_warnings:bool}`；存在失败/截断/未完成页返回 409 `NOT_READY`。成功记 `review_confirm` |
 | `POST /documents/{id}/export` | `{format:'txt'|'md'|'json'|'fields'|'tables', masked:bool}` 只做登记（文件由前端生成），`export_count+1`，记 `export` |
+| `PUT /documents/{id}/order` | `{version, page_ids:[...]}` 调整页序：`page_ids` 必须恰好是该材料全部页 id 的一个排列，否则 400；按新顺序重写 `page_no`（1 起），version+1，记 `page_reorder`；材料已核对则退回 pending 并记 `review_reset`。返回新 DocumentDetail |
 | `DELETE /documents/{id}` | 软删除（`deleted_at`），取消排队页，记 `document_delete`。原件由清理任务删除 |
 | `GET /documents` | 历史查询：`q`（名称模糊）、`category`、`review_status`、`recognition`（`done|needs|running`）、`from`、`to`（创建日期）、`user_id`（仅 admin）、分页。返回 `items:[DocumentSummary]`（含 `username`、`display_name`、`batch_status`）。按创建时间倒序 |
 
@@ -95,7 +96,7 @@ schema_version(version INTEGER NOT NULL)
 DocumentSummary = {id,batch_id,name,category,page_count,review_status,recognition:'running'|'done'|'needs',
                    pages_done,pages_failed,export_count,created_at,updated_at,version,image_purged:bool,editable:bool}
 DocumentDetail  = DocumentSummary + {fields,checklist,pages:[PageDetail]}
-PageDetail      = {id,page_no,status,text,model_text_changed:bool,finish_reason,latency_ms,error_code,error_message,
+PageDetail      = {id,page_no,status,text,model_text,model_text_changed:bool,finish_reason,latency_ms,error_code,error_message,
                    attempts,version,image_url:'/api/pages/{id}/image'|null,image_purged:bool}
 ```
 
@@ -143,3 +144,8 @@ PageDetail      = {id,page_no,status,text,model_text_changed:bool,finish_reason,
 - 导出仍在前端生成（复用 `results.js`、`fields.js`），生成后调 `POST /documents/{id}/export` 登记。
 - 「结束作业」改为 `POST /batches/{id}/close`，数据保留在服务器；随后自动打开新作业。去掉「材料仅保存在本页内存」提示，改为「数据保存在服务器，原件保留 N 天」。
 - 新增视图：历史（查询表 + 只读详情，可导出）、管理（账号、审计、设置、运行状态，仅管理员可见）。
+
+## 7. 修订记录
+
+- 2026-11-13 修订 1：`PageDetail` 增加 `model_text`（模型原文，用于修改对照与恢复原文，刷新后仍可用）；新增 `PUT /documents/{id}/order` 调整页序与审计动作 `page_reorder`。
+- 2026-11-13 修订 2：取消接口同时取消 `waiting` 页，避免未上传完的材料一直处于识别中；对已取消页上传返回 409。
