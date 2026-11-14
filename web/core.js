@@ -1,0 +1,13 @@
+(function(root){
+'use strict';
+function validateFile(file,limits){const ext=(file.name.split('.').pop()||'').toLowerCase();if(!['png','jpg','jpeg','webp','pdf'].includes(ext))return {ok:false,reason:'不支持的文件格式'};if(!file.size)return {ok:false,reason:'文件为空'};if(file.size>limits.max_file_bytes)return {ok:false,reason:'文件大小超过服务限制'};return {ok:true,type:ext==='jpg'?'jpeg':ext};}
+function sniffType(b){const s=String.fromCharCode.apply(null,Array.from(b.slice(0,12)));if(s.startsWith('%PDF-'))return 'pdf';if([137,80,78,71,13,10,26,10].every((v,i)=>b[i]===v))return 'png';if(b[0]===255&&b[1]===216&&b[2]===255)return 'jpeg';if(s.slice(0,4)==='RIFF'&&s.slice(8,12)==='WEBP')return 'webp';return null;}
+function docRecognitionStatus(pages){const s=pages.map(p=>p.status);if(!s.length)return '待识别';if(s.includes('识别中'))return '识别中';if(s.includes('排队中'))return '排队中';if(s.includes('已取消'))return '已取消';if(s.includes('待识别'))return '待识别';if(s.every(x=>x==='失败'))return '失败';if(s.every(x=>x==='完成'))return '完成';return '部分完成';}
+function canConfirm(doc){if(!doc.pages.length)return {ok:false,reason:'没有可核对的页面'};if(doc.pages.some(p=>!['完成','空结果','可能截断'].includes(p.status)))return {ok:false,reason:'仍有失败、取消或未识别页面，请先重试'};if(doc.pages.some(p=>['空结果','可能截断'].includes(p.status))&&!doc.supplemented)return {ok:false,reason:'请人工补全空结果或截断页，并勾选确认'};return {ok:true,reason:''};}
+function applyEdit(doc,pageIndex,text){if(!doc.pages[pageIndex])throw new RangeError('页码无效');if(doc.pages[pageIndex].text===text)return {...doc,pages:doc.pages.slice()};return {...doc,reviewed:false,exported:false,supplemented:false,pages:doc.pages.map((p,i)=>i===pageIndex?{...p,text}:p)};}
+function buildFullText(doc){return doc.pages.map((p,i)=>'—— 第 '+(i+1)+' 页 ——\n'+(p.text||'')).join('\n\n');}
+function buildExport(doc,options){return '\ufeff材料名称：'+doc.name+'\n导出时间：'+new Date(options.now).toISOString()+'\n识别来源：'+((options.mode==='mock'||doc.pages.some(p=>p.source&&p.source.mode==='mock'))?'模拟模式':options.model||'未知模型')+'\n核对状态：'+(doc.reviewed?'已核对':'未核对')+'\n各页状态：'+doc.pages.map((p,i)=>(i+1)+'：'+p.status).join('；')+'\n\n'+buildFullText(doc);}
+function scaleToFit(w,h,maxSide){if(![w,h,maxSide].every(x=>Number.isFinite(x)&&x>0))throw new RangeError('尺寸无效');const r=Math.min(1,maxSide/Math.max(w,h));return {width:Math.max(1,Math.round(w*r)),height:Math.max(1,Math.round(h*r))};}
+function shouldAutoRetry(error,attempt){return !!(error&&error.retryable===true&&attempt===0);}
+const api={validateFile,sniffType,docRecognitionStatus,canConfirm,applyEdit,buildFullText,buildExport,scaleToFit,shouldAutoRetry};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.OCRCore=api;
+})(typeof window==='undefined'?globalThis:window);

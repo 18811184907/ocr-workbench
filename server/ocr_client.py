@@ -1,0 +1,113 @@
+"""Image validation and OpenAI-compatible OCR transport."""
+import base64
+import binascii
+import json
+import random
+import re
+import socket
+import time
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, build_opener, HTTPRedirectHandler
+
+
+class ServiceError(Exception):
+    def __init__(self, code, message, status=502, retryable=False):
+        super().__init__(message)
+        self.code, self.message = code, message
+        self.status, self.retryable = status, retryable
+
+    def response(self):
+        return {'ok': False, 'error': dict(code=self.code, message=self.message,
+                                          retryable=self.retryable)}
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def validate_page(data, config):
+    if not isinstance(data, dict):
+        raise ServiceError('BAD_REQUEST', '请求必须为对象', 400)
+    for field in ('image', 'filename', 'request_id'):
+        if not isinstance(data.get(field), str) or not data[field]:
+            raise ServiceError('BAD_REQUEST', field + ' 缺失或无效', 400)
+    page, pages = data.get('page'), data.get('pages')
+    if (type(page) is not int or type(pages) is not int or
+            not 1 <= page <= pages <= 100):
+        raise ServiceError('BAD_REQUEST', '页码必须满足 1 <= page <= pages <= 100', 400)
+    match = re.fullmatch(r'data:([^;,]+);base64,(.*)', data['image'], re.DOTALL)
+    if not match:
+        raise ServiceError('BAD_REQUEST', 'data URL 格式无效', 400)
+    mime, encoded = match.groups()
+    if mime not in ('image/png', 'image/jpeg', 'image/webp'):
+        raise ServiceError('UNSUPPORTED_TYPE', '不支持的图片类型', 415)
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise ServiceError('BAD_REQUEST', 'base64 无效', 400) from exc
+    if len(raw) > config.max_image_bytes:
+        raise ServiceError('TOO_LARGE', '图片超过大小限制', 413)
+    valid = {'image/png': raw.startswith(b'\x89PNG'),
+             'image/jpeg': raw.startswith(b'\xff\xd8\xff'),
+             'image/webp': raw.startswith(b'RIFF') and raw[8:12] == b'WEBP'}
+    if not valid[mime]:
+        raise ServiceError('UNSUPPORTED_TYPE', '文件头与图片类型不符', 415)
+    return len(raw)
+
+
+def recognize(data, size, config, mock=False):
+    if mock:
+        time.sleep(random.uniform(0.3, 1.2))
+        name = data['filename']
+        if 'fail' in name:
+            raise ServiceError('UPSTREAM_TIMEOUT', '模拟模型超时', 504, True)
+        text = '【模拟识别结果，非模型输出】\n文件：{}\n页码：{}/{}\n图片字节数：{}'.format(
+            name, data['page'], data['pages'], size)
+        return ('' if 'blank' in name else text, 'length' if 'long' in name else 'stop', None)
+    if not config.api_url:
+        raise ServiceError('NOT_CONFIGURED', '尚未配置模型接口地址', 503)
+    payload = dict(model=config.model, max_tokens=config.max_tokens, temperature=0, stream=False,
+                   messages=[dict(role='user', content=[
+                       dict(type='image_url', image_url=dict(url=data['image'])),
+                       dict(type='text', text=config.prompt)])])
+    headers = {'Content-Type': 'application/json'}
+    if config.api_key:
+        headers['Authorization'] = 'Bearer ' + config.api_key
+    request = Request(config.api_url, data=json.dumps(payload).encode('utf-8'), headers=headers)
+    opener = build_opener(NoRedirect())
+    for attempt in range(config.upstream_retries + 1):
+        try:
+            with opener.open(request, timeout=config.timeout_seconds) as response:
+                body = response.read()
+            break
+        except HTTPError as exc:
+            if exc.code in (502, 503, 504) and attempt < config.upstream_retries:
+                exc.close()
+                continue
+            with exc:
+                detail = exc.read(65536).decode('utf-8', errors='replace')
+            if config.api_key:
+                detail = detail.replace(config.api_key, '***')
+            raise ServiceError('UPSTREAM_HTTP', '模型服务 HTTP {}: {}'.format(exc.code, detail[:300]),
+                               502, exc.code >= 500 or exc.code == 429) from exc
+        except (socket.timeout, TimeoutError) as exc:
+            raise ServiceError('UPSTREAM_TIMEOUT', '模型服务在配置时限内未返回结果', 504, True) from exc
+        except (URLError, OSError) as exc:
+            if isinstance(getattr(exc, 'reason', None), (socket.timeout, TimeoutError)):
+                raise ServiceError('UPSTREAM_TIMEOUT', '模型服务在配置时限内未返回结果', 504, True) from exc
+            if attempt < config.upstream_retries:
+                continue
+            raise ServiceError('UPSTREAM_UNREACHABLE', '无法连接模型服务', 502, True) from exc
+    try:
+        result = json.loads(body)
+        choice = result['choices'][0]
+        text = choice['message']['content']
+        if not isinstance(text, str):
+            raise ValueError('content must be str')
+        usage = result.get('usage')
+        usage = ({key: usage.get(key, 0) for key in ('prompt_tokens', 'completion_tokens')}
+                 if isinstance(usage, dict) else None)
+        return text, choice.get('finish_reason'), usage
+    except (ValueError, UnicodeError, KeyError, IndexError, TypeError, AttributeError) as exc:
+        raise ServiceError('UPSTREAM_BAD_RESPONSE', '模型返回结果格式无效', 502, True) from exc

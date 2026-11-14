@@ -1,0 +1,12 @@
+{
+  "api_url": "http://139.9.0.234:30201/v1/chat/completions",
+  "api_key": "",
+  "model": "PaddleOCR-VL-1.6",
+  "prompt": "OCR:",
+  "max_tokens": 4096,
+  "timeout_seconds": 180,
+  "max_concurrency": 2,
+  "queue_wait_seconds": 300,
+  "max_image_bytes": 15728640,
+  "upstream_retries": 1
+}
