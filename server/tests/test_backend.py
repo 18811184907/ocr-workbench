@@ -112,7 +112,8 @@ class BackendTest(unittest.TestCase):
                 self.assertEqual(error.code, 'UPSTREAM_HTTP')
                 self.assertEqual(error.retryable, retryable)
                 self.assertNotIn('fictional-key', error.message)
-                self.assertLessEqual(len(error.message.split(': ', 1)[1]), 300)
+                self.assertEqual(error.message, '识别失败，请重试或联系管理员')
+                self.assertNotIn('x' * 10, error.message)
                 self.assertEqual(len(calls), count)
 
     def test_timeout_no_retry(self):

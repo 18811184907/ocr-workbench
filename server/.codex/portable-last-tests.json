@@ -4,8 +4,8 @@
     "verify.py"
   ],
   "returncode": 0,
-  "fingerprint": "37684549ce6a62f13aabf18c619730dad0fa564fbe1f0194ea96d9c593a9250a",
+  "fingerprint": "6c4b6d8bb9ccca3e379d49ba4bc031710bd7db1d8c673e0de002b1947fc1eaf0",
   "passed": true,
-  "stdout": "ͨ����������� C:\\Users\\Hebb\\AppData\\Local\\Temp\\tmp16wv1d6k\\data\\backups\\ocr-backup-20261114-000059.tar.gz\n",
-  "stderr": "..................................................................\n----------------------------------------------------------------------\nRan 66 tests in 64.634s\n\nOK\n"
+  "stdout": "通过：备份完成 C:\\Users\\Hebb\\AppData\\Local\\Temp\\tmpv7bwuh4_\\data\\backups\\ocr-backup-20261114-003031.tar.gz\n",
+  "stderr": ".................................................worker_failure page_id=1 type=OperationalError\n..............................................\n----------------------------------------------------------------------\nRan 95 tests in 82.752s\n\nOK\n"
 }

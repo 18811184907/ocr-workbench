@@ -95,12 +95,10 @@ def recognize(data, size, config, mock=False):
                 continue
             try:
                 with exc:
-                    detail = exc.read(65536).decode('utf-8', errors='replace')
+                    exc.read(65536)
             except http.client.HTTPException as read_error:
                 raise ServiceError('UPSTREAM_BAD_RESPONSE', '模型响应不完整', 502, True) from read_error
-            if config.api_key:
-                detail = detail.replace(config.api_key, '***')
-            raise ServiceError('UPSTREAM_HTTP', '模型服务 HTTP {}: {}'.format(exc.code, detail[:300]),
+            raise ServiceError('UPSTREAM_HTTP', '识别失败，请重试或联系管理员',
                                502, exc.code >= 500 or exc.code == 429) from exc
         except http.client.HTTPException as exc:
             raise ServiceError('UPSTREAM_BAD_RESPONSE', '模型响应不完整', 502, True) from exc

@@ -158,4 +158,5 @@ PageDetail      = {id,page_no,status,text,model_text,model_text_changed:bool,fin
   - **输入上限**：`fields` 最多 200 项、`checklist` 最多 50 项、字段 key/label 最长 64、value 最长 2000，材料级 JSON 请求体最大 256 KB，超出 400；未登录请求体最大 4 KB。
   - **局部识别**：每个用户同时最多 1 个 region 请求（第二个返回 429 `BUSY`），region 与队列使用各自的并发上限（region 总并发 `max_region_concurrency`=1），上游错误只返回固定中文提示。
   - **登录节流**：同一 IP 每分钟最多 20 次失败登录，超出 429 `TOO_MANY_ATTEMPTS`；锁定分支也执行一次哈希以消除时序差；改密时新密码不得与旧密码相同，旧密码错误计入失败次数。
+- 2026-11-14 修订 4：备份、恢复、清理执行期间，上传与重试返回 429 `BUSY`（`retryable=true`，message「系统维护中，请稍后重试」），前端按可重试错误处理；维护锁超过 2 小时或持锁进程不存在时视为残留并自动清除；`/admin/stats` 的 `model.last_error` 为 `{code,time}`。
 

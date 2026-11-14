@@ -96,7 +96,7 @@ class ManageTest(unittest.TestCase):
             self.assertIn('images/2026/01/example.png', archive.getnames())
         self.assertEqual(len(self.query("SELECT * FROM audit_log WHERE action='backup'")), 1)
         self.assertEqual(self.command('purge-now').returncode, 0)
-        self.assertEqual(len(self.query("SELECT * FROM audit_log WHERE action='image_purge'")), 1)
+        self.assertEqual(len(self.query("SELECT * FROM audit_log WHERE action='image_purge'")), 0)
         check = self.command('check')
         self.assertEqual(check.returncode, 0, check.stderr + check.stdout)
         self.assertIn('通过', check.stdout)

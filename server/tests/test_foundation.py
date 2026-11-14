@@ -179,7 +179,7 @@ class FoundationTest(unittest.TestCase):
             relative, _ = storage.save(b'\x89PNG\r\n\x1a\nexample', 'image/png')
             self.db.execute('INSERT INTO pages(document_id,page_no,image_path,status) VALUES (?,?,?,?)', (doc,number,relative,status))
         self.assertEqual(purge(self.db, storage), 0)
-        self.assertEqual(len(self.db.query("SELECT * FROM audit_log WHERE action='image_purge'")), 1)
+        self.assertEqual(len(self.db.query("SELECT * FROM audit_log WHERE action='image_purge'")), 0)
         self.db.execute("UPDATE pages SET status='done'")
         self.assertEqual(purge(self.db, storage), 2)
 

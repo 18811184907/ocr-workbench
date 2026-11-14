@@ -30,12 +30,12 @@ function controllerHarness(){
  return {server,controller,messages,states,documents:()=>documents,doc:()=>documents[0],async import(name,count){return controller.add(name,Array.from({length:count||1},()=>new Blob(['fictional'],{type:'image/png'})),{mode:'mock'});},async complete(){server.complete();await tick();await tick();},stop(){controller.stop();controller.saves.dispose();}};
 }
 function appHarness(integration){
- const server=fakeServer(),nodes=new Map(),listeners={};let controller,r5api;
+ const server=fakeServer(),nodes=new Map(),listeners={},windowListeners={};let controller,r5api;
  class Element{
   constructor(){this.value='';this._text='';this.children=[];this.style={};this.dataset={};this.clientWidth=400;this.classList={add(){},remove(){}};}
   get textContent(){return this._text;}set textContent(value){this._text=String(value);this.children=[];}
-  get firstChild(){return this.children[0];}setAttribute(k,v){this[k]=v;}append(...items){this.children.push(...items);}prepend(item){this.children.unshift(item);}addEventListener(){}
-  getContext(){return {translate(){},rotate(){},drawImage(){}};}click(){if(!this.disabled&&this.onclick)return this.onclick();}remove(){}focus(){}querySelector(){return null;}
+  get firstChild(){return this.children[0];}setAttribute(k,v){this[k]=v;}append(...items){this.children.push(...items);}prepend(item){item.parent=this;this.children.unshift(item);}addEventListener(){}
+  getContext(){return {translate(){},rotate(){},drawImage(){}};}click(){if(!this.disabled&&this.onclick)return this.onclick();}remove(){if(this.parent)this.parent.children=this.parent.children.filter(x=>x!==this);}focus(){}querySelector(){return null;}
  }
  const $=id=>{if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id);};$('view').value='page';$('zoom').value='fit';
  const context={console,OCRCore:Core,OCRWorkbench:Workbench,OCRSync:Sync,OCRApi:server.api,OCRMedia:{convert:async file=>Array.from({length:file.count||1},()=>new Blob(['fictional'],{type:'image/png'})),bitmap:async()=>({width:100,height:100,close(){}}),dataURL:async()=> 'data:image/png;base64,iVBORw0KGgo='},
@@ -44,8 +44,8 @@ function appHarness(integration){
   setupV2UI(A){controller=A.controller;return {async start(){A.setHealth({mode:'mock',limits:{max_file_bytes:100,max_image_bytes:100,max_pages:100}});await controller.load();},render(){},renderSave(){},canWork:()=>true,probe:async()=>{}};}
  };
  if(integration)context.setupR5=A=>{r5api=A;return integration(A);};
- context.window={addEventListener(){},confirm:()=>true,matchMedia:()=>({matches:true})};
+ context.window={addEventListener(name,fn){windowListeners[name]=fn;},confirm:()=>true,matchMedia:()=>({matches:true})};
  vm.runInNewContext(fs.readFileSync(require.resolve('../app.js'),'utf8'),context);
- return {$,server,listeners,r5api:()=>r5api,controller:()=>controller,async import(name,count){$('files').onchange({target:{files:[{name,count}],value:''}});await tick();await tick();},async complete(){server.complete();await tick();await controller.load();await tick();},stop(){controller.stop();controller.saves.dispose();}};
+ return {$,server,listeners,windowListeners,document:context.document,r5api:()=>r5api,controller:()=>controller,async import(name,count){$('files').onchange({target:{files:[{name,count}],value:''}});await tick();await tick();},async complete(){server.complete();await tick();await controller.load();await tick();},stop(){controller.stop();controller.saves.dispose();}};
 }
 module.exports={fakeServer,controllerHarness,appHarness,tick};

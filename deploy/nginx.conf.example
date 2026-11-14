@@ -1,4 +1,8 @@
 # Replace server_name and certificate paths with approved internal values.
+# Include from the http context, not from inside an existing server block.
+limit_req_zone $binary_remote_addr zone=ocr_login:10m rate=10r/m;
+limit_req_zone $binary_remote_addr zone=ocr_api:10m rate=20r/s;
+server_tokens off;
 server {
     listen 80;
     server_name ocr.example.internal;
@@ -10,12 +14,24 @@ server {
     ssl_certificate /etc/pki/ocr/REPLACE-fullchain.pem;
     ssl_certificate_key /etc/pki/ocr/REPLACE-private.key;
     ssl_protocols TLSv1.2 TLSv1.3;
-    client_max_body_size 20m;
+    client_max_body_size 24m;
+    client_body_timeout 60s;
+    limit_req_status 429;
     add_header X-Content-Type-Options nosniff always;
     add_header X-Frame-Options DENY always;
     add_header Referrer-Policy no-referrer always;
     add_header Strict-Transport-Security "max-age=31536000" always;
+    location = /api/auth/login {
+        limit_req zone=ocr_login burst=5 nodelay;
+        proxy_pass http://127.0.0.1:8765;
+        proxy_read_timeout 300s;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
     location / {
+        limit_req zone=ocr_api burst=40 nodelay;
         proxy_pass http://127.0.0.1:8765;
         proxy_read_timeout 300s;
         proxy_set_header Host $host;

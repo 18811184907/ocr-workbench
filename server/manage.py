@@ -25,6 +25,7 @@ if not __package__:
     from retention import purge
     from security import Security
     from storage import Storage
+    from maintenance import maintenance_lock
 else:
     from .audit import write
     from .config import DEFAULT_PATH, load_config
@@ -33,6 +34,7 @@ else:
     from .retention import purge
     from .security import Security
     from .storage import Storage
+    from .maintenance import maintenance_lock
 
 
 def parser():
@@ -75,7 +77,7 @@ def initialize(db, security, args):
 
 
 def snapshot_data(db, data, staging):
-    """Pin immutable originals while the cross-process SQLite writer guard is held."""
+    """Online, batched database snapshot with independently pinned originals."""
     def pin(source, target):
         try:
             os.link(source, target)
@@ -84,14 +86,12 @@ def snapshot_data(db, data, staging):
             shutil.copy2(source, target)
         return target
 
-    with db.transaction():
-        # A backup on the same connection's active write transaction would block.
-        # The independent reader can back up committed data while BEGIN IMMEDIATE
-        # prevents upload replacement and retention from changing original paths.
+    with maintenance_lock(data, blocking=True):
         source = sqlite3.connect(str(data / 'ocr.db'), isolation_level=None)
         destination = sqlite3.connect(str(staging / 'ocr.db'))
         try:
-            source.backup(destination)
+            source.backup(destination, pages=256)
+            rows = destination.execute('SELECT image_path FROM pages WHERE image_path IS NOT NULL').fetchall()
         finally:
             destination.close()
             source.close()
@@ -101,8 +101,8 @@ def snapshot_data(db, data, staging):
                 if path.is_symlink() or getattr(path.lstat(), 'st_file_attributes', 0) & 0x400:
                     raise ValueError('图片目录含链接，备份已停止')
             shutil.copytree(str(images), str(staging / 'images'), copy_function=pin)
-        for row in db.query('SELECT image_path FROM pages WHERE image_path IS NOT NULL'):
-            relative = PurePosixPath(row['image_path'])
+        for row in rows:
+            relative = PurePosixPath(row[0])
             if relative.is_absolute() or '..' in relative.parts or relative.parts[:1] != ('images',):
                 raise ValueError('数据库中的图片路径无效，备份已停止')
             if not staging.joinpath(*relative.parts).is_file():
@@ -123,7 +123,7 @@ def backup(db, config, output=None, keep=None):
         while archive_path.exists():
             time.sleep(0.05)
             archive_path = target / ('ocr-backup-' + datetime.now().strftime('%Y%m%d-%H%M%S') + '.tar.gz')
-        # Compression is deliberately outside the write guard. Originals can now
+        # Compression is deliberately outside the maintenance guard. Originals can now
         # be removed without losing their pinned snapshot bytes.
         descriptor, temporary = tempfile.mkstemp(prefix='.ocr-archive-', dir=str(target))
         os.close(descriptor)
@@ -231,6 +231,10 @@ def safe_members(archive):
 def restore(config, archive_path):
     require_stopped(config)
     data = Path(config.data_dir).resolve()
+    owner = data.stat() if data.exists() else None
+    if owner is None:
+        config_path = getattr(config, '_config_path', None)
+        owner = Path(config_path).parent.stat() if config_path else data.parent.stat()
     # A directory replacement is not safe for a filesystem root.
     if data == data.parent:
         raise ValueError('数据目录不能是磁盘根目录')
@@ -263,6 +267,11 @@ def restore(config, archive_path):
                 raise ValueError('备份数据库外键检查失败')
         finally:
             restored.close()
+        # Apply explicit permissions before publishing the restored directory.
+        for target in [staging] + list(staging.rglob('*')):
+            os.chmod(str(target), 0o750 if target.is_dir() else 0o640)
+            if hasattr(os, 'geteuid') and os.geteuid() == 0:
+                os.chown(str(target), owner.st_uid, owner.st_gid)
         require_stopped(config)
         preserved = data.with_name(data.name + '.before-restore-' + datetime.now().strftime('%Y%m%d-%H%M%S-%f'))
         moved = False
@@ -280,6 +289,10 @@ def restore(config, archive_path):
 
 def check(config, path=None):
     results = []
+    if config.host in ('127.0.0.1', '::1', 'localhost') and not config.cookie_secure:
+        print('警告：回环监听且 cookie_secure=false；经 HTTPS 反向代理访问时应打开 cookie_secure')
+    if config.host in ('0.0.0.0', '::'):
+        print('警告：监听全部网卡，建议经 nginx 提供 HTTPS 并限制直连来源')
     if path and sys.platform != 'win32':
         mode = Path(path).stat().st_mode & 0o777
         results.append((mode & 0o137 == 0, '配置文件权限（应为 0640 或更严格）'))
@@ -324,10 +337,12 @@ def check(config, path=None):
 
 
 def main(argv=None):
+    os.umask(0o027)
     args = parser().parse_args(argv)
     db = None
     try:
         config = load_config(args.config)
+        config._config_path = args.config or (str(DEFAULT_PATH) if DEFAULT_PATH.exists() else None)
         if args.command == 'check':
             path = args.config or (DEFAULT_PATH if DEFAULT_PATH.exists() else None)
             return check(config, path)

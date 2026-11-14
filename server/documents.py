@@ -82,10 +82,15 @@ class Documents:
     def touch(self, doc):
         self.db.execute('UPDATE documents SET version=version+1,updated_at=? WHERE id=?', (now(), doc['id']))
 
-    def reset_review(self, doc, user, ip):
+    def reset_review(self, doc, user, ip, touch=True):
         if doc['review_status'] == 'reviewed':
-            self.db.execute("UPDATE documents SET review_status='pending',reviewed_at=NULL WHERE id=?", (doc['id'],))
+            changed = self.db.execute("UPDATE documents SET review_status='pending',reviewed_at=NULL "
+                                      "WHERE id=? AND review_status='reviewed'", (doc['id'],)).rowcount
+            if not changed:
+                return
             self.event('review_reset', doc, user, ip)
+            if touch:
+                self.touch(doc)
 
     def create(self, data, user, ip, config):
         count = data.get('page_count')
@@ -97,6 +102,10 @@ class Documents:
         if not isinstance(name, str) or not name.strip() or len(name) > 1024 or not isinstance(category, str) or len(category) > 256:
             fail()
         batch = self.current(user, ip)
+        usage = self.db.one('SELECT COUNT(*) n,COALESCE(SUM(page_count),0) pages FROM documents '
+                            'WHERE batch_id=? AND deleted_at IS NULL', (batch['id'],))
+        if usage['n'] >= config.max_documents_per_batch or usage['pages'] + count > config.max_pages_per_batch:
+            fail('QUOTA_EXCEEDED', '当前作业的材料份数或页数超过限制，请结束作业后重试', 413)
         stamp = now()
         cursor = self.db.execute('INSERT INTO documents(batch_id,user_id,name,category,page_count,created_at,updated_at) '
                                  'VALUES(?,?,?,?,?,?,?)', (batch['id'], user['id'], name, category, count, stamp, stamp))
@@ -110,6 +119,7 @@ class Documents:
 
     def update(self, doc, data, user, ip):
         self.check_version(data, doc, doc, user)
+        changed = False
         for key, column in [('name', 'name'), ('category', 'category'), ('fields', 'fields_json'), ('checklist', 'checklist_json')]:
             if key not in data:
                 continue
@@ -118,9 +128,18 @@ class Documents:
                 if not isinstance(value, str) or not value.strip() or len(value) > 1024:
                     fail()
             else:
-                if not isinstance(value, list):
+                if not isinstance(value, list) or len(value) > (200 if key == 'fields' else 50):
                     fail()
+                for item in value:
+                    if not isinstance(item, dict):
+                        fail()
+                    for field, limit in (('key', 64), ('label', 64), ('value', 2000)):
+                        if field in item and (not isinstance(item[field], str) or len(item[field]) > limit):
+                            fail()
                 value = json.dumps(value, ensure_ascii=False)
+            if value == doc[column]:
+                continue
+            changed = True
             # Column is selected exclusively from the literal whitelist above.
             self.db.execute('UPDATE documents SET ' + column + '=? WHERE id=?', (value, doc['id']))
             if key == 'category':
@@ -135,11 +154,13 @@ class Documents:
                     old, new = entries(before), entries(data[key])
                     for name in sorted(set(old) | set(new)):
                         if old.get(name) != new.get(name):
-                            changes.append({'name': name, 'old': str(old.get(name, ''))[:6] + '…',
+                            changes.append({'name': name[:64], 'old': str(old.get(name, ''))[:6] + '…',
                                             'new': str(new.get(name, ''))[:6] + '…'})
                 self.event('fields_update', doc, user, ip, detail={'kind': key, 'count': len(data[key]), 'changes': changes})
-                self.reset_review(doc, user, ip)
-        self.touch(doc)
+                # The material update below increments once, including a review reset.
+                self.reset_review(doc, user, ip, touch=False)
+        if changed:
+            self.touch(doc)
         return self.summary(self.get(doc['id'], user), user, True)
 
     def save_text(self, doc, page, text, user, ip, restore=False):
@@ -148,7 +169,6 @@ class Documents:
         old = page['text'] or ''
         self.db.execute('UPDATE pages SET text=?,version=version+1,updated_at=? WHERE id=?', (text, now(), page['id']))
         self.reset_review(doc, user, ip)
-        self.touch(doc)
         added, removed = 0, 0
         for tag, left, right, new_left, new_right in difflib.SequenceMatcher(
                 a=old.splitlines(), b=text.splitlines(), autojunk=False).get_opcodes():
@@ -168,13 +188,15 @@ class Documents:
         if (not isinstance(ids, list) or any(type(value) is not int for value in ids)
                 or len(ids) != len(pages) or set(ids) != {p['id'] for p in pages}):
             fail()
+        if ids == [p['id'] for p in sorted(pages, key=lambda p: p['page_no'])]:
+            return self.summary(doc, user, True)
         # Move every row out of the positive range before assigning the permutation.
         # The surrounding transaction preserves the UNIQUE(document_id,page_no) key.
         self.db.execute('UPDATE pages SET page_no=-page_no WHERE document_id=?', (doc['id'],))
         for number, page_id in enumerate(ids, 1):
             self.db.execute('UPDATE pages SET page_no=?,version=version+1,updated_at=? WHERE id=?',
                             (number, now(), page_id))
-        self.reset_review(doc, user, ip)
+        self.reset_review(doc, user, ip, touch=False)
         self.touch(doc)
         self.event('page_reorder', doc, user, ip)
         return self.summary(self.get(doc['id'], user), user, True)

@@ -1,6 +1,8 @@
 """Version 2 API dispatch. Body parsing and transport live in app.py."""
 import time
 import re
+import shutil
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import audit
@@ -10,7 +12,8 @@ from .documents import Documents, fail
 from .ocr_client import validate_page
 from .queue_worker import QueueWorker
 from .retention import Retention
-from .security import Security, public_user
+from .security import Security, public_user, token_hash
+from .maintenance import maintenance_lock
 from .storage import Storage
 
 
@@ -41,6 +44,7 @@ class Application:
         self.documents = Documents(self.db, self.worker)
         self.admin = AdminAPI(self)
         self.retention = Retention(self.db, self.storage)
+        self.history_views = {}
         self.worker.start()
         self.retention.start()
 
@@ -59,7 +63,8 @@ class Application:
         parts = parsed.path.strip('/').split('/')[1:]
         query = {k: v[-1] for k, v in parse_qs(parsed.query).items()}
         if method in ('GET', 'HEAD') and parts == ['health']:
-            return dict(ok=True, version='2.0.0', mode='mock' if self.config.mock else 'live'), None, None
+            return dict(ok=True, version=(Path(__file__).resolve().parent.parent / 'VERSION').read_text(encoding='utf-8').strip(),
+                        mode='mock' if self.config.mock else 'live'), None, None
         if method == 'POST' and parts == ['auth', 'login']:
             if not isinstance(data.get('username'), str) or not isinstance(data.get('password'), str):
                 fail()
@@ -89,7 +94,7 @@ class Application:
         with self.db.transaction():
             if parts[:1] == ['admin']:
                 return self.admin.dispatch(method, parts[1:], data, query, user, ip), None, user
-            return self.resources(method, parts, data, query, raw, mime, user, ip), None, user
+            return self.resources(method, parts, data, query, raw, mime, user, ip, token), None, user
 
     def region(self, parts, data, user, ip):
         with self.db.transaction():
@@ -98,14 +103,25 @@ class Application:
         payload = dict(image=data.get('image'), filename=doc['name'], page=page['page_no'], pages=doc['page_count'], request_id='region')
         size = validate_page(payload, self.config)
         started = time.monotonic()
-        text, _, _ = self.worker.region(payload, size)
+        text, _, _ = self.worker.region(payload, size, user['id'])
         with self.db.lock:
             if self.worker.closed.is_set():
                 fail('BUSY', '服务已关闭，请重新发起识别', 503)
             self.documents.event('region_recognize', doc, user, ip, page)
         return dict(ok=True, text=text, latency_ms=int((time.monotonic() - started) * 1000))
 
-    def resources(self, method, parts, data, query, raw, mime, user, ip):
+    def audit_view(self, doc, user, ip, token):
+        if user['role'] != 'admin' or user['id'] == doc['user_id']:
+            return
+        current = time.monotonic()
+        # At most one key per active (session, document) access in the last ten minutes.
+        self.history_views = {key: stamp for key, stamp in self.history_views.items() if current - stamp < 600}
+        key = (token_hash(token), doc['id'])
+        if key not in self.history_views:
+            self.documents.event('view_history_document', doc, user, ip)
+            self.history_views[key] = current
+
+    def resources(self, method, parts, data, query, raw, mime, user, ip, token=''):
         docs = self.documents
         if parts == ['batches', 'current'] and method == 'GET':
             batch = docs.current(user, ip)
@@ -140,7 +156,8 @@ class Application:
             page = self.db.one('SELECT * FROM pages WHERE id=?', (parts[1],))
             if not page:
                 fail('NOT_FOUND', '页不存在', 404)
-            docs.get(page['document_id'], user)
+            doc = docs.get(page['document_id'], user)
+            self.audit_view(doc, user, ip, token)
             if page['image_purged_at']:
                 fail('IMAGE_PURGED', '原件已按保留期限清理', 410)
             if not page['image_path']:
@@ -150,14 +167,13 @@ class Application:
             doc = docs.get(parts[1], user, edit=method not in ('GET', 'HEAD') and parts[2:] != ['export'])
             if len(parts) == 2:
                 if method == 'GET':
-                    if not doc['editable']:
-                        docs.event('view_history_document', doc, user, ip)
+                    self.audit_view(doc, user, ip, token)
                     return dict(ok=True, document=docs.summary(doc, user, True))
                 if method == 'PUT':
                     return dict(ok=True, document=docs.update(doc, data, user, ip))
                 if method == 'DELETE':
                     self.worker.cancel(doc['id'])
-                    self.db.execute('UPDATE documents SET deleted_at=?,updated_at=?,version=version+1 WHERE id=?', (now(), now(), doc['id']))
+                    self.db.execute('UPDATE documents SET deleted_at=?,updated_at=? WHERE id=?', (now(), now(), doc['id']))
                     docs.event('document_delete', doc, user, ip)
                     return dict(ok=True)
             if len(parts) == 3:
@@ -166,18 +182,19 @@ class Application:
                     return dict(ok=True, document=docs.reorder(doc, data, user, ip))
                 if method == 'POST' and action == 'cancel':
                     self.worker.cancel(doc['id'])
-                    docs.touch(doc)
                     docs.event('cancel', doc, user, ip)
                     return dict(ok=True, document=docs.summary(docs.get(doc['id'], user), user, True))
                 if method == 'POST' and action == 'review':
                     docs.check_version(data, doc, doc, user)
-                    pages = self.db.query('SELECT status FROM pages WHERE document_id=?', (doc['id'],))
-                    if any(p['status'] != 'done' for p in pages):
-                        fail('NOT_READY', '仍有未完成或需要处理的页', 409)
                     if type(data.get('acknowledged_warnings')) is not bool:
                         fail()
+                    pages = self.db.query('SELECT status,text FROM pages WHERE document_id=?', (doc['id'],))
+                    if any(p['status'] != 'done' and not (p['status'] in ('empty', 'truncated')
+                           and data['acknowledged_warnings'] and (p['text'] or '').strip()) for p in pages):
+                        fail('NOT_READY', '仍有未完成或需要处理的页', 409)
                     self.db.execute("UPDATE documents SET review_status='reviewed',reviewed_at=? WHERE id=?", (now(), doc['id']))
-                    docs.touch(doc)
+                    if doc['review_status'] != 'reviewed':
+                        docs.touch(doc)
                     docs.event('review_confirm', doc, user, ip)
                     return dict(ok=True, document=docs.summary(docs.get(doc['id'], user), user, True))
                 if method == 'POST' and action == 'export':
@@ -193,44 +210,58 @@ class Application:
     def page_action(self, method, action, doc, page, data, raw, mime, user, ip):
         docs = self.documents
         if method == 'PUT' and action == 'image':
-            if page['status'] in ('queued', 'recognizing'):
-                fail('CONFLICT', '页正在识别，请先取消', 409)
-            if page['status'] == 'cancelled':
-                fail('CONFLICT', '本页已取消，请先重试再上传', 409)
-            path, sha = self.storage.save(raw, mime)
-            old_path = page['image_path']
-            self.db.execute("UPDATE pages SET image_path=?,image_mime=?,image_bytes=?,image_sha256=?,image_purged_at=NULL,"
-                            "status='queued',version=version+1,updated_at=? WHERE id=?", (path, mime, len(raw), sha, now(), page['id']))
-            docs.reset_review(doc, user, ip)
-            docs.touch(doc)
-            docs.event('page_upload', doc, user, ip, page)
-            self.worker.enqueue(page['id'])
-            if old_path:
-                self.storage.delete(old_path)
-            return dict(ok=True, page=docs.page_detail(docs.page(doc, page['page_no'])))
+            with maintenance_lock(self.config.data_dir) as acquired:
+                if not acquired:
+                    fail('BUSY', '图片维护正在进行，请稍后重试', 429)
+                return self.upload_page(doc, page, raw, mime, user, ip)
         if method == 'PUT' and action == 'text':
             docs.check_version(data, page, doc, user)
             return dict(ok=True, page=docs.save_text(doc, page, data.get('text'), user, ip))
         if method == 'POST' and action == 'restore':
             return dict(ok=True, page=docs.save_text(doc, page, page['model_text'] or '', user, ip, True))
         if method == 'POST' and action == 'retry':
-            if page['status'] not in ('failed', 'truncated', 'empty', 'cancelled'):
-                fail('CONFLICT', '当前页状态不能重试', 409)
-            if not page['image_path'] and not page['image_purged_at']:
-                # 契约修订 2：未上传就被取消的页，重试后回到待上传，由前端重新上传图片。
-                self.db.execute("UPDATE pages SET status='waiting',error_code=NULL,error_message=NULL,version=version+1,updated_at=? WHERE id=?", (now(), page['id']))
-                docs.touch(doc)
-                docs.event('retry', doc, user, ip, page)
-                return dict(ok=True, page=docs.page_detail(docs.page(doc, page['page_no'])))
-            if not page['image_path']:
-                fail('IMAGE_PURGED', '原件不可用，请重新上传', 410)
-            self.db.execute("UPDATE pages SET status='queued',error_code=NULL,error_message=NULL,version=version+1,updated_at=? WHERE id=?", (now(), page['id']))
-            docs.reset_review(doc, user, ip)
-            docs.touch(doc)
-            docs.event('retry', doc, user, ip, page)
-            self.worker.enqueue(page['id'])
-            return dict(ok=True, page=docs.page_detail(docs.page(doc, page['page_no'])))
+            # Nonblocking acquisition avoids lock inversion with cleanup/backup.
+            with maintenance_lock(self.config.data_dir) as acquired:
+                if not acquired:
+                    fail('BUSY', '图片维护正在进行，请稍后重试', 429)
+                return self.retry_page(doc, page, user, ip)
         fail('NOT_FOUND', '接口不存在', 404)
+
+    def upload_page(self, doc, page, raw, mime, user, ip):
+        docs = self.documents
+        if page['status'] in ('queued', 'recognizing'):
+            fail('CONFLICT', '页正在识别，请先取消', 409)
+        if page['status'] == 'cancelled':
+            fail('CONFLICT', '本页已取消，请先重试再上传', 409)
+        if shutil.disk_usage(self.config.data_dir).free < self.config.min_free_disk_mb * 1024 * 1024:
+            fail('DISK_FULL', '数据目录可用空间不足，请联系管理员', 507)
+        path, sha = self.storage.save(raw, mime)
+        old_path = page['image_path']
+        self.db.execute("UPDATE pages SET image_path=?,image_mime=?,image_bytes=?,image_sha256=?,image_purged_at=NULL,"
+                        "status='queued',version=version+1,updated_at=? WHERE id=?", (path, mime, len(raw), sha, now(), page['id']))
+        docs.reset_review(doc, user, ip)
+        docs.event('page_upload', doc, user, ip, page)
+        self.worker.enqueue(page['id'])
+        if old_path:
+            self.storage.delete(old_path)
+        return dict(ok=True, page=docs.page_detail(docs.page(doc, page['page_no'])))
+
+    def retry_page(self, doc, page, user, ip):
+        docs = self.documents
+        if page['status'] not in ('failed', 'truncated', 'empty', 'cancelled'):
+            fail('CONFLICT', '当前页状态不能重试', 409)
+        if not page['image_path'] and not page['image_purged_at']:
+            # 契约修订 2：未上传就被取消的页，重试后回到待上传，由前端重新上传图片。
+            self.db.execute("UPDATE pages SET status='waiting',error_code=NULL,error_message=NULL,version=version+1,updated_at=? WHERE id=?", (now(), page['id']))
+            docs.event('retry', doc, user, ip, page)
+            return dict(ok=True, page=docs.page_detail(docs.page(doc, page['page_no'])))
+        if not page['image_path']:
+            fail('IMAGE_PURGED', '原件不可用，请重新上传', 410)
+        self.db.execute("UPDATE pages SET status='queued',error_code=NULL,error_message=NULL,version=version+1,updated_at=? WHERE id=?", (now(), page['id']))
+        docs.reset_review(doc, user, ip)
+        docs.event('retry', doc, user, ip, page)
+        self.worker.enqueue(page['id'])
+        return dict(ok=True, page=docs.page_detail(docs.page(doc, page['page_no'])))
 
     def history(self, query, user):
         clauses, params = ['d.deleted_at IS NULL'], []
@@ -245,17 +276,25 @@ class Application:
                 clauses.append('d.' + key + '=?')
                 params.append(query[key])
         if query.get('q'):
-            clauses.append('d.name LIKE ?')
-            params.append('%' + query['q'] + '%')
+            clauses.append("d.name LIKE ? ESCAPE '\\'")
+            escaped = query['q'].replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+            params.append('%' + escaped + '%')
         for key, op in [('from', '>='), ('to', '<=')]:
             if query.get(key):
                 clauses.append('substr(d.created_at,1,10)' + op + '?')
                 params.append(query[key][:10])
-        rows = self.db.query('SELECT d.id FROM documents d WHERE ' + ' AND '.join(clauses) + ' ORDER BY d.created_at DESC,d.id DESC', params)
-        items = [self.documents.summary(self.documents.get(r['id'], user), user) for r in rows]
+        aggregate = ("SELECT document_id,CASE WHEN SUM(status IN ('waiting','queued','recognizing'))>0 THEN 'running' "
+                     "WHEN SUM(status IN ('failed','truncated','empty','cancelled'))>0 THEN 'needs' ELSE 'done' END recognition "
+                     "FROM pages GROUP BY document_id")
         if query.get('recognition'):
             if query['recognition'] not in ('done', 'needs', 'running'):
                 fail()
-            items = [d for d in items if d['recognition'] == query['recognition']]
+            clauses.append("COALESCE(p.recognition,'done')=?")
+            params.append(query['recognition'])
+        source = ' FROM documents d LEFT JOIN (' + aggregate + ') p ON p.document_id=d.id WHERE ' + ' AND '.join(clauses)
+        total = self.db.one('SELECT COUNT(*) n' + source, params)['n']
         page, size = pagination(query)
-        return dict(ok=True, items=items[(page - 1) * size:page * size], total=len(items), page=page, page_size=size)
+        rows = self.db.query('SELECT d.id' + source + ' ORDER BY d.created_at DESC,d.id DESC LIMIT ? OFFSET ?',
+                             params + [size, (page - 1) * size])
+        items = [self.documents.summary(self.documents.get(r['id'], user), user) for r in rows]
+        return dict(ok=True, items=items, total=total, page=page, page_size=size)

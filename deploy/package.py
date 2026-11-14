@@ -69,6 +69,7 @@ def main():
     parser.add_argument('--with-python', type=pathlib.Path)
     parser.add_argument('--output', type=pathlib.Path)
     parser.add_argument('--arch', choices=('x86_64', 'aarch64'), default='x86_64')
+    parser.add_argument('--dry-run', action='store_true')
     args = parser.parse_args()
     root = pathlib.Path(__file__).resolve().parents[1]
     version = (root / 'VERSION').read_text(encoding='utf-8').strip()
@@ -89,6 +90,9 @@ def main():
     output = args.output or root / 'dist' / ('ocr-workbench-' + version + '-linux-' + args.arch + '.tar.gz')
     if runtime_archive and output.resolve() == runtime_archive.resolve():
         parser.error('输出不能覆盖输入运行时')
+    if args.dry_run:
+        print('DRY-RUN：已验证本地参数，不创建目录或压缩包。目标：' + str(output))
+        return
     output.parent.mkdir(parents=True, exist_ok=True)
     sources = [(root / name, name) for name in ('server', 'web', 'deploy', 'config.example.json', 'README.md', 'VERSION')]
     if (root / 'docs/DEPLOY.md').exists():

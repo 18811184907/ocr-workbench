@@ -1,6 +1,7 @@
 (function(root){
 'use strict';
 const messages={
+ QUOTA_EXCEEDED:'本次作业材料或页数已达上限，请先结束作业',DISK_FULL:'服务器存储空间不足，请联系管理员',TOO_MANY_ATTEMPTS:'尝试过于频繁，请稍后再试', // plain-writing:quote 用户指定的错误提示原文
  UNAUTHORIZED:'会话已过期，请重新登录',BAD_CREDENTIALS:'用户名或密码错误',LOCKED:'账号已锁定，请稍后重试',
  PASSWORD_CHANGE_REQUIRED:'请先修改临时密码',FORBIDDEN:'没有操作权限',CSRF:'请求校验失败，请刷新页面重试',
  NOT_FOUND:'材料或账号不存在',CONFLICT:'保存冲突，请载入最新内容后重试',BUSY_BATCH:'仍有材料正在识别，请稍后结束作业',
@@ -17,7 +18,8 @@ function queryString(query){
 }
 function apiError(status,data){
  const detail=data&&data.error||{},code=detail.code||'INTERNAL';
- const message=typeof detail.message==='string'&&/[\u3400-\u9fff]/.test(detail.message)?detail.message:(messages[code]||'操作失败，请稍后重试');
+ const fixed=['QUOTA_EXCEEDED','DISK_FULL','TOO_MANY_ATTEMPTS'].includes(code);
+ const message=fixed?messages[code]:typeof detail.message==='string'&&/[\u3400-\u9fff]/.test(detail.message)?detail.message:(messages[code]||'操作失败，请稍后重试');
  const error=new Error(message);error.name='OCRApiError';error.code=code;error.status=status;error.retryable=!!detail.retryable;error.data=data||{};
  error.document=data&&data.document||detail.document;error.page=data&&data.page||detail.page;return error;
 }
@@ -30,6 +32,7 @@ function create(configuration){
   let body=opts.body;
   if(body!==undefined&&!opts.raw){headers['Content-Type']='application/json';body=JSON.stringify(body);}
   const init={method:method,headers:headers,credentials:'same-origin',cache:'no-store'};
+  if(opts.keepalive)init.keepalive=true;
   if(body!==undefined)init.body=body;if(opts.signal)init.signal=opts.signal;
   const requestGeneration=authGeneration;
   async function perform(replayed){

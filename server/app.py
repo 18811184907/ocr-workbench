@@ -3,6 +3,7 @@ import argparse
 import json
 import logging
 import signal
+import socket
 import threading
 import time
 from http.cookies import SimpleCookie
@@ -38,6 +39,22 @@ CSP = ("default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe
        "worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
 
 
+def shutdown_write_and_drain(connection, timeout=.1):
+    """Preserve early responses when closing a peer with unread request bytes."""
+    try:
+        connection.shutdown(socket.SHUT_WR)
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            connection.settimeout(remaining)
+            if not connection.recv(65536):
+                break
+    except OSError:
+        pass
+
+
 def create_server(config, host=None, port=None, mock=None, web_root=None):
     if mock is not None:
         config.mock = mock
@@ -50,6 +67,7 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
 
         def parse_request(self):
             self.client_gone = self.response_started = False
+            self.body_complete = False
             self.raw_lengths = []
             source, lengths = self.rfile, self.raw_lengths
             class HeaderReader:
@@ -101,6 +119,14 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
                 self.end_headers()
                 if self.command != 'HEAD':
                     self.wfile.write(body)
+                # All early exits share the bounded close path: authentication,
+                # CSRF, route/framing errors, body limits and read timeouts.
+                unread = (not getattr(self, 'body_complete', False)
+                          and (any(value.strip() != '0' for value in self.headers.get_all('Content-Length', []))
+                               or self.headers.get('Transfer-Encoding')))
+                if unread:
+                    self.wfile.flush()
+                    shutdown_write_and_drain(self.connection)
                 return True
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 self.client_gone = True
@@ -109,25 +135,47 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
         def send_json(self, status, value, cookie=None):
             return self.send_body(status, json.dumps(value, ensure_ascii=False).encode('utf-8'), cookie=cookie)
 
-        def body(self, image=False):
+        def body_size(self):
             lengths = self.headers.get_all('Content-Length', [])
             if not lengths and not self.headers.get('Transfer-Encoding'):
-                return {}, b''
+                return 0
             value = lengths[0] if len(lengths) == 1 else ''
             if (not value or not value.isascii() or not value.isdigit() or len(value) > 16
                     or len(self.raw_lengths) != 1 or self.raw_lengths[0] != value.encode('ascii')
                     or self.headers.get('Transfer-Encoding')):
                 raise ServiceError('BAD_REQUEST', 'Content-Length 无效', 400)
-            size = int(value)
-            limit = config.max_image_bytes if image else int(config.max_image_bytes * 1.4) + 65536
+            return int(value)
+
+        def body(self, image=False, limit=None, oversize_status=413):
+            size = self.body_size()
+            if limit is None:
+                limit = config.max_image_bytes if image else int(config.max_image_bytes * 1.4) + 65536
             if size > limit:
-                raise ServiceError('TOO_LARGE', '请求体超过大小限制', 413)
+                raise ServiceError('TOO_LARGE' if oversize_status == 413 else 'BAD_REQUEST',
+                                   '请求体超过大小限制', oversize_status)
+            deadline = time.monotonic() + getattr(config, 'body_timeout_seconds', 60)
             try:
-                raw = self.rfile.read(size)
+                chunks, received = [], 0
+                while received < size:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise socket.timeout()
+                    self.connection.settimeout(remaining)
+                    chunk = self.rfile.read1(min(65536, size - received))
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    received += len(chunk)
+                raw = b''.join(chunks)
+            except socket.timeout:
+                raise ServiceError('REQUEST_TIMEOUT', '请求体接收超时', 408)
             except OSError:
                 raise ServiceError('BAD_REQUEST', '请求体未完整接收', 400)
+            finally:
+                self.connection.settimeout(self.timeout)
             if len(raw) != size:
                 raise ServiceError('BAD_REQUEST', '请求体未完整接收', 400)
+            self.body_complete = True
             if image:
                 return {}, raw
             if not raw:
@@ -154,14 +202,32 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
                         raise ServiceError('CSRF', '缺少有效请求校验头', 403)
                     if not route_exists(self.command, urlsplit(self.path).path):
                         raise ServiceError('NOT_FOUND', '接口不存在', 404)
-                    image = self.command == 'PUT' and path.endswith('/image')
-                    data, raw = self.body(image) if self.command not in ('GET', 'HEAD') else ({}, b'')
                     cookie = SimpleCookie()
                     try:
                         cookie.load(self.headers.get('Cookie', ''))
                     except Exception:
                         pass
                     sid = cookie['ocr_sid'].value if 'ocr_sid' in cookie else ''
+                    public = path == '/api/health' or (path == '/api/auth/login' and self.command == 'POST')
+                    size = self.body_size()
+                    if public:
+                        if size > 4096:
+                            raise ServiceError('TOO_LARGE', '请求体超过大小限制', 413)
+                    else:
+                        try:
+                            preauth = app.security.authenticate(sid)
+                        except ServiceError:
+                            if size > 4096:
+                                raise ServiceError('TOO_LARGE', '请求体超过大小限制', 413)
+                            raise
+                        if preauth['must_change_password'] and not path.startswith('/api/auth/'):
+                            raise ServiceError('PASSWORD_CHANGE_REQUIRED', '请先修改初始密码', 403)
+                        username = preauth['username']
+                    image = self.command == 'PUT' and path.endswith('/image')
+                    material_json = path.startswith('/api/documents') and '/pages/' not in path
+                    limit = 4096 if public else (256 * 1024 if material_json else None)
+                    data, raw = self.body(image, limit, 400 if material_json and not public else 413) \
+                        if self.command not in ('GET', 'HEAD') else ({}, b'')
                     ip = self.client_address[0]
                     if config.trusted_proxy:
                         ip = self.headers.get('X-Forwarded-For', ip).split(',')[0].strip()[:128]
@@ -206,6 +272,38 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
     class Server(ThreadingHTTPServer):
         daemon_threads = True
         block_on_close = False
+
+        def __init__(self, *args, **kwargs):
+            self.connection_slots = threading.BoundedSemaphore(getattr(config, 'max_connections', 64))
+            super().__init__(*args, **kwargs)
+
+        def process_request(self, request, client_address):
+            if not self.connection_slots.acquire(blocking=False):
+                try:
+                    body = json.dumps(ServiceError('BUSY', '服务繁忙，请稍后重试', 503, True).response(),
+                                      ensure_ascii=False).encode('utf-8')
+                    request.settimeout(1)
+                    request.sendall(('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n'
+                                     'Content-Type: application/json\r\nContent-Length: {}\r\n\r\n'
+                                     .format(len(body))).encode('ascii') + body)
+                    shutdown_write_and_drain(request)
+                except OSError:
+                    pass
+                finally:
+                    self.shutdown_request(request)
+                return
+            try:
+                super().process_request(request, client_address)
+            except BaseException:
+                self.connection_slots.release()
+                raise
+
+        def process_request_thread(self, request, client_address):
+            try:
+                super().process_request_thread(request, client_address)
+            finally:
+                self.connection_slots.release()
+
         def server_close(self):
             self.stopping.set()
             super().server_close()

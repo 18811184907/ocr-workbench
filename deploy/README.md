@@ -11,13 +11,14 @@
 - 安装、升级、卸载需要 root。应用以 nologin 的 ocr 用户运行，程序由 root 管理。服务器时区应按行内标准设置，并通过内网时间源同步。
 - 未附运行时且系统 Python 过低时，通过批准的离线软件源安装发行版 python38/python3.9 及其 sqlite 支持包；不要替换系统 Python。也可在打包时附带同架构、适配目标 glibc 的独立 Python。
 
-本材料未在上述全部发行版实装。CentOS 7 的 systemd 219 使用 ProtectSystem=full、ReadWriteDirectories，删除不支持的 ProtectKernelTunables；较新版本使用 strict 加固。219 的文件系统只读范围较窄，应依靠程序目录 root 所有权和 0755/0644 权限补充限制。
+本材料未在上述全部发行版实装。CentOS 7 的 systemd 219 使用 ProtectSystem=full、ReadWriteDirectories，裁剪 ProtectKernelTunables、ProtectKernelModules、RestrictNamespaces、LockPersonality 和 SystemCallFilter；较新版本按支持版本保留各项加固。所有版本保留清空能力集和 PrivateDevices。219 的文件系统只读范围较窄，应依靠程序目录 root 所有权和 0755/0644 权限补充限制。
 
 ## 离线打包与拷贝
 
 打包机需要 Python 3.9+。脚本只读取本地文件并写 dist，不下载组件。无运行时的包可跨两种架构使用；附运行时的包只能用于对应架构。打包前先核实 server/manage.py 已合流；安装会拒绝缺少该文件的包。
 
 ```bash
+bash build-linux.sh --dry-run
 bash build-linux.sh
 bash build-linux.sh --arch x86_64 --with-python /path/to/extracted/python
 bash build-linux.sh --arch aarch64 --with-python /offline/cpython-aarch64-install_only.tar.gz
@@ -49,12 +50,13 @@ sudo bash deploy/install.sh
 非交互安装先使用安全编辑器创建仅 root 可读的密码文件，内容为单行初始密码，以换行结束，不把密码写进命令历史。首次密码至少 8 位且含字母和数字，不能与用户名相同。
 
 ```bash
-sudo chmod 600 /root/ocr-admin.password
+sudo chmod 600 /root/ocr-admin.password /root/ocr-api.key
 sudo bash deploy/install.sh --non-interactive --admin-username admin \
-  --admin-password-file /root/ocr-admin.password --host 127.0.0.1 --port 8765
+  --admin-password-file /root/ocr-admin.password --api-key-file /root/ocr-api.key \
+  --behind-proxy --host 127.0.0.1 --port 8765
 ```
 
-模型参数可用 `--api-url`、`--model`、`--api-key`，或环境变量 OCR_API_URL、OCR_MODEL、OCR_API_KEY；监听支持 OCR_HOST、OCR_PORT，管理员名支持 OCR_ADMIN_USERNAME。密钥优先通过受控环境注入，命令行参数可能被进程列表和历史记录看到。sudo 是否保留环境由本机策略决定，应显式配置允许的变量。以上变量用于首次生成配置，已有配置不会被覆盖。初始密码文件使用后按行内凭据处理制度删除。
+模型参数使用 `--api-url`、`--model`、`--api-key-file`；API 密钥也可在交互提示中输入。安装拒绝其他用户可访问的密钥或管理员密码文件，也拒绝链接文件，建议权限 0600。环境变量 OCR_API_URL、OCR_MODEL、OCR_API_KEY 可用于受控环境注入；监听支持 OCR_HOST、OCR_PORT，管理员名支持 OCR_ADMIN_USERNAME。首次生成配置后保留已有模型参数。`--behind-proxy` 同时设置 cookie_secure=true、trusted_proxy=true，重复安装也会更新这两个值；使用前须配置 HTTPS 代理并限制绕过代理的直连。凭据文件使用后按行内制度处理。
 
 安装目录与权限：
 
@@ -94,6 +96,11 @@ sudo -u ocr /opt/ocr-workbench/.python /opt/ocr-workbench/server/manage.py reset
 | timeout_seconds | 模型超时 180 秒；后端同时接受 timeout 别名，主键优先 |
 | max_concurrency | 模型并发，示例 2，按模型承载能力调整 |
 | queue_wait_seconds | 排队等待上限 300 秒 |
+| max_region_concurrency | 局部识别独立并发，默认 1；每用户同时最多 1 个请求 |
+| max_documents_per_batch / max_pages_per_batch | 每个 open 作业最多 200 份、2000 页；超过返回 413 QUOTA_EXCEEDED |
+| min_free_disk_mb | 默认 1024 MiB；剩余空间低于该值时上传返回 507 DISK_FULL |
+| max_connections | 最大并发连接线程 64；超出返回 503 并关闭连接 |
+| body_timeout_seconds | 请求体整体读取时限，默认 60 秒 |
 | upstream_retries | 重试 1 次；后端同时接受 retries 别名，主键优先 |
 | max_image_bytes | 单页图片上限，示例 15728640 字节（15 MiB） |
 | max_pages / max_file_bytes | 示例单份 100 页、52428800 字节（50 MiB）；PDF 由浏览器转页图后逐页上传 |
@@ -121,7 +128,7 @@ check 逐项输出配置、权限、空间和模型连通性，失败退出码�
 
 离线安装发行版 nginx 包，复制 deploy/nginx.conf.example 到发行版的 nginx 配置目录，替换域名和行内证书路径，私钥仅授权人员可读。旧版 nginx/OpenSSL 不支持 TLSv1.3 时，仅保留 TLSv1.2。不要关闭证书校验解决客户端证书错误。
 
-config 设置 cookie_secure=true、trusted_proxy=true，host 保持 127.0.0.1。示例将 X-Forwarded-For 覆盖为连接来源，防止客户端伪造首个 IP；若前面还有多层代理，应由网络管理员配置可信来源链。上传限制 20m，读取超时 300s，HTTP 跳转 HTTPS。HSTS 启用后浏览器会持续要求 HTTPS，请先确认域名与证书可用。
+安装时可用 `--behind-proxy`；已有配置也可手动设置 cookie_secure=true、trusted_proxy=true，host 保持 127.0.0.1。示例将 X-Forwarded-For 覆盖为连接来源，防止客户端伪造首个 IP；若前面还有多层代理，应由网络管理员配置可信来源链。上传限制 24m，请求体超时 60 秒，上游读取超时 300 秒，HTTP 跳转 HTTPS。配置在 nginx 的 http 上下文中加载：登录接口每 IP 10 次/分钟、突发 5 次，其余每 IP 20 次/秒、突发 40 次，超限返回 429；关闭版本号显示。后端另限制每 IP 每分钟 20 次失败登录，账号连续 5 次密码错误锁定 15 分钟。HSTS 启用后浏览器会持续要求 HTTPS，请先确认域名与证书可用。
 
 ```bash
 sudo nginx -t
@@ -131,7 +138,7 @@ sudo systemctl restart ocr-workbench
 
 ## 备份与恢复演练
 
-在线备份用 SQLite 备份 API 导出数据库并包含原件，不直接复制正在运行的 ocr.db。默认在数据目录 backups/，备份本身包含敏感数据，限制读取权限并复制到受控异机存储。备份包不含 config.json，配置和密钥另按行内制度加密保管。在线图片一致性仍须由后端实现验证；正式演练可暂停业务上传后备份。
+在线备份用 SQLite 备份 API 导出数据库并包含原件，不直接复制正在运行的 ocr.db。默认在数据目录 backups/，备份本身包含敏感数据，限制读取权限并复制到受控异机存储。备份包不含 config.json，配置和密钥另按行内制度加密保管。数据库每批 256 页在线复制，不占用全局写锁；数据目录内 .maintenance.lock 在快照固定期间阻止清理，原件固定后即释放，再压缩归档。图片维护期间上传与重试返回 429 BUSY，可稍后重试。中断后若遗留该锁目录，管理员须先确认无备份或清理进程运行，再移除空锁目录；不要在备份进行时移除。
 
 ```bash
 sudo -u ocr /opt/ocr-workbench/.python /opt/ocr-workbench/server/manage.py backup --keep 14 --config /etc/ocr-workbench/config.json
@@ -145,13 +152,11 @@ sudo install -o root -g root -m 0644 deploy/backup-cron.example /etc/cron.d/ocr-
 ```bash
 sudo systemctl stop ocr-workbench
 sudo /opt/ocr-workbench/.python /opt/ocr-workbench/server/manage.py restore /secure/ocr-backup-YYYYmmdd-HHMMSS.tar.gz --config /etc/ocr-workbench/config.json
-sudo chown -R ocr:ocr /var/lib/ocr-workbench
-sudo chmod 0750 /var/lib/ocr-workbench
 sudo systemctl start ocr-workbench
 sudo -u ocr /opt/ocr-workbench/.python /opt/ocr-workbench/server/manage.py check --config /etc/ocr-workbench/config.json
 ```
 
-restore 按约定要求服务已停，并把原数据目录改名留存，因此以 root 执行以允许修改 /var/lib 下的目录名；恢复后纠正所有权。需后端确认 root 还原支持和恢复后的文件权限。验收登录、历史材料数量、抽样原件、识别文本、字段、审计与新任务，确认通过后才按制度处理留存副本。备份与还原均不能恢复未包含在包中的原件。
+restore 按约定要求服务已停，并把原数据目录改名留存，因此以 root 执行以允许修改 /var/lib 下的目录名。恢复前设置 umask 0027，恢复后的数据目录为 0750、数据库和图片为 0640；root 执行时沿用原数据目录所有者，数据目录不存在时采用配置目录原所有者。验收登录、历史材料数量、抽样原件、识别文本、字段、审计与新任务，确认通过后才按制度处理留存副本。备份与还原均不能恢复未包含在包中的原件。
 
 ## 升级与回滚
 

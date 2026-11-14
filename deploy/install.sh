@@ -6,6 +6,8 @@ source "$SOURCE/deploy/common.sh"
 NONINTERACTIVE=0
 DRY=0
 PASSWORD_FILE=''
+API_KEY_FILE=''
+BEHIND_PROXY=0
 ADMIN=${OCR_ADMIN_USERNAME:-admin}
 API_URL=${OCR_API_URL:-}
 MODEL=${OCR_MODEL:-}
@@ -16,14 +18,15 @@ while (($#)); do
     case "$1" in
         --dry-run) DRY=1; shift ;;
         --non-interactive) NONINTERACTIVE=1; shift ;;
-        --admin-password-file|--admin-username|--api-url|--model|--api-key|--host|--port)
+        --behind-proxy) BEHIND_PROXY=1; shift ;;
+        --admin-password-file|--admin-username|--api-url|--model|--api-key-file|--host|--port)
             (($# >= 2)) || die "参数 $1 缺少值"
             case "$1" in
                 --admin-password-file) PASSWORD_FILE=$2 ;;
                 --admin-username) ADMIN=$2 ;;
                 --api-url) API_URL=$2 ;;
                 --model) MODEL=$2 ;;
-                --api-key) API_KEY=$2 ;;
+                --api-key-file) API_KEY_FILE=$2 ;;
                 --host) HOST=$2 ;;
                 --port) PORT=$2 ;;
             esac
@@ -39,15 +42,38 @@ if ((DRY)); then
         '执行 manage.py init；安装并启用 systemd；执行 manage.py check。'
     exit 0
 fi
+[[ -z "$PASSWORD_FILE" ]] || validate_secret_file "$PASSWORD_FILE"
+[[ -z "$API_KEY_FILE" ]] || validate_secret_file "$API_KEY_FILE"
 need_root
 [[ $(uname -m) == x86_64 || $(uname -m) == aarch64 ]] || die '仅支持 x86_64/aarch64 Linux。'
 command -v systemctl >/dev/null || die '需要 systemd 服务管理器。'
 command -v runuser >/dev/null || die '缺少 runuser，请离线安装 util-linux。'
 choose_python
 validate_source
+enable_proxy() {
+    ((BEHIND_PROXY)) || return 0
+    "$PYTHON" - "$CONF" <<'PY'
+import json, os, sys, tempfile
+path = sys.argv[1]
+with open(path, encoding='utf-8') as source:
+    config = json.load(source)
+config.update(cookie_secure=True, trusted_proxy=True)
+descriptor, temporary = tempfile.mkstemp(prefix='.proxy-', dir=os.path.dirname(path))
+try:
+    with os.fdopen(descriptor, 'w', encoding='utf-8') as destination:
+        json.dump(config, destination, ensure_ascii=False, indent=2)
+    os.replace(temporary, path)
+finally:
+    if os.path.exists(temporary):
+        os.unlink(temporary)
+PY
+    chown root:ocr "$CONF"
+    chmod 0640 "$CONF"
+}
 if [[ -d "$APP" ]]; then
     [[ -x "$APP/.python" && -f "$CONF" ]] || die '发现不完整安装，请检查目录后处理，禁止直接覆盖。'
     echo '已有安装：保留程序、配置与管理员；版本替换请使用 upgrade.sh。'
+    enable_proxy
     if [[ -n "$PASSWORD_FILE" ]]; then
         [[ -f "$PASSWORD_FILE" && ! -L "$PASSWORD_FILE" ]] || die '管理员密码文件必须是普通文件。'
         manage init --admin-username "$ADMIN" --password-stdin < "$PASSWORD_FILE"
@@ -81,12 +107,17 @@ if [[ ! -f "$CONF" ]]; then
         API_URL=${API_URL:-$DEFAULT_URL}
         read -r -p "模型名称 [$DEFAULT_MODEL]：" MODEL
         MODEL=${MODEL:-$DEFAULT_MODEL}
-        read -r -s -p 'API Key（可留空）：' API_KEY; echo
+        if [[ -z "$API_KEY_FILE" ]]; then
+            read -r -s -p 'API Key（可留空）：' API_KEY; echo
+        fi
         echo '无 nginx 且需其他电脑访问时可填 0.0.0.0；请限制防火墙来源。'
         read -r -p "监听地址 [$HOST]：" INPUT; HOST=${INPUT:-$HOST}
         read -r -p "监听端口 [$PORT]：" INPUT; PORT=${INPUT:-$PORT}
     fi
-    export API_URL MODEL API_KEY HOST PORT
+    if [[ -n "$API_KEY_FILE" ]]; then
+        IFS= read -r API_KEY < "$API_KEY_FILE" || true
+    fi
+    export API_URL MODEL API_KEY HOST PORT BEHIND_PROXY
     "$PYTHON" - "$SOURCE/config.example.json" "$CONF" <<'PY'
 import json, os, sys
 config = json.load(open(sys.argv[1], encoding='utf-8'))
@@ -97,7 +128,8 @@ for key in ('api_url', 'model', 'api_key', 'host'):
 port = int(os.environ['PORT'])
 if not 1 <= port <= 65535:
     sys.exit('端口必须为 1–65535')
-config.update(port=port, data_dir='/var/lib/ocr-workbench', cookie_secure=False, trusted_proxy=False, mock=False)
+behind_proxy = os.environ['BEHIND_PROXY'] == '1'
+config.update(port=port, data_dir='/var/lib/ocr-workbench', cookie_secure=behind_proxy, trusted_proxy=behind_proxy, mock=False)
 fd = os.open(sys.argv[2], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
 with os.fdopen(fd, 'w', encoding='utf-8') as stream:
     json.dump(config, stream, ensure_ascii=False, indent=2)
@@ -106,6 +138,7 @@ PY
 fi
 chown root:ocr "$CONF"
 chmod 0640 "$CONF"
+enable_proxy
 if [[ ! -f "$DATA/ocr.db" ]]; then
     if [[ -n "$PASSWORD_FILE" ]]; then
         [[ -f "$PASSWORD_FILE" && ! -L "$PASSWORD_FILE" ]] || die '管理员密码文件必须是普通文件。'

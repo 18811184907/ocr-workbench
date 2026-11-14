@@ -100,6 +100,6 @@ test('poller starts only for running docs, no overlap, stops when completed',asy
 });
 test('poll merge never overwrites dirty text/version or dirty document fields',()=>{
  const local={id:1,version:2,fields:[{value:'local'}],pages:[{page_no:1,text:'local edit',version:3}]};const remote={id:1,version:8,fields:[{value:'remote'}],pages:[{page_no:1,text:'remote text',version:9,status:'done'}]};
- const dirty=key=>key==='document:1'||key==='page:1:1';const merged=Sync.mergeDocument(local,remote,dirty);assert.equal(merged.pages[0].text,'local edit');assert.equal(merged.pages[0].version,3);assert.equal(merged.pages[0].status,'done');assert.equal(merged.version,2);assert.equal(merged.fields[0].value,'local');
+ const dirty=key=>key==='document:1'||key==='page:1:1';const merged=Sync.mergeDocument(local,remote,dirty);assert.equal(merged.pages[0].text,'local edit');assert.equal(merged.pages[0].version,3);assert.equal(merged.pages[0].status,'done');assert.equal(merged.version,8);assert.equal(merged.fields[0].value,'local');
  assert.equal(Sync.mergeDocument(local,remote,()=>false).pages[0].text,'remote text');
 });

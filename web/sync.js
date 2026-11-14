@@ -35,29 +35,30 @@ function createSaveQueue(options){
  async function retry(key){const e=entry(key);if(e.error&&(e.error.status===409||e.error.code==='CONFLICT'))throw e.error;e.error=null;return flush(key);}
  function discard(key){const e=entry(key);clearTimer(e);e.generation++;e.payload=null;e.error=null;notify(key,'saved');}
  function hasPending(key){if(key===undefined)return Array.from(entries.values()).some(function(e){return !!(e.payload||e.inFlight||e.error);});const e=entries.get(key);return !!(e&&(e.payload||e.inFlight||e.error));}
- return {schedule:schedule,flush:flush,retry:retry,discard:discard,hasPending:hasPending,getError:function(key){const e=entries.get(key);return e&&e.error;},dispose:function(){entries.forEach(clearTimer);}};
+ return {pendingKeys:()=>Array.from(entries.keys()).filter(hasPending),schedule:schedule,flush:flush,retry:retry,discard:discard,hasPending:hasPending,getError:function(key){const e=entries.get(key);return e&&e.error;},dispose:function(){entries.forEach(clearTimer);}};
 }
-function hasRunning(documents){return (documents||[]).some(function(doc){return doc.recognition==='running';});}
+function hasRunning(documents){return (documents||[]).some(function(doc){return doc.recognition==='running'&&(!doc.pages||doc.pages.some(p=>['queued','recognizing','排队中','识别中'].includes(p.serverStatus||p.status)||['waiting','待识别'].includes(p.serverStatus||p.status)&&!!p.blob));});}
 function createPoller(options){
  const settings=options||{},later=settings.setTimeout||setTimeout,cancel=settings.clearTimeout||clearTimeout;
- let timer=null,active=false,inFlight=false,generation=0;
- function schedule(){if(!active||inFlight||timer!==null)return;timer=later(tick,settings.interval===undefined?1500:settings.interval);}
+ let timer=null,active=false,inFlight=false,generation=0,failures=0,lastError='';
+ function schedule(){if(!active||inFlight||timer!==null)return;timer=later(tick,Math.min(30000,(settings.interval===undefined?1500:settings.interval)*Math.pow(2,failures)));}
  async function tick(){
   timer=null;if(!active||inFlight)return;inFlight=true;const requestGeneration=generation;
   try{
    const data=await settings.load();if(requestGeneration!==generation)return;
+   if(failures&&settings.onRecovered)settings.onRecovered();failures=0;lastError='';
    if(settings.onData)await settings.onData(data);
    if(requestGeneration===generation)active=hasRunning(Array.isArray(data)?data:data.documents);
-  }catch(error){if(requestGeneration===generation&&settings.onError)settings.onError(error);}
+  }catch(error){if(requestGeneration===generation){failures++;const signature=error.code||error.message;if(signature!==lastError&&settings.onError)settings.onError(error);lastError=signature;}}
   finally{inFlight=false;schedule();}
  }
- function update(documents){active=hasRunning(documents);if(!active){generation++;if(timer!==null){cancel(timer);timer=null;}}else schedule();}
+ function update(documents){active=hasRunning(documents);if(!active){if(timer!==null){cancel(timer);timer=null;}}else schedule();}
  function stop(){active=false;generation++;if(timer!==null){cancel(timer);timer=null;}}
  return {update:update,stop:stop,isRunning:function(){return active;}};
 }
 function mergeDocument(local,remote,isDirty){
  if(!local)return remote;const dirty=isDirty||function(){return false;},merged=Object.assign({},local,remote);
- if(dirty('document:'+remote.id))['version','name','category','fields','checklist','review_status'].forEach(function(key){if(Object.prototype.hasOwnProperty.call(local,key))merged[key]=local[key];});
+ if(dirty('document:'+remote.id))['name','category','fields','checklist','review_status'].forEach(function(key){if(Object.prototype.hasOwnProperty.call(local,key))merged[key]=local[key];});
  const oldPages=new Map((local.pages||[]).map(function(page){return [page.page_no,page];}));
  merged.pages=(remote.pages||[]).map(function(page){const old=oldPages.get(page.page_no);return old&&dirty('page:'+remote.id+':'+page.page_no)?Object.assign({},old,page,{text:old.text,version:old.version}):Object.assign({},old||{},page);});
  return merged;

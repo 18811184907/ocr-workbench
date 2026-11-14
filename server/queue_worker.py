@@ -3,6 +3,8 @@ import base64
 import queue
 import threading
 import time
+import logging
+import sqlite3
 
 from . import audit
 from .db import now
@@ -17,6 +19,9 @@ class QueueWorker:
         self.closed = threading.Event()
         self.threads = []
         self.slots = threading.BoundedSemaphore(config.max_concurrency)
+        self.region_slots = threading.BoundedSemaphore(config.max_region_concurrency)
+        self.region_users = set()
+        self.recovering = set()
         self.activity = threading.Condition()
         self.active = 0
         self.last_ok_at, self.last_error = None, None
@@ -53,24 +58,38 @@ class QueueWorker:
         self.db.execute("UPDATE pages SET status='cancelled',version=version+1,updated_at=? "
                         "WHERE document_id=? AND status IN ('waiting','queued','recognizing')", (now(), document_id))
 
-    def region(self, data, size):
+    def region(self, data, size, user_id=None):
+        with self.activity:
+            if user_id in self.region_users:
+                raise ServiceError('BUSY', '已有局部识别正在进行，请稍后重试', 429, True)
+            self.region_users.add(user_id)
+        try:
+            return self._recognize(data, size, self.region_slots)
+        finally:
+            with self.activity:
+                self.region_users.discard(user_id)
+
+    def _recognize(self, data, size, slots):
         deadline = time.monotonic() + self.config.queue_wait_seconds
         while True:
             if self.stopping.is_set():
                 raise ServiceError('BUSY', '服务正在关闭', 503, True)
-            if self.slots.acquire(timeout=min(0.1, max(0, deadline - time.monotonic()))):
+            if slots.acquire(timeout=min(0.1, max(0, deadline - time.monotonic()))):
                 break
             if time.monotonic() >= deadline:
                 raise ServiceError('BUSY', '识别服务繁忙，请稍后重试', 429, True)
         with self.activity:
             if self.stopping.is_set():
-                self.slots.release()
+                slots.release()
                 raise ServiceError('BUSY', '服务正在关闭', 503, True)
             self.active += 1
         try:
             return recognize(data, size, self.config, self.config.mock)
+        except ServiceError as exc:
+            self.last_error = dict(code=exc.code)
+            raise ServiceError(exc.code, '识别失败，请重试或联系管理员', exc.status, exc.retryable) from None
         finally:
-            self.slots.release()
+            slots.release()
             with self.activity:
                 self.active -= 1
                 self.activity.notify_all()
@@ -83,11 +102,37 @@ class QueueWorker:
                 continue
             try:
                 self.process(page_id)
+            except Exception as exc:
+                # Never log exception messages: upstream/database details may contain data.
+                logging.getLogger('ocr.worker').error('worker_failure page_id=%s type=%s', page_id, type(exc).__name__)
+                self.last_error = dict(code='INTERNAL')
+                retry = isinstance(exc, sqlite3.OperationalError) and any(
+                    word in str(exc).lower() for word in ('locked', 'busy'))
+                try:
+                    with self.db.transaction():
+                        if retry:
+                            self.db.execute("UPDATE pages SET status='queued' WHERE id=? AND status='recognizing'", (page_id,))
+                            self.enqueue(page_id)
+                        else:
+                            self.db.execute("UPDATE pages SET status='failed',error_code='INTERNAL',"
+                                            "error_message='识别处理失败',version=version+1,updated_at=? "
+                                            "WHERE id=? AND status IN ('queued','recognizing')", (now(), page_id))
+                except sqlite3.OperationalError:
+                    # Claim may have succeeded before a transient database lock.
+                    # Queue recovery handles recognizing on the next pass as well.
+                    with self.activity:
+                        self.recovering.add(page_id)
+                    self.enqueue(page_id)
+                    self.stopping.wait(.1)
             finally:
                 self.queue.task_done()
 
     def process(self, page_id):
         with self.db.transaction():
+            with self.activity:
+                if page_id in self.recovering:
+                    self.db.execute("UPDATE pages SET status='queued' WHERE id=? AND status='recognizing'", (page_id,))
+                    self.recovering.discard(page_id)
             page = self.db.one('SELECT p.*,d.name,d.page_count,d.user_id,d.batch_id FROM pages p '
                                'JOIN documents d ON d.id=p.document_id JOIN batches b ON b.id=d.batch_id '
                                "WHERE p.id=? AND p.status='queued' AND d.deleted_at IS NULL AND b.status='open'",
@@ -103,7 +148,7 @@ class QueueWorker:
             raw = self.storage.read(page['image_path'])
             data = dict(image='data:{};base64,{}'.format(page['image_mime'], base64.b64encode(raw).decode('ascii')),
                         filename=page['name'], page=page['page_no'], pages=page['page_count'], request_id=str(page_id))
-            text, finish, _ = self.region(data, len(raw))
+            text, finish, _ = self._recognize(data, len(raw), self.slots)
             status = 'truncated' if finish == 'length' else ('empty' if not text.strip() else 'done')
         except ServiceError as exc:
             error = exc
@@ -123,7 +168,7 @@ class QueueWorker:
                 return
             latency = int((time.monotonic() - started) * 1000)
             if error:
-                self.last_error = dict(code=error.code, time=now())
+                self.last_error = dict(code=error.code)
                 self.db.execute("UPDATE pages SET status='failed',error_code=?,error_message=?,latency_ms=?,"
                                 'version=version+1,updated_at=? WHERE id=?',
                                 (error.code, '识别失败，请重试或联系管理员', latency, now(), page_id))
@@ -133,7 +178,7 @@ class QueueWorker:
                 self.db.execute('UPDATE pages SET status=?,model_text=?,text=?,finish_reason=?,latency_ms=?, '
                                 'error_code=NULL,error_message=NULL,version=version+1,updated_at=? WHERE id=?',
                                 (status, text, text if unchanged else current['text'], finish, latency, now(), page_id))
-            self.db.execute('UPDATE documents SET version=version+1,updated_at=? WHERE id=?',
+            self.db.execute('UPDATE documents SET updated_at=? WHERE id=?',
                             (now(), page['document_id']))
             owner = self.db.one('SELECT * FROM users WHERE id=?', (page['user_id'],))
             audit.write(self.db, 'recognize_failed' if error else 'recognize_done', owner,

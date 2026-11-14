@@ -16,5 +16,11 @@
   "data_dir": "data",
   "cookie_secure": false,
   "trusted_proxy": false,
-  "mock": false
+  "mock": false,
+  "max_region_concurrency": 1,
+  "max_documents_per_batch": 200,
+  "max_pages_per_batch": 2000,
+  "min_free_disk_mb": 1024,
+  "max_connections": 64,
+  "body_timeout_seconds": 60
 }

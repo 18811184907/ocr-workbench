@@ -6,6 +6,9 @@ import math
 import secrets
 import sqlite3
 import string
+import threading
+import time
+from collections import deque
 if __package__:
     from .db import now
     from .ocr_client import ServiceError
@@ -65,6 +68,8 @@ class Security:
         self.db, self.config = db, config
         # Equal-work verification for unknown accounts, without persisting a dummy user.
         self._dummy = hash_password(secrets.token_hex(16))
+        self._attempt_lock = threading.Lock()
+        self._failed_ips = {}
 
     def create_user(self, username, display_name, role, password=None, must_change=True,
                     actor=None, ip=''):
@@ -87,41 +92,70 @@ class Security:
             raise ServiceError('CONFLICT', '用户名已存在', 409) from exc
         return public_user(user), password
 
+    @staticmethod
+    def _locked(user):
+        until = datetime.fromisoformat(user['locked_until']) if user and user['locked_until'] else None
+        current = datetime.now().astimezone()
+        if until and until > current:
+            minutes = max(1, math.ceil((until - current).total_seconds() / 60))
+            return ServiceError('LOCKED', '账号已锁定，剩余{}分钟'.format(minutes), 423)
+        return None
+
+    def _ip_failure(self, ip, record=False):
+        with self._attempt_lock:
+            cutoff = time.monotonic() - 60
+            # Expire buckets so arbitrary source addresses cannot grow memory forever.
+            for address in list(self._failed_ips):
+                bucket = self._failed_ips[address]
+                while bucket and bucket[0] <= cutoff:
+                    bucket.popleft()
+                if not bucket:
+                    del self._failed_ips[address]
+            bucket = self._failed_ips.get(ip)
+            if bucket is not None and len(bucket) >= 20:
+                raise ServiceError('TOO_MANY_ATTEMPTS', '登录失败次数过多，请一分钟后重试', 429)
+            if record:
+                self._failed_ips.setdefault(ip, deque()).append(time.monotonic())
+
+    def _password_failure(self, user):
+        if user and not user['disabled']:
+            count = (0 if user['locked_until'] else user['failed_count']) + 1
+            until = (datetime.now().astimezone() + timedelta(minutes=15)).isoformat(timespec='seconds') if count >= 5 else None
+            self.db.execute('UPDATE users SET failed_count=?,locked_until=? WHERE id=?',
+                            (count, until, user['id']))
+            if count >= 5:
+                return ServiceError('LOCKED', '账号已锁定，剩余15分钟', 423)
+        return ServiceError('BAD_CREDENTIALS', '用户名或密码错误', 401)
+
     def login(self, username, password, ip='', user_agent=''):
+        self._ip_failure(ip)
         if not isinstance(username, str) or not isinstance(password, str) or len(password) > 1024:
+            self._ip_failure(ip, True)
             raise ServiceError('BAD_CREDENTIALS', '用户名或密码错误', 401)
-        failure = None
-        result = None
+        snapshot = self.db.one('SELECT * FROM users WHERE username=?', (username,))
+        # PBKDF2 never runs under the connection/write lock, including locked users.
+        valid = verify_password(password, snapshot['password_hash']
+                                if snapshot and not self._locked(snapshot) else self._dummy)
+        failure, result = None, None
         with self.db.transaction():
             user = self.db.one('SELECT * FROM users WHERE username=?', (username,))
-            current = datetime.now().astimezone()
-            locked = datetime.fromisoformat(user['locked_until']) if user and user['locked_until'] else None
-            if locked and locked > current:
-                minutes = max(1, math.ceil((locked - current).total_seconds() / 60))
-                failure = ServiceError('LOCKED', '账号已锁定，剩余{}分钟'.format(minutes), 423)
-            elif not verify_password(password, user['password_hash'] if user else self._dummy) or (user and user['disabled']):
-                if user and not user['disabled']:
-                    count = (0 if locked else user['failed_count']) + 1
-                    until = (current + timedelta(minutes=15)).isoformat(timespec='seconds') if count >= 5 else None
-                    self.db.execute('UPDATE users SET failed_count=?,locked_until=? WHERE id=?',
-                                    (count, until, user['id']))
-                    if count >= 5:
-                        failure = ServiceError('LOCKED', '账号已锁定，剩余15分钟', 423)
-                failure = failure or ServiceError('BAD_CREDENTIALS', '用户名或密码错误', 401)
-            else:
-                stamp = now()
-                token = secrets.token_hex(32)
+            failure = self._locked(user)
+            if not failure and (not valid or not user or user['disabled'] or not snapshot
+                                or user['password_hash'] != snapshot['password_hash']):
+                failure = self._password_failure(user)
+            if not failure:
+                stamp, token = now(), secrets.token_hex(32)
                 self.db.execute('UPDATE users SET failed_count=0,locked_until=NULL,last_login_at=? WHERE id=?',
                                 (stamp, user['id']))
-                self.db.execute('''INSERT INTO sessions(token_hash,user_id,created_at,last_seen,ip,user_agent)
-                                VALUES (?,?,?,?,?,?)''',
+                self.db.execute('INSERT INTO sessions(token_hash,user_id,created_at,last_seen,ip,user_agent) '
+                                'VALUES (?,?,?,?,?,?)',
                                 (token_hash(token), user['id'], stamp, stamp, ip, user_agent[:512]))
                 audit.write(self.db, 'login', user, ip)
                 result = token, public_user(user)
-            if failure:
+            else:
                 audit.write(self.db, 'login_failed', user, ip)
-        # Failed-attempt updates must commit before an error leaves the transaction.
         if failure:
+            self._ip_failure(ip, True)
             raise failure
         return result
 
@@ -159,25 +193,42 @@ class Security:
 
     def change_password(self, user, token, old, new, ip=''):
         validate_password(user['username'], new)
+        if not isinstance(old, str) or len(old) > 1024:
+            raise ServiceError('BAD_REQUEST', '原密码无效', 400)
+        if old == new:
+            raise ServiceError('BAD_REQUEST', '新密码不能与原密码相同', 400)
+        snapshot = self.db.one('SELECT * FROM users WHERE id=?', (user['id'],))
+        valid = verify_password(old, snapshot['password_hash']
+                                if snapshot and not self._locked(snapshot) else self._dummy)
+        encoded = hash_password(new) if valid else None
+        failure = None
         with self.db.transaction():
             stored = self.db.one('SELECT * FROM users WHERE id=?', (user['id'],))
-            if not verify_password(old, stored['password_hash']):
-                raise ServiceError('BAD_CREDENTIALS', '原密码错误', 401)
-            self.db.execute('UPDATE users SET password_hash=?,must_change_password=0 WHERE id=?',
-                            (hash_password(new), user['id']))
-            self.db.execute('DELETE FROM sessions WHERE user_id=? AND token_hash<>?',
-                            (user['id'], token_hash(token)))
-            audit.write(self.db, 'password_change', stored, ip)
+            failure = self._locked(stored)
+            if not failure and (not valid or not stored or stored['disabled'] or not snapshot
+                                or stored['password_hash'] != snapshot['password_hash']):
+                failure = self._password_failure(stored)
+            if not failure:
+                self.db.execute('UPDATE users SET password_hash=?,must_change_password=0,failed_count=0,locked_until=NULL WHERE id=?',
+                                (encoded, user['id']))
+                self.db.execute('DELETE FROM sessions WHERE user_id=? AND token_hash<>?',
+                                (user['id'], token_hash(token)))
+                audit.write(self.db, 'password_change', stored, ip)
+            else:
+                audit.write(self.db, 'login_failed', stored, ip)
+        if failure:
+            raise failure
 
     def reset_password(self, user_id, actor=None, ip=''):
         password = temporary_password()
+        encoded = hash_password(password)
         with self.db.transaction():
             user = self.db.one('SELECT * FROM users WHERE id=?', (user_id,))
             if not user:
                 raise ServiceError('NOT_FOUND', '账号不存在', 404)
             self.db.execute('''UPDATE users SET password_hash=?,must_change_password=1,
                             failed_count=0,locked_until=NULL WHERE id=?''',
-                            (hash_password(password), user_id))
+                            (encoded, user_id))
             self.db.execute('DELETE FROM sessions WHERE user_id=?', (user_id,))
             audit.write(self.db, 'password_reset', actor, ip, detail={'user_id': user_id})
         return password

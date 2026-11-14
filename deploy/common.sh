@@ -41,15 +41,29 @@ copy_program() {
     fi
 }
 manage() { runuser -u ocr -- "$APP/.python" "$APP/server/manage.py" "$@" --config "$CONF"; }
+validate_secret_file() {
+    local path=$1 mode
+    [[ -f "$path" && ! -L "$path" ]] || die '凭据文件必须是普通文件，不能是链接。'
+    mode=$(stat -c '%a' -- "$path") || die '无法检查凭据文件权限。'
+    [[ "$mode" =~ ^[0-7]{3,4}$ ]] || die '凭据文件权限无效。'
+    (( (8#$mode & 077) == 0 )) || die '凭据文件不能被其他用户读取，请先 chmod 600。'
+}
+render_service() {
+    local version=$1 unit=$2
+    [[ "$version" =~ ^[0-9]+$ ]] || die '无法识别 systemd 版本。'
+    awk -v version="$version" '
+        version < 232 && /^ProtectSystem=strict$/ { print "ProtectSystem=full"; next }
+        version < 232 && /^ReadWritePaths=/ { sub(/^ReadWritePaths=/,"ReadWriteDirectories=") }
+        version < 232 && /^(ProtectKernelTunables|RestrictNamespaces|SystemCallFilter)=/ { next }
+        version < 231 && /^ProtectKernelModules=/ { next }
+        version < 235 && /^LockPersonality=/ { next }
+        { print }
+    ' "$unit"
+}
 install_service() {
     local version
     version=$(systemctl --version | head -n 1 | awk '{print $2}')
-    # systemd 219: ProtectSystem=strict (232) and kernel tunables (232) unavailable.
-    if [[ "$version" =~ ^[0-9]+$ ]] && (( version < 232 )); then
-        sed -e 's/ProtectSystem=strict/ProtectSystem=full/' -e '/^ProtectKernelTunables=/d' -e 's/^ReadWritePaths=/ReadWriteDirectories=/' "$APP/deploy/ocr-workbench.service" > /etc/systemd/system/ocr-workbench.service
-    else
-        cp "$APP/deploy/ocr-workbench.service" /etc/systemd/system/ocr-workbench.service
-    fi
+    render_service "$version" "$APP/deploy/ocr-workbench.service" > /etc/systemd/system/ocr-workbench.service
     systemctl daemon-reload
 }
 check_ready() {
@@ -60,3 +74,6 @@ check_ready() {
     done
     return 1
 }
+if [[ "${BASH_SOURCE[0]}" == "$0" && ${1:-} == --dry-run ]]; then
+    printf '%s\n' 'DRY-RUN：共享部署函数已加载，不执行安装。'
+fi

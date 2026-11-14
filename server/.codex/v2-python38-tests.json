@@ -1,0 +1,12 @@
+{
+  "command": [
+    "E:\\大模型\\OCR\\ocr-app\\dist\\OCR-Workbench\\runtime\\python.exe",
+    "-c",
+    "import sys;sys.path.insert(0,'.');from server.verify import main;sys.exit(main())"
+  ],
+  "returncode": 0,
+  "passed": true,
+  "elapsed_seconds": 106.064,
+  "stdout": "通过：备份完成 C:\\Users\\Hebb\\AppData\\Local\\Temp\\tmp88_qf9md\\data\\backups\\ocr-backup-20261114-003220.tar.gz\n",
+  "stderr": ".................................................worker_failure page_id=1 type=OperationalError\n..............................................\n----------------------------------------------------------------------\nRan 95 tests in 105.535s\n\nOK\n"
+}
