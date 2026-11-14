@@ -149,3 +149,13 @@ PageDetail      = {id,page_no,status,text,model_text,model_text_changed:bool,fin
 
 - 2026-11-13 修订 1：`PageDetail` 增加 `model_text`（模型原文，用于修改对照与恢复原文，刷新后仍可用）；新增 `PUT /documents/{id}/order` 调整页序与审计动作 `page_reorder`。
 - 2026-11-13 修订 2：取消接口同时取消 `waiting` 页，避免未上传完的材料一直处于识别中；对已取消页上传返回 409。
+- 2026-11-14 修订 3（安全与衔接审查后）：
+  - **版本号**：`documents.version` 只在材料级属性（name、category、fields、checklist、review_status、页序）变化时递增；页上传、页文本保存、识别完成、重试只递增 `pages.version`。
+  - **核对放行**：`POST /documents/{id}/review` 中，`empty`、`truncated` 页在 `acknowledged_warnings=true` 且该页 `text` 非空（去空白后）时视为可核对；`failed`、`cancelled`、`waiting`、`queued`、`recognizing` 仍返回 409 `NOT_READY`。
+  - **健康检查**：`GET /health` 只返回 `{ok,version,mode}`，`version` 读项目根 `VERSION` 文件。
+  - **审计**：`view_history_document` 仅在管理员查看他人材料（含 `GET /pages/{id}/image`）时记录，同一会话同一材料 10 分钟内只记一次。
+  - **配额**（可在配置中调整）：每个 open 作业最多 `max_documents_per_batch`=200 份、`max_pages_per_batch`=2000 页，超出 413 `QUOTA_EXCEEDED`；数据目录剩余空间低于 `min_free_disk_mb`=1024 时上传返回 507 `DISK_FULL`。
+  - **输入上限**：`fields` 最多 200 项、`checklist` 最多 50 项、字段 key/label 最长 64、value 最长 2000，材料级 JSON 请求体最大 256 KB，超出 400；未登录请求体最大 4 KB。
+  - **局部识别**：每个用户同时最多 1 个 region 请求（第二个返回 429 `BUSY`），region 与队列使用各自的并发上限（region 总并发 `max_region_concurrency`=1），上游错误只返回固定中文提示。
+  - **登录节流**：同一 IP 每分钟最多 20 次失败登录，超出 429 `TOO_MANY_ATTEMPTS`；锁定分支也执行一次哈希以消除时序差；改密时新密码不得与旧密码相同，旧密码错误计入失败次数。
+
