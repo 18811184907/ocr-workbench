@@ -28,7 +28,8 @@ MIME = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=ut
         '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
         '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg',
         '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml',
-        '.webp': 'image/webp', '.ico': 'image/x-icon', '.map': 'application/json'}
+        '.webp': 'image/webp', '.ico': 'image/x-icon', '.map': 'application/json',
+        '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf'}
 CSP = "default-src 'self'; img-src 'self' blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
 
 

@@ -1,0 +1,18 @@
+# ocr-app 执行约定（Codex 与 Claude 共同遵守）
+
+## 编码（强制）
+
+- 所有文本文件一律 UTF-8 写入。不要用 PowerShell 的 `Set-Content`、`Out-File`、`>` 重定向或管道写含中文的文件（Windows PowerShell 5.1 默认用 ANSI 编码，会把中文变成 `?` 且无法恢复）。用编辑工具或 Python `open(..., encoding='utf-8')` 写。
+- 写完含中文的文件后自检：`python -c "import sys;t=open(sys.argv[1],encoding='utf-8').read();assert '???' not in t,'中文丢失'" <文件>`。
+
+## 架构约束
+
+- 后端 `server/` 只用 Python 标准库，兼容 Python 3.8（便携包内置 32 位 3.8.10 嵌入式运行时）。`server/app.py` 开头的 sys.path 处理不得删除。
+- 前端无构建步骤，classic script，Chrome/Edge 80+；第三方库只能用 `web/vendor/` 中已有的（见其 README），不引外网资源。
+- 接口以 `docs/CONTRACT.md` 为准；界面以 `docs/UI-DESIGN.md`、`docs/VISUAL-SPEC.md` 为准。
+- 文件名、识别文本等用户数据一律 textContent；Markdown 渲染结果必须经 DOMPurify 净化后才可插入。
+
+## 验证
+
+- 后端：`python -m unittest discover -s server/tests`
+- 前端：`node web/tests/verify.cjs`；浏览器走查 `node web/tests/e2e-walkthrough.cjs`（沙箱内起不了浏览器时交 Claude 在沙箱外运行）。
