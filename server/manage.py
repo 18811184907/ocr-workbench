@@ -25,6 +25,8 @@ if not __package__:
     from db import Database
     from ocr_client import ServiceError, recognize
     from retention import purge
+    from runtime_settings import RuntimeSettings
+    from model_probe import probe_model
     from security import Security
     from storage import Storage
     from maintenance import maintenance_lock
@@ -34,6 +36,8 @@ else:
     from .db import Database
     from .ocr_client import ServiceError, recognize
     from .retention import purge
+    from .runtime_settings import RuntimeSettings
+    from .model_probe import probe_model
     from .security import Security
     from .storage import Storage
     from .maintenance import maintenance_lock
@@ -346,25 +350,18 @@ def check(config, path=None):
         results.append((free >= 100 * 1024 * 1024, '磁盘剩余 {} MiB（至少 100 MiB）'.format(free // 1048576)))
     except OSError:
         results.append((False, '无法读取磁盘空间'))
-    if config.mock:
-        results.append((True, '模拟模式，跳过模型连通性'))
-    elif not config.api_url:
-        results.append((False, '未配置模型地址'))
-    else:
-        # Use the actual v1 transport, with one small valid PNG and bounded wait.
-        from types import SimpleNamespace
-        probe_config = SimpleNamespace(**vars(config))
-        probe_config.timeout_seconds = min(10, config.timeout_seconds)
-        probe_config.upstream_retries = 0
-        probe_config.max_tokens = 1
-        image = ('data:image/png;base64,'
-                 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP1sAAAAASUVORK5CYII=')
-        try:
-            recognize(dict(image=image, filename='connectivity.png', page=1, pages=1, request_id='check'),
-                      68, probe_config, False)
-            results.append((True, '模型连接正常'))
-        except ServiceError as exc:
-            results.append((False, '模型连接失败（{}）'.format(exc.code)))
+    owned_db = None
+    try:
+        if not hasattr(config, 'snapshot'):
+            owned_db = Database(config.data_dir)
+            config = RuntimeSettings(owned_db, config)
+        result = probe_model(config, transport=recognize)
+        reason = ('模拟模式，跳过模型连通性' if config.mock else
+                  ('模型连接正常' if result['passed'] else '模型连接失败（{}）'.format(result.get('code', 'INTERNAL'))))
+        results.append((result['passed'], reason))
+    finally:
+        if owned_db is not None:
+            owned_db.close()
     for passed, reason in results:
         print(('通过：' if passed else '失败：') + reason)
     return 0 if all(passed for passed, reason in results) else 1
@@ -385,6 +382,7 @@ def main(argv=None):
             return 0
         db = Database(config.data_dir)
         db.migrate()
+        config = RuntimeSettings(db, config)
         security = Security(db, config)
         if args.command == 'init':
             initialize(db, security, args)
@@ -400,7 +398,7 @@ def main(argv=None):
         elif args.command == 'backup':
             backup(db, config, args.out, args.keep)
         elif args.command == 'purge-now':
-            count = purge(db, Storage(config.data_dir))
+            count = purge(db, Storage(config.data_dir), config)
             print('通过：清理完成，删除 {} 张页图'.format(count))
         return 0
     except (ValueError, OSError, sqlite3.Error, tarfile.TarError, ServiceError) as exc:

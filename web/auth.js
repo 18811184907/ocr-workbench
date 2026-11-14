@@ -5,9 +5,10 @@
   else root.OCRAuth=value;
 })(typeof globalThis!=='undefined'?globalThis:this,function(){
   'use strict';
-  function passwordError(username,password,confirmation){
-    if(password.length<8)return '密码至少需要 8 位';
-    if(!/[A-Za-z]/.test(password)||!/[0-9]/.test(password))return '密码须同时包含字母和数字';
+  function passwordError(username,password,confirmation,limits){
+    limits=limits||{};const min=limits.password_min_length||8,mix=limits.password_require_mix!==false;
+    if(password.length<min)return '密码至少需要 '+min+' 位';
+    if(mix&&(!/[A-Za-z]/.test(password)||!/[0-9]/.test(password)))return '密码须同时包含字母和数字';
     if(password===username)return '密码不能与用户名相同';
     if(password!==confirmation)return '两次输入的新密码不一致';
     return '';
@@ -56,7 +57,7 @@
         try{
           const result=await api.login({username:username.value.trim(),password:secret.value});secret.value='';
           if(!sameAccount(current&&current.user,result.user)){await api.logout();throw new Error('请使用原账号重新登录，以免把当前编辑保存到其他账号');}
-          if(result.user.must_change_password){passwordForm(result.user,true,resolve);return;}
+          if(result.user.must_change_password){current=await api.me({reauth:false});passwordForm(result.user,true,resolve);return;}
           const me=await api.me({reauth:false});notify(me);hide();resolve(me);
         }catch(e){secret.value='';error.textContent=e.message||'登录失败，请稍后重试';focusLater(secret);}finally{submit.disabled=false;}
       };
@@ -67,11 +68,11 @@
       const form=document.createElement('form');form.id='passwordForm';card.append(form);
       const old=input(form,'oldPassword','当前密码','password','current-password');
       const next=input(form,'newPassword','新密码','password','new-password'),again=input(form,'confirmPassword','确认新密码','password','new-password');
-      const policy=document.createElement('p');policy.className='authPolicy';policy.textContent='至少 8 位，须同时包含字母和数字，且不能与用户名相同。';form.append(policy);
+      const policy=document.createElement('p');policy.className='authPolicy';const limits=current&&current.settings&&current.settings.limits||{};policy.textContent='至少 '+(limits.password_min_length||8)+' 位'+(limits.password_require_mix!==false?'，须同时包含字母和数字':'')+'，且不能与用户名相同。';form.append(policy);
       const error=errorNode(form),submit=submitButton(form,'保存新密码','passwordSubmit');
       if(!forced){const cancel=document.createElement('button');cancel.type='button';cancel.textContent='取消';cancel.onclick=()=>{hide();resolve(current);};form.append(cancel);}
       form.onsubmit=async event=>{
-        event.preventDefault();error.textContent=passwordError(user.username,next.value,again.value);if(error.textContent)return;submit.disabled=true;
+        event.preventDefault();error.textContent=passwordError(user.username,next.value,again.value,limits);if(error.textContent)return;submit.disabled=true;
         try{await api.changePassword({old_password:old.value,new_password:next.value});old.value='';next.value='';again.value='';const me=await api.me({reauth:false});notify(me);hide();resolve(me);}
         catch(e){error.textContent=e.message||'修改密码失败，请重试';}
         finally{submit.disabled=false;}
@@ -85,11 +86,11 @@
     async function start(){
       try{
         const me=await api.me({reauth:false});
-        if(me.user.must_change_password){show();pending=new Promise(resolve=>passwordForm(me.user,true,resolve)).finally(()=>{pending=null;});return pending;}
+        if(me.user.must_change_password){current=me;show();pending=new Promise(resolve=>passwordForm(me.user,true,resolve)).finally(()=>{pending=null;});return pending;}
         return notify(me);
       }catch(e){if(e.status===401||e.code==='UNAUTHORIZED')return reauthenticate();if(options.onError)options.onError(e.message||'无法连接认证服务');show();return reauthenticate();}
     }
-    password.onclick=()=>{menu.open=false;if(pending)return;show();pending=new Promise(resolve=>passwordForm(current.user,false,resolve)).finally(()=>{pending=null;});};
+    password.onclick=async()=>{menu.open=false;if(pending)return;try{current=await api.me({reauth:false});show();pending=new Promise(resolve=>passwordForm(current.user,false,resolve)).finally(()=>{pending=null;});}catch(e){if(options.onError)options.onError(e.message||'无法读取密码规则，请重试');}};
     logout.onclick=async()=>{
       menu.open=false;logout.disabled=true;
       try{if(options.beforeLogout)await options.beforeLogout();await api.logout();current=null;menu.hidden=true;initial=true;if(options.onLogout)await options.onLogout();await reauthenticate();}

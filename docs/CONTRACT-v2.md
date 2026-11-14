@@ -120,7 +120,7 @@ PageDetail      = {id,page_no,status,text,model_text,model_text_changed:bool,fin
 | `POST /admin/users/{id}/reset-password` | 返回新临时密码，解除锁定，其会话失效 |
 | `GET /admin/audit` | 过滤 `user_id`、`action`、`from`、`to`、`document_id`，分页，倒序 |
 | `GET /admin/audit/export` | 同过滤条件，返回 CSV（UTF-8 BOM，公式注入防护），记 `export` |
-| `GET /admin/settings` / `PUT /admin/settings` | 可改：`image_retention_days`（1–3650，默认 90）、`session_idle_minutes`（5–480，默认 30）。模型地址、密钥只在配置文件中改，接口只读显示 `model`、`upstream_configured`、`mode` |
+| `GET /admin/settings` / `PUT /admin/settings` | 运行参数（模型、页图、配额、账号与保留），详见第 7 节修订 7；另有 `POST /admin/settings/test-model` 测试模型连接 |
 | `GET /admin/stats` | `{users,documents_total,documents_today,pages_today,queue_depth,recognizing,failed_today,disk:{db_bytes,images_bytes,free_bytes},model:{mode,model,upstream_configured,last_ok_at,last_error}}` |
 
 ## 5. 清理与备份
@@ -161,3 +161,16 @@ PageDetail      = {id,page_no,status,text,model_text,model_text_changed:bool,fin
 - 2026-11-14 修订 4：备份、恢复、清理执行期间，上传与重试返回 429 `BUSY`（`retryable=true`，message「系统维护中，请稍后重试」），前端按可重试错误处理；维护锁心跳（每 60 秒更新）超过 10 分钟未更新或持锁进程不存在时视为残留并自动清除（修订 6 调整）；`/admin/stats` 的 `model.last_error` 为 `{code,time}`。
 - 2026-11-14 修订 5：`checklist` 为已勾选核对要点名称的字符串数组（如 `["户名","账号"]`），每项最长 64 字、最多 50 项；`fields` 每项为对象，可含 `key,label,type,value,page,source,status,message`。
 - 2026-11-14 修订 6：维护锁改为心跳判定残留；已登录请求默认读体上限 64 KB（图片上传与局部识别除外，材料级 JSON 256 KB）；登录失败节流按 IPv6 /64 归并。
+- 2026-11-14 修订 7（运行参数改由管理员在界面配置，保存即生效，无需改配置文件或重启）：
+  - **取值顺序**：环境变量 `OCR_*` > 管理界面保存值（`settings` 表）> 配置文件 > 内置默认。被环境变量锁定的项在界面只读，`source='env'`。配置文件只保留启动与网络安全项：`host`、`port`、`data_dir`、`cookie_secure`、`trusted_proxy`、`mock`、`max_connections`、`body_timeout_seconds`、`header_timeout_seconds`、`service_user`，这些不进界面。
+  - **可配置项**（`GET /admin/settings` 返回 `{ok,settings:{items:[Item],mode,upstream_configured}}`，`Item={key,group,label,type,value,default,min?,max?,unit?,source:'ui'|'file'|'default'|'env',editable:bool}`）：
+    - 模型（group=`model`）：`api_url`（仅 http/https，最长 500）、`model`（1–100 字）、`api_key`（只写，见下）、`prompt`（1–500 字，默认 `OCR:`）、`max_tokens`（256–32768，默认 4096）、`timeout_seconds`（10–1800，默认 180）、`upstream_retries`（0–5，默认 1）、`max_concurrency`（1–16，默认 2）、`max_region_concurrency`（1–8，默认 1）。
+    - 页图（group=`image`）：`pdf_long_edge`（1000–4000 像素，默认 2000，PDF 页渲染后长边）、`image_long_edge`（1000–4096，默认 2560，图片缩放后长边）、`max_image_bytes`（1–50 MB，默认 15 MB）、`max_file_bytes`（1–500 MB，默认 50 MB）、`max_pages`（1–1000，默认 100）。
+    - 配额（group=`quota`）：`max_documents_per_batch`（1–5000）、`max_pages_per_batch`（1–50000）、`min_free_disk_mb`（100–1048576）。
+    - 账号与保留（group=`account`）：`image_retention_days`、`session_idle_minutes`（范围同前）、`password_min_length`（6–64，默认 8）、`password_require_mix`（布尔，默认 true，要求同时含字母和数字）。
+  - **`PUT /admin/settings`**：`{values:{key:value,...}, reset:[key,...]}`，可只传改动项；`reset` 中的项删除界面保存值、回落到配置文件或默认值。任一项类型或范围不符整体 400（`error.details.key` 指出首个出错项），不部分生效；改 `source='env'` 的项返回 400。保存后立即生效：新请求、新入队页、新会话按新值执行；正在调用模型的页沿用旧值。`max_concurrency` 下调时不打断进行中的页，只限制新开始的页数。
+  - **`api_key`**：GET 只返回 `{value:null, configured:bool}`，从不回显密钥；PUT 传非空字符串为更新，`reset` 为清除并回落到配置文件。日志、审计、错误信息不得出现密钥。
+  - **测试连接** `POST /admin/settings/test-model`：请求体可带未保存的 `values`（与当前生效值合并后测试，不保存），用一张 1×1 PNG 和 `max_tokens=1`、超时不超过 10 秒调用模型，返回 `{ok:true,result:{passed:bool,code?,latency_ms}}`；同一时间最多 1 个测试请求，否则 429 `BUSY`；模拟模式直接返回 passed=true。记审计 `settings_test_model`（detail 只含 passed、code）。
+  - **审计** `settings_update`：detail 为 `{changes:[{key,old,new}],reset:[key]}`，`api_key` 的 old/new 一律写 `"***"`。
+  - **前端获取**：`GET /auth/me` 的 `settings.limits` 增加 `pdf_long_edge`、`image_long_edge`，并含 `password_min_length`、`password_require_mix`；前端渲染与改密校验按这些值执行，不再写死。
+  - 改密、建号、`manage.py` 设密码统一按当前生效的密码策略校验。

@@ -15,7 +15,8 @@ function documentFixture(id,closed){
 }
 function mockServer(){
  const state={user:null,documents:[documentFixture(11,false),documentFixture(22,true)],calls:[],unexpected:[],audit:[]};
- const settings={image_retention_days:90,session_idle_minutes:30,limits:{max_image_bytes:15728640,max_pages:100,max_file_bytes:52428800}};
+ const settingItems=require('./settings-fixture.cjs')();
+ const settings={image_retention_days:90,session_idle_minutes:30,limits:{max_image_bytes:15728640,max_pages:100,max_file_bytes:52428800,pdf_long_edge:2000,image_long_edge:2560,password_min_length:8,password_require_mix:true}};
  const users=[{id:1,username:'smokeadmin',display_name:'测试管理员',role:'admin',disabled:false,must_change_password:false},{id:2,username:'smokeoperator',display_name:'测试经办',role:'operator',disabled:false,must_change_password:false}];
  const image=fs.readFileSync(path.join(__dirname,'fixtures','sample.png'));
  function json(res,status,value){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(value));}
@@ -52,7 +53,8 @@ function mockServer(){
    if(/^\/api\/pages\/\d+\/image$/.test(route)){res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'private, no-store'});res.end(image);return;}
    if(route==='/api/admin/users'){json(res,200,{ok:true,items:users});return;}
    if(route==='/api/admin/audit'){json(res,200,{ok:true,items:state.audit,total:state.audit.length,page:1,page_size:20});return;}
-   if(route==='/api/admin/settings'){json(res,200,{ok:true,settings:{...settings,mode:'mock',model:'frontend-smoke',upstream_configured:false}});return;}
+   if(route==='/api/admin/settings/test-model'){json(res,200,{ok:true,result:{passed:true,latency_ms:0}});return;}
+   if(route==='/api/admin/settings'){if(req.method==='PUT'){const body=data;for(const item of settingItems){if((body.reset||[]).includes(item.key)){item.value=item.default;item.source='default';}else if(Object.prototype.hasOwnProperty.call(body.values||{},item.key)){item.value=item.key==='api_key'?null:body.values[item.key];item.source='ui';}}}json(res,200,{ok:true,settings:{items:settingItems,mode:'mock',upstream_configured:true}});return;}
    if(route==='/api/admin/stats'){json(res,200,{ok:true,users:2,documents_total:2,documents_today:2,pages_today:4,queue_depth:0,recognizing:0,failed_today:0,disk:{db_bytes:4096,images_bytes:image.length,free_bytes:1073741824},model:{mode:'mock',model:'frontend-smoke',upstream_configured:false,last_ok_at:'2026-11-13T10:00:00+08:00',last_error:null}});return;}
    state.unexpected.push(req.method+' '+route);failure(res,404,'NOT_FOUND','测试替身未配置该请求');
   }catch(error){state.unexpected.push(req.method+' '+route+': '+error.message);failure(res,500,'INTERNAL','测试替身处理失败');}

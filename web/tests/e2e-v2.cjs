@@ -18,9 +18,25 @@ async function main(){
     await browser.fill('[data-testid="admin-new-username"]',operator.username);await browser.fill('[data-testid="admin-new-display-name"]','测试经办');await browser.fill('[data-testid="admin-new-role"]','operator');await browser.click('[data-testid="admin-create-user"]');
     const temporary=await wait(()=>browser.evaluate('document.querySelector("input[aria-label=临时密码]")?.value||null'),'一次性临时密码');
     assert.equal(temporary.length,12,'临时密码为 12 位');assert.match(await browser.text('[data-testid="admin-secret-dialog"]'),/仅显示一次/);
-    await browser.click('[data-testid="admin-secret-close"]');await auth.logout();
+    await browser.click('[data-testid="admin-secret-close"]');
+    await browser.click('[data-testid="admin-tab-settings"]');
+    await wait(()=>browser.visible('[data-testid="setting-max_tokens"]'),'动态设置表单');
+    assert.equal(await browser.evaluate('document.querySelector("[name=api_key]").value'),'','密钥不回显');
+    await browser.fill('[name=max_tokens]','8192');await browser.fill('[name=api_key]','fictional-e2e-secret');await browser.click('[data-testid="settings-save"]');
+    await wait(async()=>/已保存，立即生效/.test(await browser.text('#adminPane')),'保存设置');
+    await browser.send('Page.reload');await wait(()=>browser.visible('#adminView'),'重新载入');await browser.click('#adminView');await browser.click('[data-testid="admin-tab-settings"]');
+    await wait(()=>browser.evaluate('document.querySelector("[name=max_tokens]")?.value==="8192"'),'保存后重新载入仍为8192');
+    assert.equal(await browser.text('[data-testid="source-max_tokens"]'),'界面设置');
+    assert.equal(await browser.evaluate('document.querySelector("[name=api_key]").value'),'','保存并刷新后密钥不回显');
+    assert.equal(await browser.evaluate('document.querySelector("[name=api_key]").placeholder'),'已配置（不显示）');
+    for(const [width,height] of [[1366,768],[1024,768]]){await browser.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});assert.ok(await browser.evaluate('document.documentElement.scrollWidth<=innerWidth'),'设置无横向滚动');assert.ok(await browser.evaluate('Array.from(document.querySelectorAll(".v2SettingsForm input,.v2SettingsForm button,.v2SettingsForm span")).every(e=>parseFloat(getComputedStyle(e).fontSize)>=13)'),'设置字号至少13px');}
+    await browser.click('[data-testid="settings-test-model"]');await wait(async()=>/连接正常/.test(await browser.text('#adminPane')),'模拟模型连接正常');
+    await browser.evaluate('document.querySelector("[name=max_tokens]").closest(".v2SettingRow").querySelector("button").click()');await browser.click('[data-testid="settings-save"]');
+    await wait(async()=>/已保存，立即生效/.test(await browser.text('#adminPane')),'恢复默认保存完成');
+    await wait(()=>browser.evaluate('document.querySelector("[name=max_tokens]")?.value==="4096"'),'恢复默认4096');
+    await auth.logout();
     await auth.login(operator.username,temporary);await auth.changeForced(temporary,operator.password);
-    assert.equal(await browser.visible('#adminView'),false,'经办看不到管理入口');
+    assert.equal(await browser.visible('#adminView'),false,'经办看不到管理入口');assert.equal(await browser.visible('[data-testid="admin-tab-settings"]'),false,'经办看不到设置页');
     const forbidden=await browser.evaluate('(async()=>{const r=await fetch("/api/admin/audit");return r.status})()');assert.equal(forbidden,403,'服务器拒绝经办审计');
     const fixture=path.join(temp,'v2-sample.png');fs.copyFileSync(path.join(__dirname,'fixtures','sample.png'),fixture);
     await work.importFile(fixture);

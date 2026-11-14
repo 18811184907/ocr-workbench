@@ -11,19 +11,26 @@ else:
     from maintenance import maintenance_lock
 
 
-def purge(db, storage):
+def purge(db, storage, config=None):
     with maintenance_lock(db.data_dir) as acquired:
         if not acquired:
             return 0
-        return _purge(db, storage)
+        return _purge(db, storage, config)
 
 
-def _purge(db, storage):
+def _purge(db, storage, config=None):
     deleted = 0
     current = datetime.now().astimezone()
     with db.lock:
-        setting = db.one('SELECT value FROM settings WHERE key=?', ('image_retention_days',))
-        days = int(setting['value']) if setting else 90
+        if config is None:
+            if __package__:
+                from .config import load_config
+                from .runtime_settings import RuntimeSettings
+            else:
+                from config import load_config
+                from runtime_settings import RuntimeSettings
+            config = RuntimeSettings(db, load_config(environ={}))
+        days = config.image_retention_days
         # Active images are deferred; filesystem deletion runs after releasing the DB lock.
         rows = db.query('''SELECT p.id,p.image_path,d.created_at,d.deleted_at FROM pages p
                           JOIN documents d ON d.id=p.document_id WHERE p.image_path IS NOT NULL
@@ -51,8 +58,9 @@ def _purge(db, storage):
 
 
 class Retention:
-    def __init__(self, db, storage):
+    def __init__(self, db, storage, config=None):
         self.db, self.storage = db, storage
+        self.config = config
         self.event = threading.Event()
         self.thread = None
 
@@ -65,7 +73,7 @@ class Retention:
     def _run(self):
         while not self.event.wait(3600):
             try:
-                purge(self.db, self.storage)
+                purge(self.db, self.storage, self.config)
             except Exception:
                 # Request logging owns diagnostic metadata; never log row contents.
                 pass

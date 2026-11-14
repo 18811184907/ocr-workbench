@@ -5,7 +5,7 @@ const api=OCRApi,server=A.controller,$=id=>document.getElementById(id);
 let account=null,view='work',history=null,admin=null,started=false,loggedOut=false,openingDetail=false;
 const main=document.querySelector('main'),results=$('resultsPane');
 const auth=OCRAuth.create({api,onUser(me){const previous=account;account=me;settings(me.settings);$('adminView').hidden=me.user.role!=='admin';if(previous&&previous.user.role!==me.user.role){if(admin){admin.hide();admin.destroy();admin=null;}if(history){history.destroy();history=null;}show('work');}if(loggedOut){loggedOut=false;server.resume();server.load().catch(e=>A.message(e.message));}},onError:A.message,
- async beforeLogout(){if(server.pending())throw new Error('还有材料正在上传，请先完成或取消上传后退出');await server.flush();},
+ async beforeLogout(){if(view==='admin'&&admin&&admin.canLeave&&!admin.canLeave())throw new Error('请先保存设置或确认放弃修改');if(server.pending())throw new Error('还有材料正在上传，请先完成或取消上传后退出');await server.flush();},
  async onLogout(){server.reset();A.reset();loggedOut=true;account=null;history&&history.destroy();admin&&admin.destroy();history=admin=null;$('historyPane').textContent='';$('adminPane').textContent='';show('work');}
 });
 api.setReauthenticate(()=>auth.reauthenticate());
@@ -33,7 +33,7 @@ function render(){
  $('historyPane').hidden=view!=='history';$('adminPane').hidden=view!=='admin';
  renderSave();
 }
-function show(next){view=next;if(history)history.hide();if(admin)admin.hide();if(next!=='detail')A.leaveHistory();
+function show(next){if(view==='admin'&&next!=='admin'&&admin&&admin.canLeave&&!admin.canLeave())return;view=next;if(history)history.hide();if(admin)admin.hide();if(next!=='detail')A.leaveHistory();
  if(next==='history'){
   if(!history)history=OCRHistory.mount($('historyPane'),{api,user:account.user,onError:e=>A.message(e.message||e),onOpen:async detail=>{A.openHistory(detail);view='detail';history.hide();openingDetail=true;$('workView').click();openingDetail=false;A.render();}});
   history.show();
@@ -44,7 +44,7 @@ function show(next){view=next;if(history)history.hide();if(admin)admin.hide();if
  A.render(false);
 }
 $('historyView').onclick=()=>{if(account)show('history');};$('adminView').onclick=()=>{if(account&&account.user.role==='admin')show('admin');};
-['workView','resultsView'].forEach(id=>$(id).addEventListener('click',()=>{if(openingDetail)return;show('work');}));
+['workView','resultsView'].forEach(id=>{ $(id).addEventListener('click',event=>{if(view==='admin'&&admin&&admin.canLeave&&!admin.canLeave()){event.stopImmediatePropagation();event.preventDefault();}else if(view==='admin'){view='leaving-admin';}},true);$(id).addEventListener('click',()=>{if(openingDetail)return;show('work');});});
 $('returnToHistory').onclick=()=>show('history');
 $('saveRetry').onclick=async()=>{const d=A.doc();if(!d)return;try{for(const [key,state] of server.states)if(state==='error'&&(key==='d:'+d.id||key.startsWith('p:'+d.id+':')))await server.saves.retry(key);}catch(e){A.message(e.message);}renderSave();};
 $('loadLatest').onclick=async()=>{const d=A.doc();if(d&&window.confirm('载入最新将放弃本材料尚未保存的本地修改，是否继续？')){try{await server.reload(d);A.checklistState.clear();A.render();}catch(e){A.message(e.message);}}};

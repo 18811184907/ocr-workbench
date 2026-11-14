@@ -1,0 +1,172 @@
+"""Validated settings overlay; the database RLock defines the lock order."""
+import json
+from types import SimpleNamespace
+from urllib.parse import urlsplit
+
+if __package__:
+    from .config import DEFAULTS
+    from .ocr_client import ServiceError
+    from . import audit
+else:
+    from config import DEFAULTS
+    from ocr_client import ServiceError
+    import audit
+
+
+def spec(group, label, kind, low=None, high=None, unit=None):
+    item = dict(group=group, label=label, type=kind)
+    if low is not None:
+        item.update(min=low, max=high)
+    if unit:
+        item['unit'] = unit
+    return item
+
+
+SPECS = {
+    'api_url': spec('model', '模型接口地址', 'string', 0, 500),
+    'model': spec('model', '模型名称', 'string', 1, 100),
+    'api_key': spec('model', '模型密钥', 'string', 1, 16384),
+    'prompt': spec('model', '提示词', 'string', 1, 500),
+    'max_tokens': spec('model', '输出上限', 'integer', 256, 32768),
+    'timeout_seconds': spec('model', '模型超时', 'integer', 10, 1800, '秒'),
+    'upstream_retries': spec('model', '重试次数', 'integer', 0, 5),
+    'max_concurrency': spec('model', '页识别并发', 'integer', 1, 16),
+    'max_region_concurrency': spec('model', '局部识别并发', 'integer', 1, 8),
+    'pdf_long_edge': spec('image', 'PDF页图长边', 'integer', 1000, 4000, '像素'),
+    'image_long_edge': spec('image', '图片长边', 'integer', 1000, 4096, '像素'),
+    'max_image_bytes': spec('image', '单页图片上限', 'integer', 1048576, 50 * 1048576, '字节'),
+    'max_file_bytes': spec('image', '文件大小上限', 'integer', 1048576, 500 * 1048576, '字节'),
+    'max_pages': spec('image', '材料页数上限', 'integer', 1, 1000),
+    'max_documents_per_batch': spec('quota', '作业材料数上限', 'integer', 1, 5000),
+    'max_pages_per_batch': spec('quota', '作业页数上限', 'integer', 1, 50000),
+    'min_free_disk_mb': spec('quota', '最小可用磁盘空间', 'integer', 100, 1048576, 'MiB'),
+    'image_retention_days': spec('account', '原件保留天数', 'integer', 1, 3650, '天'),
+    'session_idle_minutes': spec('account', '会话空闲时限', 'integer', 5, 480, '分钟'),
+    'password_min_length': spec('account', '密码最小长度', 'integer', 6, 64),
+    'password_require_mix': spec('account', '密码同时包含字母与数字', 'boolean'),
+}
+
+
+def invalid(key):
+    raise ServiceError('BAD_REQUEST', '设置项无效或被环境变量锁定', 400, details={'key': key})
+
+
+def validate(key, value):
+    if key not in SPECS:
+        invalid(key)
+    meta = SPECS[key]
+    kind = meta['type']
+    if type(value) is not {'string': str, 'integer': int, 'boolean': bool}[kind]:
+        invalid(key)
+    size = len(value) if kind == 'string' else value
+    if 'min' in meta and not meta['min'] <= size <= meta['max']:
+        invalid(key)
+    if key == 'api_url' and value:
+        try:
+            parts = urlsplit(value)
+            if (parts.scheme not in ('http', 'https') or not parts.hostname or parts.fragment
+                    or parts.username is not None or parts.password is not None
+                    or any(c.isspace() or ord(c) < 32 for c in value)):
+                invalid(key)
+            parts.port
+        except ValueError:
+            invalid(key)
+    if key == 'api_key' and any(ord(c) < 32 or ord(c) == 127 for c in value):
+        invalid(key)
+    return value
+
+
+class RuntimeSettings:
+    def __init__(self, db, config):
+        self.db, self.base = db, config
+        self._stamp, self._saved = None, {}
+
+    def _read(self):
+        # Detect legacy writes and writes from a separate maintenance process.
+        stamp = (self.db.conn.total_changes, self.db.conn.execute('PRAGMA data_version').fetchone()[0])
+        if stamp != self._stamp or self.db._depth:
+            saved = {}
+            for row in self.db.query('SELECT key,value FROM settings'):
+                key = row['key']
+                if key not in SPECS:
+                    continue
+                try:
+                    value = json.loads(row['value'])
+                except ValueError:
+                    value = row['value']
+                saved[key] = validate(key, value)
+            self._saved, self._stamp = saved, None if self.db._depth else stamp
+        return self._saved
+
+    def _value(self, key, saved):
+        if key in getattr(self.base, '_env_keys', ()):
+            return getattr(self.base, key), 'env'
+        if key in saved:
+            return saved[key], 'ui'
+        value = getattr(self.base, key, DEFAULTS[key])
+        source = 'file' if key in getattr(self.base, '_file_keys', ()) or value != DEFAULTS[key] else 'default'
+        return value, source
+
+    def __getattr__(self, key):
+        if key not in SPECS:
+            return getattr(self.base, key)
+        with self.db.lock:
+            return self._value(key, self._read())[0]
+
+    def snapshot(self):
+        with self.db.lock:
+            saved = self._read()
+            values = {key: getattr(self.base, key, default) for key, default in DEFAULTS.items()}
+            values.update({key: self._value(key, saved)[0] for key in SPECS})
+            return SimpleNamespace(**values)
+
+    def items(self):
+        with self.db.lock:
+            saved = self._read()
+            result = []
+            for key, meta in SPECS.items():
+                value, source = self._value(key, saved)
+                item = dict(meta, key=key, value=value, default=DEFAULTS[key],
+                            source=source, editable=source != 'env')
+                if key == 'api_key':
+                    item.update(value=None, default=None, configured=bool(value))
+                result.append(item)
+            return result
+
+    def _validate_update(self, values, reset):
+        if not isinstance(values, dict) or not isinstance(reset, (list, tuple)):
+            invalid('values' if not isinstance(values, dict) else 'reset')
+        for key in list(values) + list(reset):
+            if not isinstance(key, str) or key not in SPECS:
+                invalid(key if isinstance(key, str) else 'reset')
+            if key in getattr(self.base, '_env_keys', ()) or key in values and key in reset:
+                invalid(key)
+        for key, value in values.items():
+            validate(key, value)
+
+    def preview(self, values):
+        with self.db.lock:
+            self._validate_update(values, ())
+            result = self.snapshot()
+            for key, value in values.items():
+                setattr(result, key, value)
+            return result
+
+    def update(self, values, reset=(), actor=None, ip=''):
+        with self.db.transaction():
+            self._validate_update(values, reset)
+            saved = self._read()
+            changes = []
+            for key in list(values) + list(dict.fromkeys(reset)):
+                old = self._value(key, saved)[0]
+                new = values[key] if key in values else getattr(self.base, key, DEFAULTS[key])
+                changes.append(dict(key=key, old='***' if key == 'api_key' else old,
+                                    new='***' if key == 'api_key' else new))
+            for key, value in values.items():
+                self.db.execute('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
+                                (key, json.dumps(value, ensure_ascii=False)))
+            for key in reset:
+                self.db.execute('DELETE FROM settings WHERE key=?', (key,))
+            audit.write(self.db, 'settings_update', actor, ip,
+                        detail={'changes': changes, 'reset': list(reset)})
+            self._stamp = None

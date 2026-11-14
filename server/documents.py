@@ -93,6 +93,8 @@ class Documents:
                 self.touch(doc)
 
     def create(self, data, user, ip, config):
+        if hasattr(config, 'snapshot'):
+            config = config.snapshot()
         count = data.get('page_count')
         if type(count) is not int or count < 1:
             fail()

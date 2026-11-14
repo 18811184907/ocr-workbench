@@ -24,6 +24,7 @@ from .retention import Retention
 from .security import Security, public_user, token_hash
 from .maintenance import operation_guard
 from .storage import Storage
+from .runtime_settings import RuntimeSettings
 
 
 ROUTES = {
@@ -31,7 +32,7 @@ ROUTES = {
             r'admin/users', r'admin/audit', r'admin/audit/export', r'admin/settings', r'admin/stats'),
     'POST': (r'auth/login', r'auth/logout', r'auth/password', r'batches/\d+/close', r'documents',
              r'documents/\d+/(cancel|review|export)', r'documents/\d+/pages/\d+/(restore|retry|region)',
-             r'admin/users', r'admin/users/\d+/reset-password'),
+             r'admin/users', r'admin/users/\d+/reset-password', r'admin/settings/test-model'),
     'PUT': (r'documents/\d+', r'documents/\d+/order', r'documents/\d+/pages/\d+/(image|text)', r'admin/users/\d+', r'admin/settings'),
     'DELETE': (r'documents/\d+',),
 }
@@ -47,12 +48,13 @@ class Application:
     def __init__(self, config):
         self.config = config
         self.db = Database(config.data_dir)
+        self.config = config = RuntimeSettings(self.db, config)
         self.storage = Storage(config.data_dir)
         self.security = Security(self.db, config)
         self.worker = QueueWorker(self.db, self.storage, config)
         self.documents = Documents(self.db, self.worker)
         self.admin = AdminAPI(self)
-        self.retention = Retention(self.db, self.storage)
+        self.retention = Retention(self.db, self.storage, config)
         self.history_views = {}
         self.worker.start()
         self.retention.start()
@@ -84,10 +86,10 @@ class Application:
             fail('PASSWORD_CHANGE_REQUIRED', '请先修改初始密码', 403)
         if parts[:1] == ['auth']:
             if method == 'GET' and parts == ['auth', 'me']:
-                settings = self.admin.settings()
                 return dict(ok=True, user=public_user(user), settings=dict(
-                    image_retention_days=settings['image_retention_days'], session_idle_minutes=settings['session_idle_minutes'],
-                    limits={k: getattr(self.config, k) for k in ('max_image_bytes', 'max_pages', 'max_file_bytes')})), None, user
+                    image_retention_days=self.config.image_retention_days, session_idle_minutes=self.config.session_idle_minutes,
+                    limits={k: getattr(self.config, k) for k in ('max_image_bytes', 'max_pages', 'max_file_bytes',
+                        'pdf_long_edge', 'image_long_edge', 'password_min_length', 'password_require_mix')})), None, user
             if method == 'POST' and parts == ['auth', 'logout']:
                 self.security.logout(token)
                 return dict(ok=True), '', user
@@ -100,6 +102,8 @@ class Application:
         # Region model requests must run without a database transaction held.
         if method == 'POST' and len(parts) == 5 and parts[0] == 'documents' and parts[2] == 'pages' and parts[4] == 'region':
             return self.region(parts, data, user, ip), None, user
+        if method == 'POST' and parts == ['admin', 'settings', 'test-model']:
+            return self.admin.dispatch(method, parts[1:], data, query, user, ip), None, user
         if (method == 'PUT' and len(parts) == 5 and parts[0] == 'documents'
                 and parts[2] == 'pages' and parts[4] == 'image'
                 and parts[1].isdigit() and parts[3].isdigit()):
@@ -245,6 +249,8 @@ class Application:
             doc = self.documents.get(parts[1], user, True)
             page = self.documents.page(doc, parts[3])
             self.check_upload_state(page)
+        if len(raw) > self.config.max_file_bytes:
+            fail('TOO_LARGE', '文件超过大小限制', 413)
         if shutil.disk_usage(self.config.data_dir).free - len(raw) < self.config.min_free_disk_mb * 1024 * 1024:
             fail('DISK_FULL', '数据目录可用空间不足，请联系管理员', 507)
         temporary, path, sha = self.storage.stage(raw, mime)

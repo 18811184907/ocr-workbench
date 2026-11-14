@@ -39,18 +39,20 @@ def verify_password(password, encoded):
         return False
 
 
-def validate_password(username, password):
-    if (not isinstance(password, str) or not 8 <= len(password) <= 1024
-            or not any(c.isalpha() for c in password)
-            or not any(c.isdigit() for c in password) or password.casefold() == username.casefold()):
-        raise ServiceError('BAD_REQUEST', '密码至少8位，包含字母和数字，且不能与用户名相同', 400)
+def validate_password(username, password, config=None):
+    minimum = getattr(config, 'password_min_length', 8)
+    mix = getattr(config, 'password_require_mix', True)
+    if (not isinstance(password, str) or not minimum <= len(password) <= 1024
+            or mix and (not any(c.isalpha() for c in password) or not any(c.isdigit() for c in password))
+            or password.casefold() == username.casefold()):
+        raise ServiceError('BAD_REQUEST', '密码不符合当前长度或字符策略，且不能与用户名相同', 400)
 
 
-def temporary_password():
+def temporary_password(config=None):
     alphabet = string.ascii_letters + string.digits
     # Guarantee both classes rather than probabilistically generating a valid password.
     password = [secrets.choice(string.ascii_letters), secrets.choice(string.digits)]
-    password.extend(secrets.choice(alphabet) for _ in range(10))
+    password.extend(secrets.choice(alphabet) for _ in range(max(12, getattr(config, 'password_min_length', 8)) - 2))
     secrets.SystemRandom().shuffle(password)
     return ''.join(password)
 
@@ -66,6 +68,12 @@ def token_hash(token):
 
 class Security:
     def __init__(self, db, config):
+        if not hasattr(config, 'snapshot'):
+            if __package__:
+                from .runtime_settings import RuntimeSettings
+            else:
+                from runtime_settings import RuntimeSettings
+            config = RuntimeSettings(db, config)
         self.db, self.config = db, config
         # Equal-work verification for unknown accounts, without persisting a dummy user.
         self._dummy = hash_password(secrets.token_hex(16))
@@ -80,8 +88,8 @@ class Security:
                 or not isinstance(display_name, str) or not display_name.strip()
                 or len(display_name) > 256 or role not in ('operator', 'admin')):
             raise ServiceError('BAD_REQUEST', '账号、姓名或角色无效', 400)
-        password = password if password is not None else temporary_password()
-        validate_password(username, password)
+        password = password if password is not None else temporary_password(self.config)
+        validate_password(username, password, self.config)
         encoded = hash_password(password)
         try:
             with self.db.transaction():
@@ -193,8 +201,7 @@ class Security:
             session = self.db.one('SELECT * FROM sessions WHERE token_hash=?', (digest,))
             if session:
                 user = self.db.one('SELECT * FROM users WHERE id=?', (session['user_id'],))
-                setting = self.db.one('SELECT value FROM settings WHERE key=?', ('session_idle_minutes',))
-                minutes = int(setting['value']) if setting else getattr(self.config, 'session_idle_minutes', 30)
+                minutes = self.config.session_idle_minutes
                 current = datetime.now().astimezone()
                 expired = (not user or user['disabled'] or
                            current - datetime.fromisoformat(session['last_seen']) >= timedelta(minutes=minutes) or
@@ -216,7 +223,7 @@ class Security:
                 audit.write(self.db, 'logout', user, session['ip'])
 
     def change_password(self, user, token, old, new, ip=''):
-        validate_password(user['username'], new)
+        validate_password(user['username'], new, self.config)
         if not isinstance(old, str) or len(old) > 1024:
             raise ServiceError('BAD_REQUEST', '原密码无效', 400)
         if old == new:
@@ -244,12 +251,13 @@ class Security:
             raise failure
 
     def reset_password(self, user_id, actor=None, ip=''):
-        password = temporary_password()
+        password = temporary_password(self.config)
         encoded = hash_password(password)
         with self.db.transaction():
             user = self.db.one('SELECT * FROM users WHERE id=?', (user_id,))
             if not user:
                 raise ServiceError('NOT_FOUND', '账号不存在', 404)
+            validate_password(user['username'], password, self.config)
             self.db.execute('''UPDATE users SET password_hash=?,must_change_password=1,
                             failed_count=0,locked_until=NULL WHERE id=?''',
                             (encoded, user_id))

@@ -84,46 +84,55 @@ sudo -u ocr /opt/ocr-workbench/.python /opt/ocr-workbench/server/manage.py reset
 
 ## 配置项
 
-修改前备份配置到受控目录，使用 sudo 编辑，保持 root:ocr 0640，重启服务后执行 check。环境变量 OCR_* 可覆盖同名键；systemd 默认不继承安装终端环境，需持久覆盖时用受限权限的服务配置，不把密钥写入可公开读取的 unit。生产建议直接管理 config.json。
+运行参数在管理页设置，保存后立即生效，无需重启。取值顺序为环境变量 OCR_*、界面保存值、配置文件、内置默认；环境变量锁定的项在界面只读。恢复某项会删除界面保存值，回落到配置文件或内置默认。正在识别的页继续使用原参数；下调并发只限制新开始的页。
 
-| 键 | 用途与默认值 |
-|---|---|
-| api_url | 模型完整接口地址；首次安装取示例，不在本手册写真实地址 |
-| api_key | 模型密钥，可为空 |
-| model | 模型标识，取示例默认值 |
-| prompt | 识别提示词，示例 OCR: |
-| max_tokens | 单页输出上限，示例 4096；达到上限需人工检查截断 |
-| timeout_seconds | 模型超时 180 秒；后端同时接受 timeout 别名，主键优先 |
-| max_concurrency | 模型并发，示例 2，按模型承载能力调整 |
-| queue_wait_seconds | 排队等待上限 300 秒 |
-| max_region_concurrency | 局部识别独立并发，默认 1；每用户同时最多 1 个请求 |
-| max_documents_per_batch / max_pages_per_batch | 每个 open 作业最多 200 份、2000 页；超过返回 413 QUOTA_EXCEEDED |
-| min_free_disk_mb | 默认 1024 MiB；剩余空间低于该值时上传返回 507 DISK_FULL |
-| max_connections | 最大并发连接线程 128；超出直接关闭连接或返回一次 503 后关闭 |
-| header_timeout_seconds | 请求头整体读取时限，默认 15 秒；超时关闭连接 |
-| body_timeout_seconds | 请求体整体读取时限，默认 60 秒 |
-| upstream_retries | 重试 1 次；后端同时接受 retries 别名，主键优先 |
-| max_image_bytes | 单页图片上限，示例 15728640 字节（15 MiB） |
-| max_pages / max_file_bytes | 示例单份 100 页、52428800 字节（50 MiB）；PDF 由浏览器转页图后逐页上传 |
-| host | 监听地址，默认 127.0.0.1 |
-| port | 监听端口，默认 8765，范围 1–65535 |
-| data_dir | 安装固定 /var/lib/ocr-workbench；修改需同时调整服务可写路径、备份和恢复流程 |
-| cookie_secure | 默认 false；HTTPS 代理部署设 true |
-| trusted_proxy | 默认 false；本机可信 HTTPS 代理设 true，禁止客户端绕过代理直连 |
-| mock | 默认 false；true 为模拟模式，不能用作真实模型验收 |
-| image_retention_days | 管理界面设置，默认 90，范围 1–3650 天；不是本约定确认的 JSON 配置键 |
-| session_idle_minutes | 管理界面设置，默认 30，范围 5–480 分钟；会话绝对时长 12 小时 |
+配置文件主要保留启动和网络安全项。旧的运行参数仍可作为备选配置，未被界面或环境变量覆盖时生效。修改配置文件前备份到受控目录，使用 sudo 编辑，保持 root:ocr 0640，重启服务后执行 check。systemd 默认不继承安装终端环境，环境变量需通过受限权限的服务配置注入，不把密钥写入可公开读取的 unit。
+
+| 键 | 用途与默认值 | 界面可改 |
+|---|---|---|
+| api_url | 模型完整接口地址；首次安装取示例，不在本手册写真实地址 | 是 |
+| api_key | 模型密钥，可为空 | 是 |
+| model | 模型标识，取示例默认值 | 是 |
+| prompt | 识别提示词，示例 OCR: | 是 |
+| max_tokens | 单页输出上限，示例 4096；达到上限需人工检查截断 | 是 |
+| timeout_seconds | 模型超时 180 秒；后端同时接受 timeout 别名，主键优先 | 是 |
+| max_concurrency | 模型并发，示例 2，按模型承载能力调整 | 是 |
+| queue_wait_seconds | 排队等待上限 300 秒 | 否 |
+| max_region_concurrency | 局部识别独立并发，默认 1；每用户同时最多 1 个请求 | 是 |
+| max_documents_per_batch / max_pages_per_batch | 每个 open 作业最多 200 份、2000 页；超过返回 413 QUOTA_EXCEEDED | 是 |
+| min_free_disk_mb | 默认 1024 MiB；剩余空间低于该值时上传返回 507 DISK_FULL | 是 |
+| max_connections | 最大并发连接线程 128；超出直接关闭连接或返回一次 503 后关闭 | 否 |
+| header_timeout_seconds | 请求头整体读取时限，默认 15 秒；超时关闭连接 | 否 |
+| body_timeout_seconds | 请求体整体读取时限，默认 60 秒 | 否 |
+| upstream_retries | 重试 1 次；后端同时接受 retries 别名，主键优先 | 是 |
+| max_image_bytes | 单页图片上限，示例 15728640 字节（15 MiB） | 是 |
+| max_pages / max_file_bytes | 示例单份 100 页、52428800 字节（50 MiB）；PDF 由浏览器转页图后逐页上传 | 是 |
+| host | 监听地址，默认 127.0.0.1 | 否 |
+| port | 监听端口，默认 8765，范围 1–65535 | 否 |
+| data_dir | 安装固定 /var/lib/ocr-workbench；修改需同时调整服务可写路径、备份和恢复流程 | 否 |
+| cookie_secure | 默认 false；HTTPS 代理部署设 true | 否 |
+| trusted_proxy | 默认 false；本机可信 HTTPS 代理设 true，禁止客户端绕过代理直连 | 否 |
+| mock | 默认 false；true 为模拟模式，不能用作真实模型验收 | 否 |
+| image_retention_days | 默认 90，范围 1–3650 天 | 是 |
+| session_idle_minutes | 管理界面设置，默认 30，范围 5–480 分钟；会话绝对时长 12 小时 | 是 |
+| pdf_long_edge / image_long_edge | 默认 2000 / 2560 像素；PDF页图和图片缩放长边 | 是 |
+| password_min_length / password_require_mix | 默认 8 位且同时含字母数字；最小长度可设 6–64 位 | 是 |
+| service_user | 默认 ocr；恢复时使用的服务账号 | 否 |
 
 ### 接入模型
 
-将 api_url、model、api_key 改为批准的内网模型参数，确认 mock=false，按下列命令重启和检查。check 会访问模型，必须使用已批准的内网目标；不能把模拟模式跳过连通检查当成接入成功。
+登录管理页 → 设置 → 模型，填写批准的内网模型地址、模型名称和密钥，先点“测试连接”，通过后保存。测试使用未保存的输入，不会更改当前参数；同一时间只允许一次测试。保存后新请求使用新参数，无需重启。密钥只写入，不会回显；恢复该项会删除界面密钥并回落到配置文件中的密钥。
+
+确认启动配置 mock=false；模拟模式会直接报告测试通过，不能作为真实模型接入验收。测试连接和 check 都会访问所配置的模型，须使用已批准的内网目标。
+
+配置文件方式作为备选：可在 config.json 中设置 api_url、model、api_key，前提是对应项未被界面或环境变量覆盖；修改后重启服务并检查。安装参数 --api-key-file 行为不变，仍更新配置文件中的密钥，不会覆盖界面保存值。若要使用该文件值，应先在界面恢复密钥项。
 
 ```bash
 sudo systemctl restart ocr-workbench
 sudo -u ocr /opt/ocr-workbench/.python /opt/ocr-workbench/server/manage.py check --config /etc/ocr-workbench/config.json
 ```
 
-check 逐项输出配置、权限、空间和模型连通性，失败退出码非 0。通过后还需登录上传脱敏样本，核对识别、编辑、导出和权限。
+check 使用当前生效值，逐项输出配置、权限、空间和模型连通性，失败退出码非 0。通过后还需登录上传脱敏样本，核对识别、编辑、导出和权限。
 
 ## HTTPS 代理
 
@@ -139,7 +148,7 @@ sudo systemctl restart ocr-workbench
 
 ## 备份与恢复演练
 
-在线备份用 SQLite 备份 API 导出数据库并包含原件，不直接复制正在运行的 ocr.db。默认在数据目录 backups/，备份本身包含敏感数据，限制读取权限并复制到受控异机存储。备份包不含 config.json，配置和密钥另按行内制度加密保管。数据库每批 256 页在线复制，不占用全局写锁；数据目录内 .maintenance.lock 在快照固定期间阻止清理，原件固定后即释放，再压缩归档。图片维护期间上传与重试返回 429 BUSY，可稍后重试。中断后若遗留该锁目录，管理员须先确认无备份或清理进程运行，再移除空锁目录；不要在备份进行时移除。
+在线备份用 SQLite 备份 API 导出数据库并包含原件，不直接复制正在运行的 ocr.db。默认在数据目录 backups/，备份本身包含敏感数据，限制读取权限并复制到受控异机存储。备份包含模型密钥，按敏感文件保管。界面保存的密钥在 settings 表中，随数据库进入备份包；备份包不含 config.json，配置文件和其中的密钥另按行内制度加密保管。数据库每批 256 页在线复制，不占用全局写锁；数据目录内 .maintenance.lock 在快照固定期间阻止清理，原件固定后即释放，再压缩归档。图片维护期间上传与重试返回 429 BUSY，可稍后重试。中断后若遗留该锁目录，管理员须先确认无备份或清理进程运行，再移除空锁目录；不要在备份进行时移除。
 
 ```bash
 sudo -u ocr /opt/ocr-workbench/.python /opt/ocr-workbench/server/manage.py backup --keep 14 --config /etc/ocr-workbench/config.json

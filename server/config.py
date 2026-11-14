@@ -18,6 +18,8 @@ DEFAULTS = dict(api_url='', api_key='', model='PaddleOCR-VL-1.6', prompt='OCR:',
                 max_pages_per_batch=2000, min_free_disk_mb=1024,
                 max_connections=128, body_timeout_seconds=60, header_timeout_seconds=15,
                 service_user='ocr')
+DEFAULTS.update(pdf_long_edge=2000, image_long_edge=2560, image_retention_days=90,
+                session_idle_minutes=30, password_min_length=8, password_require_mix=True)
 ENV = dict(api_url='OCR_API_URL', api_key='OCR_API_KEY', model='OCR_MODEL',
            prompt='OCR_PROMPT', max_tokens='OCR_MAX_TOKENS', timeout_seconds='OCR_TIMEOUT',
            max_concurrency='OCR_MAX_CONCURRENCY', queue_wait_seconds='OCR_QUEUE_WAIT',
@@ -31,6 +33,7 @@ def load_config(path=None, environ=None):
     if path is not None and not os.path.exists(path):
         raise ValueError('配置文件不存在：' + str(path))
     values = DEFAULTS.copy()
+    file_keys = set()
     if path is None and DEFAULT_PATH.exists():
         path = DEFAULT_PATH
     if path is not None and os.path.exists(path):
@@ -42,9 +45,11 @@ def load_config(path=None, environ=None):
         if not isinstance(data, dict):
             raise ValueError('配置文件必须为 JSON 对象')
         values.update({key: data[key] for key in DEFAULTS if key in data})
+        file_keys.update(key for key in DEFAULTS if key in data)
         for alias, key in [('timeout', 'timeout_seconds'), ('retries', 'upstream_retries')]:
             if alias in data and key not in data:
                 values[key] = data[alias]
+                file_keys.add(key)
     env = os.environ if environ is None else environ
     for key, variable in ENV.items():
         if variable in env:
@@ -87,9 +92,15 @@ def load_config(path=None, environ=None):
     if values['api_url']:
         try:
             parts = urlsplit(values['api_url'])
-            if parts.scheme not in ('http', 'https') or not parts.hostname or parts.fragment:
+            if (parts.scheme not in ('http', 'https') or not parts.hostname or parts.fragment
+                    or parts.username is not None or parts.password is not None
+                    or len(values['api_url']) > 500):
                 raise ValueError()
             parts.port
         except ValueError as exc:
             raise ValueError('api_url 必须为有效的 HTTP/HTTPS 地址') from exc
-    return SimpleNamespace(**values)
+    result = SimpleNamespace(**values)
+    result._file_keys = file_keys
+    result._env_keys = {key for key, variable in ENV.items()
+                        if variable in env or 'OCR_' + key.upper() in env}
+    return result

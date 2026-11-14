@@ -5,10 +5,42 @@ import threading
 import time
 import logging
 import sqlite3
+from contextlib import nullcontext
 
 from . import audit
 from .db import now
 from .ocr_client import ServiceError, recognize
+
+
+class DynamicSlots:
+    """Admission uses the current limit; lowering never interrupts active calls."""
+    def __init__(self, config, key):
+        self.config, self.key = config, key
+        self.condition = threading.Condition()
+        self.used = 0
+
+    def acquire(self, blocking=True, timeout=None):
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            db = getattr(self.config, 'db', None)
+            # Always DB -> admission lock, matching settings update transaction order.
+            with db.lock if db is not None else nullcontext():
+                limit = getattr(self.config, self.key)
+                with self.condition:
+                    if self.used < limit:
+                        self.used += 1
+                        return True
+            if not blocking or deadline is not None and time.monotonic() >= deadline:
+                return False
+            with self.condition:
+                self.condition.wait(.05 if deadline is None else min(.05, max(0, deadline - time.monotonic())))
+
+    def release(self):
+        with self.condition:
+            if self.used <= 0:
+                raise ValueError('slot released without admission')
+            self.used -= 1
+            self.condition.notify_all()
 
 
 class QueueWorker:
@@ -18,8 +50,8 @@ class QueueWorker:
         self.stopping = threading.Event()
         self.closed = threading.Event()
         self.threads = []
-        self.slots = threading.BoundedSemaphore(config.max_concurrency)
-        self.region_slots = threading.BoundedSemaphore(config.max_region_concurrency)
+        self.slots = DynamicSlots(config, 'max_concurrency')
+        self.region_slots = DynamicSlots(config, 'max_region_concurrency')
         self.region_users = set()
         self.recovering = set()
         self.lock_failures = {}
@@ -35,7 +67,7 @@ class QueueWorker:
                                     "AND d.deleted_at IS NULL AND b.status='open' ORDER BY p.id")
             for item in pending:
                 self.enqueue(item['id'])
-        for number in range(self.config.max_concurrency):
+        for number in range(16):
             thread = threading.Thread(target=self.run, name='ocr-worker-' + str(number), daemon=True)
             self.threads.append(thread)
             thread.start()
@@ -70,9 +102,9 @@ class QueueWorker:
             with self.activity:
                 self.region_users.discard(user_id)
 
-    def _recognize(self, data, size, slots):
+    def _recognize(self, data, size, slots, admitted=False):
         deadline = time.monotonic() + self.config.queue_wait_seconds
-        while True:
+        while not admitted:
             if self.stopping.is_set():
                 raise ServiceError('BUSY', '服务正在关闭', 503, True)
             if slots.acquire(timeout=min(0.1, max(0, deadline - time.monotonic()))):
@@ -81,16 +113,19 @@ class QueueWorker:
                 raise ServiceError('BUSY', '识别服务繁忙，请稍后重试', 429, True)
         with self.activity:
             if self.stopping.is_set():
-                slots.release()
+                if not admitted:
+                    slots.release()
                 raise ServiceError('BUSY', '服务正在关闭', 503, True)
             self.active += 1
         try:
-            return recognize(data, size, self.config, self.config.mock)
+            config = self.config.snapshot() if hasattr(self.config, 'snapshot') else self.config
+            return recognize(data, size, config, config.mock)
         except ServiceError as exc:
             self.last_error = dict(code=exc.code, time=now())
             raise ServiceError(exc.code, '识别失败，请重试或联系管理员', exc.status, exc.retryable) from None
         finally:
-            slots.release()
+            if not admitted:
+                slots.release()
             with self.activity:
                 self.active -= 1
                 self.activity.notify_all()
@@ -156,6 +191,15 @@ class QueueWorker:
             self.recovering.discard(page_id)
 
     def process(self, page_id):
+        # Keep waiting pages queued until they have capacity to actually start.
+        while not self.stopping.is_set():
+            if self.slots.acquire(timeout=.1):
+                try:
+                    return self._process(page_id)
+                finally:
+                    self.slots.release()
+
+    def _process(self, page_id):
         with self.db.transaction():
             with self.activity:
                 if page_id in self.recovering:
@@ -176,7 +220,7 @@ class QueueWorker:
             raw = self.storage.read(page['image_path'])
             data = dict(image='data:{};base64,{}'.format(page['image_mime'], base64.b64encode(raw).decode('ascii')),
                         filename=page['name'], page=page['page_no'], pages=page['page_count'], request_id=str(page_id))
-            text, finish, _ = self._recognize(data, len(raw), self.slots)
+            text, finish, _ = self._recognize(data, len(raw), self.slots, admitted=True)
             status = 'truncated' if finish == 'length' else ('empty' if not text.strip() else 'done')
         except ServiceError as exc:
             error = exc

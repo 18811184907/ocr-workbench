@@ -3,12 +3,14 @@ import csv
 import io
 import json
 import shutil
+import threading
 from pathlib import Path
 
 from . import audit
 from .db import now
 from .documents import fail
 from .security import public_user
+from .model_probe import probe_model
 
 
 def pagination(query):
@@ -37,17 +39,29 @@ def audit_filter(query):
 class AdminAPI:
     def __init__(self, app):
         self.app, self.db, self.config = app, app.db, app.config
+        self.test_lock = threading.Lock()
 
     def settings(self):
-        values = {r['key']: int(r['value']) for r in self.db.query('SELECT * FROM settings')
-                  if r['key'] in ('image_retention_days', 'session_idle_minutes')}
-        return dict(values, model=self.config.model, upstream_configured=bool(self.config.api_url),
+        return dict(items=self.config.items(), upstream_configured=bool(self.config.api_url),
                     mode='mock' if self.config.mock else 'live')
 
     def dispatch(self, method, parts, data, query, user, ip):
         if user['role'] != 'admin':
             fail('FORBIDDEN', '需要管理员权限', 403)
         resource = parts[0] if parts else ''
+        if parts == ['settings', 'test-model'] and method == 'POST':
+            if not self.test_lock.acquire(False):
+                fail('BUSY', '已有模型连接测试正在进行', 429)
+            try:
+                if set(data) - {'values'}:
+                    fail()
+                config = self.config.preview(data.get('values', {}))
+                result = probe_model(config)
+                self.app.event('settings_test_model', user, ip,
+                               {k: result[k] for k in ('passed', 'code') if k in result})
+                return dict(ok=True, result=result)
+            finally:
+                self.test_lock.release()
         if resource == 'users':
             if method == 'GET' and len(parts) == 1:
                 return dict(
@@ -70,14 +84,13 @@ class AdminAPI:
                     return dict(ok=True, temporary_password=temporary)
         if parts == ['settings']:
             if method == 'PUT':
-                for key, low, high in [('image_retention_days', 1, 3650), ('session_idle_minutes', 5, 480)]:
-                    if key in data:
-                        if type(data[key]) is not int or not low <= data[key] <= high:
-                            fail()
-                        self.db.execute('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)', (key, str(data[key])))
-                if set(data) - {'image_retention_days', 'session_idle_minutes'}:
-                    fail()
-                self.app.event('settings_update', user, ip)
+                if 'values' in data or 'reset' in data:
+                    if set(data) - {'values', 'reset'}:
+                        fail()
+                    values, reset = data.get('values', {}), data.get('reset', [])
+                else:
+                    values, reset = data, []
+                self.config.update(values, reset, user, ip)
             if method in ('GET', 'PUT'):
                 return dict(ok=True, settings=self.settings())
         if resource == 'audit' and method == 'GET' and len(parts) <= 2:

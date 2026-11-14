@@ -371,6 +371,7 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
     server.stopping, server.closed = threading.Event(), False
     try:
         app = Application(config)
+        config = app.config
     except Exception:
         ThreadingHTTPServer.server_close(server)
         raise

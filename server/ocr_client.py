@@ -12,14 +12,17 @@ from urllib.request import Request, build_opener, HTTPRedirectHandler
 
 
 class ServiceError(Exception):
-    def __init__(self, code, message, status=502, retryable=False):
+    def __init__(self, code, message, status=502, retryable=False, details=None):
         super().__init__(message)
         self.code, self.message = code, message
         self.status, self.retryable = status, retryable
+        self.details = details
 
     def response(self):
-        return {'ok': False, 'error': dict(code=self.code, message=self.message,
-                                          retryable=self.retryable)}
+        error = dict(code=self.code, message=self.message, retryable=self.retryable)
+        if self.details is not None:
+            error['details'] = self.details
+        return {'ok': False, 'error': error}
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -60,6 +63,8 @@ def validate_page(data, config):
 
 
 def recognize(data, size, config, mock=False):
+    if hasattr(config, 'snapshot'):
+        config = config.snapshot()
     if mock:
         time.sleep(random.uniform(0.3, 1.2))
         name = data['filename']

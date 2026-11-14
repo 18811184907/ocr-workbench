@@ -42,8 +42,6 @@ SCHEMA = [
     'CREATE INDEX sessions_user ON sessions(user_id)',
     'CREATE INDEX audit_time ON audit_log(time)',
     "CREATE UNIQUE INDEX batches_one_open ON batches(user_id) WHERE status='open'",
-    "INSERT INTO settings(key,value) VALUES ('image_retention_days','90')",
-    "INSERT INTO settings(key,value) VALUES ('session_idle_minutes','30')",
 ]
 
 

@@ -89,6 +89,7 @@ function create(configuration){
   resetPassword:function(userId){return send('/admin/users/'+id(userId)+'/reset-password','POST');},
   listAudit:function(query){return get('/admin/audit',query);},
   exportAudit:function(query){return get('/admin/audit/export',query,{binary:true});},
+  testModel:function(data){return send('/admin/settings/test-model','POST',data);},
   getSettings:function(){return get('/admin/settings');},
   updateSettings:function(data){return send('/admin/settings','PUT',data);},
   getStats:function(){return get('/admin/stats');}
