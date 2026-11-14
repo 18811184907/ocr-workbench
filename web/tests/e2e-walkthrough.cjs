@@ -21,6 +21,11 @@ const dom=await send('DOM.getDocument');const input=await send('DOM.querySelecto
 async function upload(names,entry='import'){
   await click(entry);await send('DOM.setFileInputFiles',{nodeId:input.nodeId,files:names.map(n=>path.join(fixtures,n))});
 }
+async function confirmCurrent(){
+ await click('confirm');await sleep(100);
+ if(await evaluate('!document.getElementById("modal").hidden && document.getElementById("modalTitle").textContent==="核对警告"'))await evaluate('document.querySelector("#modalBody input").click();document.querySelector("#modalActions button").click()');
+ await sleep(250);
+}
 async function count(type){return evaluate(`Number(document.querySelector('#hints [data-type="${type}"]').dataset.count)`);}
 async function setTheme(theme){if(await evaluate('document.documentElement.getAttribute("data-bs-theme")')!==theme)await click('themeToggle');assert.equal(await evaluate('document.documentElement.getAttribute("data-bs-theme")'),theme);}
 async function viewports(stage='work'){
@@ -56,7 +61,7 @@ await click('retry');await wait(async()=>(await text('docStatus')).startsWith('�
 assert.equal(requests.filter(r=>r.filename==='three-pages.pdf'&&r.page===2).length,3);assert.ok([1,2,3].every(n=>requests.some(r=>r.filename==='three-pages.pdf'&&r.page===n)));
 console.log('通过：批量 PNG + 3 页 PDF，注入失败页、自动重试一次、手动重试成功');
 assert.ok(await count('amount')>=1);assert.ok(await count('date')>=1);assert.equal(await count('idcard'),3);assert.doesNotMatch(await text('hints'),/不一致/);
-await evaluate('document.getElementById("confirm").onclick()');assert.equal(await text('docName'),'sample.png');assert.ok(await evaluate('!document.getElementById("confirmToast").hidden'));
+await confirmCurrent();assert.equal(await text('docName'),'sample.png');assert.ok(await evaluate('!document.getElementById("confirmToast").hidden'));
 console.log('通过：确认核对并下一份跳转，显示确认成功轻提示');
 // Current document is the two-page merged material; use a distinct one-page fixture for exact counts.
 fs.writeFileSync(path.join(fixtures,'checks.png'),Buffer.from(png,'base64'));await upload(['checks.png']);await wait(async()=>(await text('docName'))==='checks.png'&&(await text('docStatus')).startsWith('完成'));
@@ -78,14 +83,15 @@ await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion
 await viewports();await send('Emulation.setDeviceMetricsOverride',{width:1366,height:768,deviceScaleFactor:1,mobile:false});
 await click('rotate');assert.ok(await evaluate('!document.getElementById("recognizeRotation").hidden'));for(let i=0;i<3;i++)await click('rotate');assert.ok(await evaluate('document.getElementById("recognizeRotation").hidden'));
 // Review every outstanding item through the public action; stops at the reviewed current item.
-for(let i=0;i<10;i++){if(await evaluate('document.getElementById("confirm").disabled'))break;await evaluate('document.getElementById("confirm").onclick()');}
+for(let i=0;i<10;i++){if(await evaluate('document.getElementById("confirm").disabled'))break;await confirmCurrent();}
 assert.match(await text('messages'),/本次作业已全部核对/);
-await click('editToggle');await evaluate('document.getElementById("editor").value+="\\n人工修改：中文 123";document.getElementById("editor").dispatchEvent(new Event("input",{bubbles:true}))');assert.match(await text('docStatus'),/待核对/);await evaluate('document.getElementById("confirm").onclick()');await click('editToggle');
+await click('editToggle');await evaluate('document.getElementById("editor").value+="\\n人工修改：中文 123";document.getElementById("editor").dispatchEvent(new Event("input",{bubbles:true}))');assert.match(await text('docStatus'),/待核对/);await confirmCurrent();await click('editToggle');
 await send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:out,eventsEnabled:true});await click('endSession');assert.ok(await evaluate('document.querySelector("#modalBody table")!==null'));assert.match(await text('modalBody'),/已核对未导出/);
 await evaluate('document.querySelector("#modalActions button").click()');await wait(async()=>(await text('modalTitle')).includes('敏感'));await evaluate('document.getElementById("sensitiveSkip").checked=true;document.querySelector("#modalActions button").click()');
 await wait(()=>evaluate('document.querySelectorAll("#fileList .file").length===0'));await wait(()=>fs.existsSync(path.join(out,'three-pages_全文.txt')));
 const exported=fs.readFileSync(path.join(out,'three-pages_全文.txt'),'utf8');assert.ok(exported.startsWith('\ufeff'));assert.match(exported,/模拟模式/);assert.match(exported,/第 3 页/);assert.ok(await evaluate('!document.getElementById("emptyState").hidden'));
 console.log('通过：编辑重置核对、结束作业汇总表、导出全部已核对材料并清空、BOM 原文导出');
+await require('./r5-e2e.cjs')({send,evaluate,click,text,wait,sleep,upload,png,fixtures,out,fs,path,assert,events});
 assert.deepEqual(errors,[]);assert.ok(maxInFlight<=2);console.log('通过：浏览器无脚本异常；截图：'+out+'；请求数：'+requests.length);
 }finally{if(ws)ws.close();children.reverse().forEach(p=>{try{p.kill();}catch(e){}});}}
 main().catch(e=>{console.error(e.stack);process.exitCode=1;});

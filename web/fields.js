@@ -88,7 +88,7 @@ function extract(text, category, pages) {
     sources.forEach((source,page) => pairs(source,definitions).forEach(pair => found.push({name:normalize(pair[0]),label:clean(pair[0]),value:clean(pair[1]),page})));
     const fields = definitions.length ? definitions.map(f => {
         const match = found.find(p => p.value && [f.label].concat(f.synonyms).some(n => normalize(n) === p.name));
-        return {key:f.key,label:f.label,value:match ? match.value : '',page:match ? match.page : null,source:'auto'};
+        return {key:f.key,label:f.label,type:f.type,value:match ? match.value : '',page:match ? match.page : null,source:'auto'};
     }) : found.filter((p,i,a) => p.name && p.value && a.findIndex(x => x.name === p.name) === i).slice(0,30).map((p,i) => ({key:'field'+i,label:p.label,value:p.value,page:p.page,source:'auto'}));
     return validate(fields,category);
 }
@@ -150,7 +150,10 @@ function toRecord(fields) {
     fields.forEach(f => Object.defineProperty(record,f.label,{value:f.value,enumerable:true,writable:true,configurable:true}));
     return record;
 }
-const api = {templates,extract,validate,parseTables,toRecord};
+function mergeManual(fresh, previous) {
+    return fresh.map(f => {const old=(previous || []).find(p=>p.key===f.key && p.label===f.label && p.source==='manual');return old ? {...f,value:old.value,source:'manual'} : f;});
+}
+const api = {templates,extract,validate,parseTables,toRecord,mergeManual};
 root.OCRFields = api;
 if (typeof module !== 'undefined') module.exports = api;
 })(typeof window === 'undefined' ? globalThis : window);

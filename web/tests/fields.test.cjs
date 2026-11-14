@@ -46,3 +46,11 @@ test('跨字段身份证一致', () => {const fields=F.validate(F.extract('公�
 test('HTML字段', () => assert.equal(get('<table><tr><td>姓名</td><td>测试人</td></tr></table>','身份证','姓名').value,'测试人'));
 test('原型键安全', () => {const r=F.toRecord([{label:'__proto__',value:'值'}]);assert.equal(Object.getPrototypeOf(r),Object.prototype);assert.equal(r.__proto__,'值');});
 test('classic script全局', () => {const vm=require('node:vm'),fs=require('node:fs');const context={OCRCore:require('../core.js')};vm.createContext(context);vm.runInContext(fs.readFileSync(require.resolve('../fields.js'),'utf8'),context);assert.equal(typeof context.OCRFields.extract,'function');});
+test('字段保留姓名类型供脱敏使用', () => assert.equal(get('姓名：张测试','身份证','姓名').type,'name'));
+test('无模板手改值不匹配同 key 的其他标签', () => {
+    const previous=[{key:'field0',label:'项目甲',value:'手改值',source:'manual'}];
+    const fresh=[{key:'field0',label:'项目乙',value:'乙值',source:'auto'}];
+    assert.equal(F.mergeManual(fresh,previous)[0].value,'乙值');
+    assert.equal(F.mergeManual([{...fresh[0],label:'项目甲'}],previous)[0].value,'手改值');
+    assert.deepEqual(F.mergeManual(fresh,[]),fresh);
+});

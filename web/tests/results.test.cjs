@@ -38,3 +38,33 @@ test('空文本差异',()=>{a.deepEqual(R.diffLines('',''),[]);a.deepEqual(R.dif
 test('审计快照不泄漏内部数据',()=>{const log=R.createAudit();const e={time:'2026-01-01',doc:'甲',page:1,action:'edit',detail:{text:'改'}};log.add(e);e.detail.text='外改';const list=log.list();list[0].detail.text='再改';a.equal(log.list()[0].detail.text,'改');a.match(R.toText(log.list()),/edit/);log.clear();a.deepEqual(log.list(),[]);});
 test('审计限制动作并补充时间',()=>{const log=R.createAudit();a.throws(()=>log.add({action:'未知'}),RangeError);for(const action of ['import','recognize','retry','edit','restore','field-edit','confirm','export','remove','region-recognize'])log.add({action,doc:'甲',page:0,detail:''});a.equal(log.list().length,10);a.ok(log.list()[0].time);});
 test('classic script挂全局',()=>{const context={OCRCore:require('../core.js')};vm.runInNewContext(fs.readFileSync(require('node:path').join(__dirname,'../results.js'),'utf8'),context);a.equal(typeof context.OCRResults.rows,'function');});
+test('待核对口径与概览一致并支持预计算行',()=>{
+  const docs=['完成','失败','已取消','空结果','可能截断','识别中','待识别'].map((s,i)=>doc(s,'文本',{id:i}));
+  docs.push(doc('失败','',{id:9,reviewed:true}));
+  const expected=require('../core.js').sessionSummary(docs).pending, rs=R.rows(docs);
+  a.equal(R.summarize(docs).pending,expected);
+  a.equal(R.summarize(docs,rs).pending,expected);
+  a.equal(R.filterRows(rs,{status:'pending'}).length,expected);
+});
+test('脱敏文档覆盖材料名正文姓名字段和审计详情且不改输入',()=>{
+  const id='11010519491231002X',name='张测试',d=doc('完成',name+' '+id,{name:name+'_'+id+'.png',fields:[{key:'name',type:'name',label:'姓名',value:name}],audit:[{action:'edit',detail:{name:name+'_'+id,message:'修改 '+name+' '+id}}]});
+  const output=R.maskDocument(d);
+  a.equal(output.name,'张**_110105********002X.png');
+  a.equal(output.pages[0].text,'张** 110105********002X');
+  a.equal(output.fields[0].value,'张**');
+  a.doesNotMatch(JSON.stringify(output.audit),new RegExp(id+'|'+name));
+  a.equal(d.fields[0].value,name);a.equal(d.name,name+'_'+id+'.png');
+  a.deepEqual(R.maskDocument(doc('完成','')).fields,undefined);
+});
+test('JSON脱敏覆盖姓名推断与独立审计参数',()=>{
+  const id='11010519491231002X',d=doc('完成','李测试 '+id,{name:id+'.png'});
+  const json=JSON.parse(R.toJSON(d,{masked:true,fields:[{key:'payerName',value:'李测试'}],audit:[{detail:{name:id,message:'李测试 '+id}}]}));
+  a.equal(json.name,'110105********002X.png');a.equal(json.fields[0].value,'李**');
+  a.doesNotMatch(JSON.stringify(json),new RegExp(id+'|李测试'));
+});
+test('扩展名前的证件号手机号与账号仍脱敏，小数金额不受影响',()=>{
+  a.equal(R.mask('110105194912310021.png').text,'110105********0021.png');
+  a.equal(R.mask('13800138000.png').text,'138****8000.png');
+  a.equal(R.mask('12345678.png').text,'****5678.png');
+  a.equal(R.mask('12345678.00').text,'12345678.00');
+});

@@ -12,23 +12,24 @@ function rows(docs){
       hints.total++;
       if(h.warning && !warnings.includes(h.warning)) warnings.push(h.warning);
     }));
+    (d.fields || []).filter(f=>f.status==='warn').forEach(f=>{hints.total++;const warning=f.label+'：'+f.message;if(!warnings.includes(warning))warnings.push(warning);});
     const first = d.pages.find(p => String(p.text || '').trim());
     return {id:d.id,name:d.name,category:d.category || '未分类',pages:d.pages.length,
       recognition:C.docRecognitionStatus(d.pages),review:d.reviewed ? '已核对' : '待核对',
       hints,warnings,exported:!!d.exported,excerpt:first ? Array.from(first.text.replace(/[\r\n]/g,'')).slice(0,40).join('') : '',
-      needs:d.pages.some(needsPage)};
+      pending:C.sessionSummary([d]).pending===1,needs:d.pages.some(needsPage)};
   });
 }
-function summarize(docs){
-  const rs = rows(docs);
+function summarize(docs,precomputedRows){
+  const rs = precomputedRows || rows(docs);
   return {total:rs.length,pages:rs.reduce((n,r)=>n+r.pages,0),reviewed:rs.filter(r=>r.review==='已核对').length,
-    pending:rs.filter(r=>r.review!=='已核对').length,needs:rs.filter(r=>r.needs).length,
+    pending:rs.filter(r=>r.pending).length,needs:rs.filter(r=>r.needs).length,
     warning:rs.filter(r=>r.warnings.length).length,exported:rs.filter(r=>r.exported).length};
 }
 function filterRows(list,options){
   const {status='all',query=''} = options || {}, q = String(query).toLocaleLowerCase('zh-CN');
   return list.filter(r => String(r.name).toLocaleLowerCase('zh-CN').includes(q) &&
-    (status==='all' || status==='pending' && r.review==='待核对' || status==='reviewed' && r.review==='已核对' ||
+    (status==='all' || status==='pending' && r.pending || status==='reviewed' && r.review==='已核对' ||
       status==='needs' && r.needs || status==='warning' && r.warnings.length));
 }
 function sortRows(list,key,dir){
@@ -54,7 +55,8 @@ function toCSV(list,columns){
 function toMarkdown(doc){return doc.pages.map((p,i)=>'## 第 '+(i+1)+' 页\n\n'+(p.text || '')).join('\n\n');}
 function toJSON(doc,options){
   const {fields={},audit=[],exportedAt=new Date().toISOString()} = options || {};
-  return JSON.stringify({name:doc.name,category:doc.category || '未分类',pages:doc.pages.map((p,i)=>({page:i+1,text:p.text || '',status:p.status})),fields,audit,exportedAt},null,2);
+  const output=options && options.masked ? maskDocument({...doc,fields,audit},options) : {...doc,fields,audit};
+  return JSON.stringify({name:output.name,category:output.category || '未分类',pages:output.pages.map((p,i)=>({page:i+1,text:p.text || '',status:p.status})),fields:output.fields,audit:output.audit,exportedAt},null,2);
 }
 /** Tables accept {header,rows}, {headers,rows} or an array of row arrays. */
 function toTablesCSV(tables){
@@ -84,13 +86,13 @@ function mask(text,options){
     spans.push({start,end,replacement}); counts[type]++; counts.total++;
   }
   function scan(re,type,replace){for(const m of source.matchAll(re)) add(m.index,m.index+m[0].length,type,replace(m[0]));}
-  if(opts.idcard!==false) scan(/(?<![\d.,])\d{17}[\dXx](?![\d.,])/g,'idcard',s=>s.slice(0,6)+'********'+s.slice(-4));
-  if(opts.phone!==false) scan(/(?<![\d.,])1[3-9]\d{9}(?![\d.,])/g,'phone',s=>s.slice(0,3)+'****'+s.slice(-4));
+  if(opts.idcard!==false) scan(/(?<![\d.,])\d{17}[\dXx](?!\d|[.,]\d)/g,'idcard',s=>s.slice(0,6)+'********'+s.slice(-4));
+  if(opts.phone!==false) scan(/(?<![\d.,])1[3-9]\d{9}(?!\d|[.,]\d)/g,'phone',s=>s.slice(0,3)+'****'+s.slice(-4));
   if(opts.account!==false){
     const dates=Array.from(source.matchAll(/(?<!\d)(?:19|20)\d{2}(?:[-/.年 ]\d{1,2}[-/.月 ]\d{1,2}日?|\d{4})(?!\d)/g),m=>({start:m.index,end:m.index+m[0].length}));
     for(const m of source.matchAll(/\d+(?: +\d+)*/g)){
       const s=m[0], digits=s.replace(/ /g,''), start=m.index, end=start+s.length;
-      if(digits.length<8 || digits.length>30 || /[\d.,]/.test(source[start-1] || '') || /[\d.,]/.test(source[end] || '')) continue;
+      if(digits.length<8 || digits.length>30 || /[\d.,]/.test(source[start-1] || '') || /^\d|^[.,]\d/.test(source.slice(end,end+2))) continue;
       if(dates.some(d=>start<d.end && end>d.start)) continue;
       const compact=digits.match(/^((?:19|20)\d{2})(\d{2})(\d{2})$/);
       if(compact){const d=new Date(+compact[1],+compact[2]-1,+compact[3]);if(d.getFullYear()===+compact[1] && d.getMonth()===+compact[2]-1 && d.getDate()===+compact[3]) continue;}
@@ -102,6 +104,31 @@ function mask(text,options){
   let result='', offset=0;
   spans.sort((a,b)=>a.start-b.start).forEach(s=>{result+=source.slice(offset,s.start)+s.replacement;offset=s.end;});
   return {text:result+source.slice(offset),counts};
+}
+/** Clone export data before masking so live fields and in-memory audit stay intact. */
+function maskDocument(doc,options){
+  const opts=options || {},fields=Array.isArray(doc.fields)?doc.fields:[];
+  const nameKeys=['name','payerName','payeeName','partyA','partyB'];
+  const names=(opts.names || []).concat(fields.filter(f=>f.type==='name' || !f.type && nameKeys.includes(f.key)).map(f=>f.value));
+  const redact=value=>mask(value,{...opts,names}).text;
+  function clone(value){
+    if(Array.isArray(value))return value.map(clone);
+    if(value && typeof value==='object' && Object.getPrototypeOf(value)===Object.prototype){
+      const copy={};Object.keys(value).forEach(key=>Object.defineProperty(copy,key,{value:clone(value[key]),enumerable:true,writable:true,configurable:true}));return copy;
+    }
+    return value;
+  }
+  const output=clone(doc);
+  output.name=redact(doc.name || '');
+  output.pages=(doc.pages || []).map(p=>({...clone(p),text:redact(p.text || '')}));
+  if(Array.isArray(doc.fields))output.fields=fields.map(f=>({...clone(f),value:redact(f.value || '')}));
+  if(Array.isArray(doc.audit))output.audit=doc.audit.map(entry=>{
+    const copy=clone(entry);
+    if(typeof copy.detail==='string')copy.detail=redact(copy.detail);
+    else if(copy.detail){for(const key of ['name','message'])if(typeof copy.detail[key]==='string')copy.detail[key]=redact(copy.detail[key]);}
+    return copy;
+  });
+  return output;
 }
 function diffLines(original,edited){
   const split=s=>s==='' ? [] : s.replace(/\r\n?/g,'\n').split('\n'), a=split(original), b=split(edited);
@@ -127,7 +154,8 @@ function createAudit(){
   },list(){return copy(entries);},clear(){entries=[];}};
 }
 function toText(list){return list.map(e=>'['+e.time+'] '+e.doc+(e.page == null ? '' : ' 第 '+e.page+' 页')+' | '+e.action+' | '+(typeof e.detail==='string' ? e.detail : JSON.stringify(e.detail))).join('\n');}
-const api={summarize,rows,filterRows,sortRows,toCSV,toMarkdown,toJSON,toTablesCSV,fileName,mask,diffLines,createAudit,toText};
+function remainingMinutes(samples,remaining,concurrency){return samples.length<2 ? null : Math.ceil(samples.slice(-10).reduce((a,b)=>a+b,0)/Math.min(samples.length,10)*Math.max(0,remaining)/Math.max(1,concurrency)/60000);}
+const api={summarize,rows,filterRows,sortRows,toCSV,toMarkdown,toJSON,toTablesCSV,fileName,mask,maskDocument,diffLines,createAudit,toText,remainingMinutes};
 if(typeof module!=='undefined' && module.exports) module.exports=api;
 else root.OCRResults=api;
 })(typeof window==='undefined' ? globalThis : window);
