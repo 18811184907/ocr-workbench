@@ -1,0 +1,485 @@
+/* Management views inherit the prototype palette and controls. */
+.model-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin: 18px 0;
+}
+
+.model-card,
+.model-editor {
+  padding: 22px;
+  min-width: 0;
+}
+
+.model-card {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.model-card .badge {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.model-card .badge.done {
+  color: #1f7a4d;
+  background: #e6f6ee;
+}
+
+.model-card .badge.needs {
+  color: #96591e;
+  background: #fdf1e3;
+}
+
+.model-form .model-key-toggle {
+  align-self: end;
+  justify-self: start;
+}
+
+.model-card h2,
+.model-editor h2 {
+  font-size: 16px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.model-card-title,
+.model-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.model-card p {
+  font-size: 13px;
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+
+.model-endpoint,
+.model-result {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  white-space: pre-wrap;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--muted);
+}
+
+.model-warning {
+  color: #96591e;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.model-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 22px;
+  margin-top: 20px;
+}
+
+.model-form > p,
+.model-form > pre,
+.model-form > details,
+.model-form > .model-actions {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.model-form .v2Field {
+  min-width: 0;
+}
+
+.model-form textarea {
+  min-height: 90px;
+  resize: vertical;
+}
+
+.model-form input[readonly],
+.model-form textarea[readonly] {
+  background: #f5f6fa;
+}
+
+.model-advanced {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+
+.model-advanced summary {
+  cursor: pointer;
+  margin-bottom: 14px;
+}
+
+.model-advanced .v2Field {
+  margin: 14px 0;
+}
+
+#page-model-label {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+}
+
+@media (max-width: 800px) {
+  .model-list,
+  .model-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+#history,
+#settings {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 30px 32px 48px;
+}
+
+.management-view .page-heading h1,
+#history .page-heading h1 {
+  font-size: 23px;
+  font-weight: 600;
+  margin: 0 0 22px;
+}
+
+.v2Filters {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 20px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  margin-bottom: 18px;
+}
+
+.v2Field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+  min-width: 130px;
+}
+
+.v2Field input,
+.v2Field select,
+.v2Field textarea,
+.v2Table input,
+.v2Table select {
+  font: inherit;
+  color: var(--ink);
+  border: 1px solid #dfe3ee;
+  background: #fff;
+  border-radius: 5px;
+  padding: 9px 10px;
+  max-width: 100%;
+}
+
+.v2Field input[type=checkbox] {
+  align-self: flex-start;
+  min-width: 18px;
+  min-height: 18px;
+  accent-color: var(--blue);
+}
+
+.v2Field input:disabled,
+.v2Field textarea:disabled {
+  background: #f5f6fa;
+  color: #7c8398;
+}
+
+.v2Field [aria-invalid=true] {
+  border-color: #bb453e;
+  outline-color: #bb453e;
+}
+
+.v2Status {
+  font-size: 12px;
+  color: #64708c;
+  min-height: 20px;
+  line-height: 1.7;
+  margin: 12px 0;
+}
+
+.management-table {
+  width: 100%;
+  overflow: auto;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.v2Table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  text-align: left;
+}
+
+.v2Table th {
+  color: #7e879e;
+  font-weight: 500;
+  background: #fafbff;
+  white-space: nowrap;
+}
+
+.v2Table th,
+.v2Table td {
+  padding: 15px 16px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.v2Table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.v2Table td:first-child {
+  max-width: 280px;
+}
+
+.v2Pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  font-size: 12px;
+  color: #7c859c;
+  margin: 20px 0;
+}
+
+.v2AdminTabs {
+  display: flex;
+  gap: 24px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 20px;
+}
+
+.v2AdminTabs button {
+  padding: 12px 3px;
+  color: #7b839b;
+  border-bottom: 2px solid transparent;
+  font-size: 13px;
+}
+
+.v2AdminTabs button[aria-pressed=true] {
+  color: var(--blue);
+  border-bottom-color: var(--blue);
+}
+
+.management-view .btn {
+  padding: 8px 12px;
+  border: 1px solid #dfe3ee;
+  border-radius: 5px;
+  background: #fff;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.management-view .btn.primary {
+  background: var(--blue);
+  color: #fff;
+  border-color: var(--blue);
+}
+
+.v2SettingsForm {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 20px;
+}
+
+.v2SettingsGroup {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  padding: 10px 22px 20px;
+  margin: 0;
+  min-width: 0;
+}
+
+.v2SettingsGroup legend {
+  font-size: 15px;
+  font-weight: 600;
+  padding: 8px;
+}
+
+.v2SettingRow {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  gap: 8px 12px;
+  padding: 16px 0;
+  border-bottom: 1px solid #eef0f6;
+  align-items: center;
+}
+
+.v2SettingRow:last-child {
+  border-bottom: 0;
+}
+
+.v2SettingRow>.v2Field {
+  grid-column: 1/-1;
+}
+
+.v2SettingRow textarea {
+  min-height: 78px;
+  resize: vertical;
+}
+
+.v2Muted,
+.v2SettingSource {
+  font-size: 11px;
+  color: #8991a6;
+  line-height: 1.6;
+}
+
+.v2SettingSource {
+  grid-column: 1;
+}
+
+.v2SettingRow>.btn {
+  grid-column: 2;
+  grid-row: 2/4;
+  font-size: 10px;
+}
+
+.setting-error {
+  grid-column: 1/-1;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: #b5443d;
+  min-height: 0;
+}
+
+.setting-error:empty {
+  display: none;
+}
+
+.v2SettingsActions {
+  grid-column: 1/-1;
+  display: flex;
+  gap: 12px;
+  justify-content: flex-end;
+}
+
+.v2RowActions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.v2StatsGrid {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 16px;
+}
+
+.v2StatCard {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-size: 12px;
+  color: #8790a6;
+}
+
+.v2StatCard strong {
+  font-size: 20px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.v2PasswordModal {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #24294355;
+  padding: 20px;
+}
+
+.v2PasswordModal .card {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 14px 40px #24375c30;
+  padding: 28px;
+  width: 460px;
+  max-width: 100%;
+}
+
+.v2PasswordModal h2 {
+  font-size: 19px;
+}
+
+.v2PasswordModal p {
+  color: #7a839b;
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.v2PasswordModal input {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font: 18px Consolas,monospace;
+}
+
+.v2PasswordModal button {
+  padding: 9px 14px;
+  margin: 10px 8px 0 0;
+}
+
+@media(max-width:850px) {
+  #history,
+  #settings {
+    padding: 22px 16px;
+  }
+
+  .v2SettingsForm {
+    grid-template-columns: 1fr;
+  }
+
+  .v2StatsGrid {
+    grid-template-columns: repeat(2,minmax(0,1fr));
+  }
+
+  .v2Filters .v2Field {
+    flex: 1;
+    min-width: 140px;
+  }
+
+  .v2Table th,
+  .v2Table td {
+    padding: 12px;
+  }
+
+  .v2AdminTabs {
+    gap: 18px;
+  }
+
+}
+
+.v2SettingRow>.btn {
+  white-space: nowrap;
+  min-width: max-content;
+  justify-self: end;
+}

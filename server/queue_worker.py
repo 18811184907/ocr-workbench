@@ -63,8 +63,8 @@ class QueueWorker:
         with self.db.transaction():
             self.db.execute("UPDATE pages SET status='queued' WHERE status='recognizing'")
             pending = self.db.query("SELECT p.id FROM pages p JOIN documents d ON d.id=p.document_id "
-                                    "JOIN batches b ON b.id=d.batch_id WHERE p.status='queued' "
-                                    "AND d.deleted_at IS NULL AND b.status='open' ORDER BY p.id")
+                                    "WHERE p.status='queued' "
+                                    "AND d.deleted_at IS NULL ORDER BY p.id")
             for item in pending:
                 self.enqueue(item['id'])
         for number in range(16):
@@ -102,7 +102,7 @@ class QueueWorker:
             with self.activity:
                 self.region_users.discard(user_id)
 
-    def _recognize(self, data, size, slots, admitted=False):
+    def _recognize(self, data, size, slots, admitted=False, config=None):
         deadline = time.monotonic() + self.config.queue_wait_seconds
         while not admitted:
             if self.stopping.is_set():
@@ -118,7 +118,7 @@ class QueueWorker:
                 raise ServiceError('BUSY', '服务正在关闭', 503, True)
             self.active += 1
         try:
-            config = self.config.snapshot() if hasattr(self.config, 'snapshot') else self.config
+            config = config or (self.config.snapshot() if hasattr(self.config, 'snapshot') else self.config)
             return recognize(data, size, config, config.mock)
         except ServiceError as exc:
             self.last_error = dict(code=exc.code, time=now())
@@ -206,11 +206,14 @@ class QueueWorker:
                     self.db.execute("UPDATE pages SET status='queued' WHERE id=? AND status='recognizing'", (page_id,))
                     self.recovering.discard(page_id)
             page = self.db.one('SELECT p.*,d.name,d.page_count,d.user_id,d.batch_id FROM pages p '
-                               'JOIN documents d ON d.id=p.document_id JOIN batches b ON b.id=d.batch_id '
-                               "WHERE p.id=? AND p.status='queued' AND d.deleted_at IS NULL AND b.status='open'",
+                               'JOIN documents d ON d.id=p.document_id '
+                               "WHERE p.id=? AND p.status='queued' AND d.deleted_at IS NULL",
                                (page_id,))
             if not page:
                 return
+            config = self.config.snapshot() if hasattr(self.config, 'snapshot') else self.config
+            label = getattr(config, 'model_label', '模拟模式' if config.mock else '默认模型 · ' + config.model)
+            self.db.execute('UPDATE pages SET model_label=? WHERE id=?', (label, page_id))
             self.db.execute("UPDATE pages SET status='recognizing',attempts=attempts+1,updated_at=? WHERE id=?",
                             (now(), page_id))
             attempt = page['attempts'] + 1
@@ -220,7 +223,7 @@ class QueueWorker:
             raw = self.storage.read(page['image_path'])
             data = dict(image='data:{};base64,{}'.format(page['image_mime'], base64.b64encode(raw).decode('ascii')),
                         filename=page['name'], page=page['page_no'], pages=page['page_count'], request_id=str(page_id))
-            text, finish, _ = self._recognize(data, len(raw), self.slots, admitted=True)
+            text, finish, _ = self._recognize(data, len(raw), self.slots, admitted=True, config=config)
             status = 'truncated' if finish == 'length' else ('empty' if not text.strip() else 'done')
         except ServiceError as exc:
             error = exc

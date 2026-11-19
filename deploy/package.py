@@ -48,7 +48,7 @@ def runtime_members(source, arch):
             if member.isdir():
                 continue
             relative = pathlib.PurePosixPath(member.name).relative_to('python')
-            if set(relative.parts) & {'tests', '__pycache__', 'data', 'config.json'} or relative.suffix == '.pyc':
+            if set(relative.parts) & {'tests', '__pycache__', 'data', 'config.json', '.codex'} or relative.suffix == '.pyc':
                 continue
             info = tarfile.TarInfo('runtime/python/' + relative.as_posix())
             info.mode = member.mode & 0o777
@@ -110,7 +110,7 @@ def main():
             paths = sorted(source.rglob('*')) if source.is_dir() else [source]
             for path in paths:
                 relative = path.relative_to(source) if source.is_dir() else pathlib.Path()
-                if set(relative.parts) & {'tests', '__pycache__', 'data', 'config.json'} or path.name.startswith('test_') or path.suffix == '.pyc' or path.name in ('manifest.json', 'package-files.txt'):
+                if set(relative.parts) & {'tests', '__pycache__', 'data', 'config.json', '.codex'} or path.name.startswith('test_') or path.suffix == '.pyc' or path.name in ('manifest.json', 'package-files.txt'):
                     continue
                 name = (pathlib.PurePosixPath(prefix) / pathlib.PurePosixPath(relative.as_posix())).as_posix()
                 if path.is_symlink():

@@ -75,13 +75,38 @@ def recognize(data, size, config, mock=False):
         return ('' if 'blank' in name else text, 'length' if 'long' in name else 'stop', None)
     if not config.api_url:
         raise ServiceError('NOT_CONFIGURED', '尚未配置模型接口地址', 503)
-    payload = dict(model=config.model, max_tokens=config.max_tokens, temperature=0, stream=False,
+    protocol = getattr(config, 'protocol', 'openai')
+    payload = dict(model=config.model, max_tokens=config.max_tokens, stream=False,
                    messages=[dict(role='user', content=[
                        dict(type='image_url', image_url=dict(url=data['image'])),
                        dict(type='text', text=config.prompt)])])
     headers = {'Content-Type': 'application/json'}
-    if config.api_key:
+    if protocol == 'anthropic':
+        mime, encoded = data['image'].split(';base64,', 1)
+        payload.pop('stream')
+        payload['messages'][0]['content'][0] = dict(type='image', source=dict(
+            type='base64', media_type=mime[5:], data=encoded))
+        headers['anthropic-version'] = '2023-06-01'
+        if config.api_key:
+            headers['x-api-key'] = config.api_key
+    elif config.api_key:
         headers['Authorization'] = 'Bearer ' + config.api_key
+    temperature = getattr(config, 'temperature', 0)
+    if temperature is not None:
+        payload['temperature'] = temperature
+    for key, value in getattr(config, 'extra_body', {}).items():
+        if value is None:
+            payload.pop(key, None)
+        else:
+            payload[key] = value
+    # Header names are case insensitive, including custom overrides.
+    headers = {key.lower(): value for key, value in headers.items()}
+    headers.update({key.lower(): value for key, value in getattr(config, 'extra_headers', {}).items()})
+    for key, value in list(headers.items()):
+        try:
+            value.encode('latin-1')
+        except UnicodeEncodeError:
+            headers[key] = value.encode('utf-8')
     request = Request(config.api_url, data=json.dumps(payload).encode('utf-8'), headers=headers)
     del payload
     data.pop('image', None)
@@ -100,11 +125,14 @@ def recognize(data, size, config, mock=False):
                 continue
             try:
                 with exc:
-                    exc.read(65536)
+                    error_body = exc.read(65536)
             except http.client.HTTPException as read_error:
                 raise ServiceError('UPSTREAM_BAD_RESPONSE', '模型响应不完整', 502, True) from read_error
-            raise ServiceError('UPSTREAM_HTTP', '识别失败，请重试或联系管理员',
-                               502, exc.code >= 500 or exc.code == 429) from exc
+            error = ServiceError('UPSTREAM_HTTP', '识别失败，请重试或联系管理员',
+                                 502, exc.code >= 500 or exc.code == 429)
+            # Private diagnostics consumed only by the administrator probe.
+            error.http_status, error.upstream_body = exc.code, error_body
+            raise error from None
         except http.client.HTTPException as exc:
             raise ServiceError('UPSTREAM_BAD_RESPONSE', '模型响应不完整', 502, True) from exc
         except (socket.timeout, TimeoutError) as exc:
@@ -120,13 +148,22 @@ def recognize(data, size, config, mock=False):
             raise ServiceError('UPSTREAM_UNREACHABLE', '无法连接模型服务', 502, True) from exc
     try:
         result = json.loads(body)
-        choice = result['choices'][0]
-        text = choice['message']['content']
+        if protocol == 'anthropic':
+            text = result['content']
+            finish = 'length' if result.get('stop_reason') == 'max_tokens' else 'stop'
+            usage = result.get('usage')
+            usage = dict(prompt_tokens=usage.get('input_tokens', 0), completion_tokens=usage.get('output_tokens', 0)) if isinstance(usage, dict) else None
+        else:
+            choice = result['choices'][0]
+            text = choice['message']['content']
+            finish = choice.get('finish_reason')
+            usage = result.get('usage')
+            usage = ({key: usage.get(key, 0) for key in ('prompt_tokens', 'completion_tokens')}
+                     if isinstance(usage, dict) else None)
+        if isinstance(text, list):
+            text = ''.join(part['text'] for part in text if part.get('type') == 'text')
         if not isinstance(text, str):
             raise ValueError('content must be str')
-        usage = result.get('usage')
-        usage = ({key: usage.get(key, 0) for key in ('prompt_tokens', 'completion_tokens')}
-                 if isinstance(usage, dict) else None)
-        return text, choice.get('finish_reason'), usage
+        return text, finish, usage
     except (ValueError, UnicodeError, KeyError, IndexError, TypeError, AttributeError) as exc:
         raise ServiceError('UPSTREAM_BAD_RESPONSE', '模型返回结果格式无效', 502, True) from exc

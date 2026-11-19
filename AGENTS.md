@@ -9,10 +9,10 @@
 
 - 后端 `server/` 只用 Python 标准库，兼容 Python 3.8（便携包内置 32 位 3.8.10 嵌入式运行时）。`server/app.py` 开头的 sys.path 处理不得删除。
 - 前端无构建步骤，classic script，Chrome/Edge 80+；第三方库只能用 `web/vendor/` 中已有的（见其 README），不引外网资源。
-- 接口以 `docs/CONTRACT.md` 为准；界面以 `docs/UI-DESIGN.md`、`docs/VISUAL-SPEC.md` 为准。
+- 接口以 `docs/CONTRACT-v2.md`（含修订 8）为准；界面以交互原型 `design/prototype/` 为准（2026-11-18 起，旧 `docs/UI-DESIGN.md`、`docs/VISUAL-SPEC.md` 作废）。原型与契约冲突时以契约为准，原型里的演示说明文字不进正式界面。
 - 文件名、识别文本等用户数据一律 textContent；Markdown 渲染结果必须经 DOMPurify 净化后才可插入。
 
 ## 验证
 
 - 后端：`python -m unittest discover -s server/tests`
-- 前端：`node web/tests/verify.cjs`；浏览器走查 `node web/tests/e2e-walkthrough.cjs`（沙箱内起不了浏览器时交 Claude 在沙箱外运行）。
+- 前端：`node web/tests/verify.cjs`；浏览器走查 `node web/tests/e2e-prototype.cjs`（沙箱内起不了浏览器时交 Claude 在沙箱外运行）。

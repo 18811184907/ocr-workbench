@@ -1,0 +1,245 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+class Element{
+ constructor(tag){this.tagName=tag;this.children=[];this.attrs={};this.handlers={};this.value='';this.classList={add(){}};this._text='';}
+ appendChild(x){x.parent=this;this.children.push(x);return x;}
+ setAttribute(k,v){this.attrs[k]=v;}
+ addEventListener(k,f){this.handlers[k]=f;}
+ get textContent(){return this._text+this.children.map(x=>x.textContent).join('');}
+ set textContent(v){this._text=String(v);this.children=[];}
+ get elements(){return flat(this).filter(x=>['input','select','textarea','button'].includes(x.tagName));}
+ click(){if(!this.disabled&&this.handlers.click)return this.handlers.click({preventDefault(){}});}
+ focus(){this.focused=true;} select(){} reset(){this.elements.forEach(x=>x.value='');}
+ remove(){if(this.parent)this.parent.children=this.parent.children.filter(x=>x!==this);}
+}
+const flat=n=>[n].concat(n.children.flatMap(flat));
+const settle=async()=>{for(let i=0;i<20;i++)await Promise.resolve();};
+
+function modelHarness(existing,overrides={}){
+ const host=new Element('section');
+ global.document={createElement:t=>new Element(t),body:new Element('body')};
+ global.window={confirm:()=>true};
+ const saved=[],tested=[];
+ const api=Object.assign({listModels:async()=>({items:[existing],active_id:0}),
+  getSettings:async()=>({settings:{mode:'mock'}}),
+  updateModel:async(id,body)=>saved.push({id,body}),
+  createModel:async body=>saved.push({body}),
+  testModelProfile:async body=>{tested.push(body);return {result:{passed:true,latency_ms:5,sample_text:'桩文字'}};}
+ },overrides);
+ const models=require('../management-models.js').mount(host,{api,core:require('../core.js')});
+ return {host,models,saved,tested};
+}
+const profile={id:1,name:'测试模型',protocol:'openai',base_url:'http://localhost/v1',
+ endpoint:'http://localhost/v1/chat/completions',model:'vision',prompt:'OCR:',max_tokens:4096,
+ temperature:0,extra_header_names:['x-secret'],extra_body:{},key_configured:true,locked:[],active:false};
+const findTest=(host,id)=>flat(host).find(n=>n.attrs['data-testid']===id);
+
+test('模型编辑留空密钥和请求头保持，显式清除发空串，JSON错在表单内',async()=>{
+ const h=modelHarness(profile);await h.models.load();
+ await findTest(h.host,'model-edit-1').click();
+ let form=findTest(h.host,'model-form');
+ assert.equal(form.noValidate,true);
+ assert.ok(form.textContent.includes('x-secret'));
+ findTest(h.host,'model-field-name').value='修改名称';
+ await form.handlers.submit({preventDefault(){}});
+ assert.equal(h.saved[0].body.name,'修改名称');
+ assert.equal(Object.hasOwn(h.saved[0].body,'api_key'),false);
+ assert.equal(Object.hasOwn(h.saved[0].body,'extra_headers'),false);
+ await findTest(h.host,'model-edit-1').click();
+ form=findTest(h.host,'model-form');
+ findTest(h.host,'model-clear-key').checked=true;
+ await form.handlers.submit({preventDefault(){}});
+ assert.equal(h.saved[1].body.api_key,'');
+ await findTest(h.host,'model-edit-1').click();
+ form=findTest(h.host,'model-form');
+ findTest(h.host,'model-field-extra_body').value='{';
+ await form.handlers.submit({preventDefault(){}});
+ assert.match(form.textContent,/有效的 JSON/);
+ assert.equal(findTest(h.host,'model-field-extra_body').attrs['aria-invalid'],'true');
+ assert.equal(h.saved.length,2);
+});
+
+test('未保存值测试携带id，显示上游错误和HTTP状态，测试中禁用',async()=>{
+ let resolve;
+ const h=modelHarness(profile,{testModelProfile:p=>{h.tested.push(p);return new Promise(r=>resolve=r);}});
+ await h.models.load();await findTest(h.host,'model-edit-1').click();
+ findTest(h.host,'model-field-api_key').value='fake-key';
+ const button=findTest(h.host,'model-test');
+ const flight=button.click();assert.equal(button.disabled,true);
+ resolve({result:{passed:false,code:'UPSTREAM_HTTP',http_status:401,upstream_message:'invalid api key'}});
+ await flight;assert.equal(button.disabled,false);
+ assert.equal(h.tested[0].id,1);assert.equal(h.tested[0].values.api_key,'fake-key');
+ assert.match(findTest(h.host,'model-result').textContent,/401.*invalid api key/);
+});
+
+test('后端400定位字段，429留在表单，附加头JSON错误不发请求',async()=>{
+ const bad=Object.assign(new Error('名称不合法'),{status:400,data:{error:{details:{field:'name'}}}});
+ const h=modelHarness(profile,{updateModel:async()=>{throw bad;},
+  testModelProfile:async()=>{throw Object.assign(new Error('繁忙'),{status:429});}});
+ await h.models.load();await findTest(h.host,'model-edit-1').click();
+ const form=findTest(h.host,'model-form');
+ findTest(h.host,'model-field-name').value='新名称';
+ await form.handlers.submit({preventDefault(){}});
+ assert.match(form.textContent,/名称不合法/);
+ assert.equal(findTest(h.host,'model-field-name').attrs['aria-invalid'],'true');
+ await findTest(h.host,'model-test').click();
+ assert.match(findTest(h.host,'model-result').textContent,/已有测试在进行，请稍候/);
+ findTest(h.host,'model-field-extra_headers').value='{';
+ await form.handlers.submit({preventDefault(){}});
+ assert.equal(findTest(h.host,'model-field-extra_headers').attrs['aria-invalid'],'true');
+ assert.match(form.textContent,/有效的 JSON/);
+});
+
+test('内置模型只显示五项，锁定项只读且不提交，新增有预设',async()=>{
+ const item={...profile,id:0,active:true,locked:['api_url','model','api_key'],temperature:null};
+ const h=modelHarness(item);await h.models.load();
+ assert.equal(findTest(h.host,'model-delete-0'),undefined);
+ await findTest(h.host,'model-edit-0').click();
+ for(const key of ['name','protocol','temperature','extra_headers','extra_body'])
+  assert.equal(findTest(h.host,'model-field-'+key),undefined,key);
+ for(const key of ['base_url','model','api_key'])
+  assert.equal(findTest(h.host,'model-field-'+key).readOnly,true,key);
+ assert.equal(findTest(h.host,'model-clear-key').disabled,true);
+ findTest(h.host,'model-field-prompt').value='新提示词';
+ await findTest(h.host,'model-form').handlers.submit({preventDefault(){}});
+ assert.deepEqual(h.saved[0],{id:0,body:{prompt:'新提示词'}});
+ await findTest(h.host,'model-add').click();
+ const preset=findTest(h.host,'model-preset');
+ assert.equal(preset.children.length,10);
+ preset.value='7';preset.handlers.change();
+ assert.equal(findTest(h.host,'model-field-protocol').value,'anthropic');
+ assert.match(findTest(h.host,'model-endpoint').textContent,/\/v1\/messages$/);
+ assert.match(findTest(h.host,'model-external-warning').textContent,/材料图片会发送到该外部服务/);
+});
+
+test('外部模型启用需确认，当前模型删除禁用，测试成功展示耗时及样例',async()=>{
+ let activated=0,deleted=0,question='';
+ const h=modelHarness({...profile,external:true,base_url:'https://example.com/v1'},
+  {activateModel:async()=>activated++,deleteModel:async()=>deleted++});
+ await h.models.load();
+ window.confirm=text=>{question=text;return false;};
+ await findTest(h.host,'model-activate-1').click();
+ assert.equal(activated,0);assert.match(question,/example.com/);
+ window.confirm=()=>true;
+ await findTest(h.host,'model-activate-1').click();assert.equal(activated,1);
+ await findTest(h.host,'model-edit-1').click();
+ await findTest(h.host,'model-test').click();
+ assert.match(findTest(h.host,'model-result').textContent,/测试通过.*5 毫秒\n桩文字/);
+ await findTest(h.host,'model-delete-1').click();assert.equal(deleted,1);
+ const active=modelHarness({...profile,active:true});await active.models.load();
+ assert.equal(findTest(active.host,'model-delete-1').disabled,true);
+ assert.match(findTest(active.host,'model-delete-1').title,/先切换模型/);
+});
+
+test('新增测试只发values，密钥显示可切换，模拟提示可从stats获取',async()=>{
+ const h=modelHarness(profile,{getSettings:async()=>({settings:{items:[]}}),
+  getStats:async()=>({model:{mode:'mock'}})});
+ await h.models.load();assert.match(h.host.textContent,/测试连接会真实请求所填地址/);
+ findTest(h.host,'model-add').click();
+ findTest(h.host,'model-field-name').value='新模型';
+ findTest(h.host,'model-field-base_url').value='http://localhost/v1';
+ findTest(h.host,'model-field-model').value='vision';
+ findTest(h.host,'model-field-api_key').value='new-key';
+ const key=findTest(h.host,'model-field-api_key');
+ flat(h.host).find(n=>n.tagName==='button'&&n.textContent==='显示密钥').click();
+ assert.equal(key.type,'text');
+ await findTest(h.host,'model-test').click();
+ assert.equal(Object.hasOwn(h.tested[0],'id'),false);
+ assert.equal(h.tested[0].values.api_key,'new-key');
+ assert.equal(h.saved.length,0);
+});
+function harness(role,overrides){
+ const nodes={history:new Element('main'),settings:new Element('main')};
+ global.document={getElementById:k=>nodes[k],createElement:t=>new Element(t),body:new Element('body')};
+ const removed=[];global.window={confirm:()=>true,addEventListener(){},removeEventListener(name){removed.push(name);}};
+ const calls=[];
+ const api=Object.assign({listDocuments:async q=>{calls.push(q);return {items:[{id:3,name:'<img onerror=bad>',category:'合同',page_count:1,recognition:'done',review_status:'reviewed'}],total:51};},listUsers:async()=>({items:[]}),getSettings:async()=>({settings:{items:[]}})},overrides);
+ const el=(t,s,c)=>{const n=new Element(t);if(s!==undefined)n.textContent=s;if(c)n.className=c;return n;};
+ const button=(s,f,c)=>{const n=el('button',s,c);n.type='button';n.addEventListener('click',f);return n;};
+ const core=Object.assign({},require('../core.js'));
+ const opened=[];const management=require('../management.js').create({api,core,el,button,user:{role},onOpen:id=>opened.push(id),toast(){}});
+ return {management,nodes,calls,opened,core,removed};
+}
+test('history defaults to reviewed, paginates and opens text-safe names',async()=>{
+ const h=harness('operator');await h.management.showHistory();await settle();
+ assert.equal(h.calls[0].review_status,'reviewed');assert.equal(h.calls[0].page,1);
+ assert.equal(h.calls[0].page_size,50);assert.ok(h.nodes.history.textContent.includes('识别完成'));assert.ok(h.nodes.history.textContent.includes('第 1 / 2 页'));
+ assert.ok(h.nodes.history.textContent.includes('<img onerror=bad>'));
+ assert.equal(flat(h.nodes.history).some(n=>n.name==='user_id'),false);
+ flat(h.nodes.history).find(n=>n.tagName==='button'&&n.textContent==='打开').click();await settle();assert.deepEqual(h.opened,[3]);
+ flat(h.nodes.history).find(n=>n.textContent==='下一页'&&n.tagName==='button').click();await settle();assert.equal(h.calls[1].page,2);
+ h.management.hide();assert.equal(h.nodes.history.hidden,true);
+});
+test('operators cannot load settings',async()=>{
+ let count=0;const h=harness('operator',{getSettings:async()=>{count++;return {};}});h.management.showSettings();await settle();assert.equal(count,0);assert.equal(h.nodes.settings.hidden,true);
+});
+
+test('运行参数移除模型配置字段，保留范围与完整来源说明',async()=>{
+ const items=[
+  {key:'api_url',type:'string',value:'',max:500,source:'default'},
+  {key:'model',type:'string',value:'ocr',max:100,source:'ui'},
+  {key:'prompt',type:'string',value:'OCR:',max:500,source:'file'},
+  {key:'api_key',type:'string',value:null,configured:true,max:2000,source:'env'},
+  {key:'timeout_seconds',type:'int',value:180,min:10,max:1800,source:'default'},
+  {key:'upstream_retries',type:'int',value:1,min:0,max:5,source:'ui'},
+  {key:'max_concurrency',type:'int',value:2,min:1,max:16,source:'file'},
+  {key:'max_region_concurrency',type:'int',value:1,min:1,max:8,source:'env'}
+ ].map(item=>Object.assign({group:'model',editable:true,min:0},item));
+ const h=harness('admin',{getSettings:async()=>({settings:{items}})});
+ h.management.showSettings();await settle();
+ findTest(h.nodes.settings,'admin-tab-settings').click();await settle();
+ for(const key of ['api_url','api_key','model','prompt','max_tokens'])
+  assert.equal(flat(h.nodes.settings).some(n=>n.name===key),false,key);
+ assert.ok(h.nodes.settings.textContent.includes('识别调用'));
+ for(const label of ['来源：默认值','来源：界面保存','来源：配置文件','来源：环境变量（只读）']){
+  assert.ok(h.nodes.settings.textContent.includes(label),label);
+ }
+ h.management.hide();
+});
+test('settings uses metadata, locks env, validates with core and shows field error',async()=>{
+ const h=harness('admin',{getSettings:async()=>({settings:{items:[{key:'timeout_seconds',label:'超时',group:'model',type:'int',value:180,min:10,max:1800,editable:true,source:'ui'},{key:'upstream_retries',label:'重试',group:'model',type:'int',value:1,editable:false,source:'env'}]}})});
+ h.core.validateSettings=()=>{throw Object.assign(new Error('须为整数'),{key:'timeout_seconds'});};
+ h.management.showSettings();await settle();findTest(h.nodes.settings,'admin-tab-settings').click();await settle();
+ const nodes=flat(h.nodes.settings),form=nodes.find(n=>n.attrs['aria-label']==='系统设置');assert.equal(form.noValidate,true);
+ const key=nodes.find(n=>n.name==='upstream_retries');assert.equal(key.disabled,true);
+ const tokens=nodes.find(n=>n.name==='timeout_seconds');tokens.value='1.5';await form.handlers.submit({preventDefault(){}});await settle();assert.equal(tokens.attrs['aria-invalid'],'true');assert.ok(h.nodes.settings.textContent.includes('须为整数'));h.management.hide();
+});
+test('save passes validated payload, reset and model test remain separate operations',async()=>{
+ const saved=[],tested=[];let changed;
+ const item={key:'timeout_seconds',label:'请求超时',group:'model',type:'int',value:180,default:180,min:10,max:1800,editable:true,source:'ui'};
+ const h=harness('admin',{getSettings:async()=>({settings:{items:[item]}}),updateSettings:async p=>saved.push(p),testModel:async p=>{tested.push(p);return {result:{passed:true,latency_ms:2}};}});
+ h.core.validateSettings=(items,raw,reset)=>{changed={values:{timeout_seconds:Number(raw.timeout_seconds)},reset:reset.slice()};return changed;};
+ h.management.showSettings();await settle();findTest(h.nodes.settings,'admin-tab-settings').click();await settle();let nodes=flat(h.nodes.settings);nodes.find(n=>n.name==='timeout_seconds').value='240';
+ await nodes.find(n=>n.attrs['data-testid']==='settings-test-model').click();assert.deepEqual(tested,[{values:{timeout_seconds:240}}]);assert.equal(saved.length,0);
+ nodes.find(n=>n.tagName==='button'&&n.textContent==='恢复默认').click();
+ await nodes.find(n=>n.attrs['aria-label']==='系统设置').handlers.submit({preventDefault(){}});assert.deepEqual(saved[0].reset,['timeout_seconds']);h.management.hide();
+});
+test('user temporary password disappears on close and on hide',async()=>{
+ const h=harness('admin',{createUser:async()=>({temporary_password:'FictionalOnly42'})});h.management.showSettings();await settle();
+ flat(h.nodes.settings).find(n=>n.attrs['data-testid']==='admin-tab-users').click();await settle();
+ const form=flat(h.nodes.settings).find(n=>n.attrs['aria-label']==='新建账号');form.handlers.submit({preventDefault(){}});await settle();
+ assert.ok(document.body.textContent.includes('仅显示一次'));assert.equal(flat(document.body).find(n=>n.attrs['aria-label']==='临时密码').value,'FictionalOnly42');
+ h.management.hide();assert.equal(document.body.children.length,0);
+});
+test('history failures remain visible and late responses cannot repaint hidden history',async()=>{
+ const h=harness('operator',{listDocuments:async()=>{throw new Error('连接中断');}});await h.management.showHistory();assert.ok(h.nodes.history.textContent.includes('连接中断'));
+ h.management.hide();assert.equal(h.nodes.history.hidden,true);
+});
+test('admin audit filters and pagination call the server with supported fields',async()=>{
+ const queries=[];const h=harness('admin',{listAudit:async q=>{queries.push(q);return {items:[{action:'favorite',username:'测试账号',detail:{favorite:true}}],total:21};}});
+ h.management.showSettings();await settle();flat(h.nodes.settings).find(n=>n.attrs['data-testid']==='admin-tab-audit').click();await settle();assert.equal(queries[0].page,1);
+ const audit=flat(h.nodes.settings).find(n=>n.attrs['aria-label']==='审计日志');flat(audit).find(n=>n.name==='document_id').value='3';
+ await flat(audit).find(n=>n.attrs['aria-label']==='审计查询条件').handlers.submit({preventDefault(){}});await settle();assert.equal(queries[1].document_id,'3');
+ flat(audit).find(n=>n.tagName==='button'&&n.textContent==='下一页').click();await settle();assert.equal(queries[2].page,2);h.management.hide();
+});
+test('model connection validates only model values and resets with real core',async()=>{
+ const tested=[];
+ const h=harness('admin',{getSettings:async()=>({settings:{items:[{key:'timeout_seconds',label:'请求超时',group:'model',type:'int',value:180,default:180,min:10,max:1800,editable:true,source:'ui'},{key:'max_pages',label:'页数上限',group:'image',type:'int',value:30,default:30,min:1,max:1000,editable:true,source:'ui'}]}}),testModel:async p=>{tested.push(p);return {result:{passed:true,latency_ms:1}};}});
+ h.management.showSettings();await settle();findTest(h.nodes.settings,'admin-tab-settings').click();await settle();const nodes=flat(h.nodes.settings);nodes.find(n=>n.name==='timeout_seconds').value='240';
+ const image=nodes.find(n=>n.name==='max_pages');flat(image.parent.parent).find(n=>n.tagName==='button'&&n.textContent==='恢复默认').click();
+ await nodes.find(n=>n.attrs['data-testid']==='settings-test-model').click();assert.deepEqual(tested,[{values:{timeout_seconds:240}}]);h.management.destroy();assert.ok(h.removed.includes('beforeunload'));
+});
+test('admin history converts user selector into a positive integer for real core',async()=>{
+ const h=harness('admin');await h.management.showHistory();const selector=flat(h.nodes.history).find(n=>n.name==='user_id');selector.value='7';
+ flat(h.nodes.history).find(n=>n.attrs['aria-label']==='历史查询条件').handlers.submit({preventDefault(){}});await settle();assert.equal(h.calls[1].user_id,7);h.management.hide();
+});

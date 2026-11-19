@@ -59,19 +59,39 @@ class Database:
         self.conn.execute('PRAGMA journal_mode=WAL')
         self.conn.execute('PRAGMA foreign_keys=ON')
         self.conn.execute('PRAGMA busy_timeout=5000')
-        self.migrate()
+        try:
+            self.migrate()
+        except BaseException:
+            self.conn.close()
+            self._closed = True
+            raise
 
     def migrate(self):
         with self.transaction():
             self.conn.execute('CREATE TABLE IF NOT EXISTS schema_version(version INTEGER NOT NULL)')
             row = self.conn.execute('SELECT MAX(version) FROM schema_version').fetchone()
             version = row[0] or 0
-            if version > 1:
+            if version > 3:
                 raise ValueError('数据库版本高于当前程序支持的版本')
             if version < 1:
                 for statement in SCHEMA:
                     self.conn.execute(statement)
                 self.conn.execute('INSERT INTO schema_version(version) VALUES (?)', (1,))
+            if version < 2:
+                self.conn.execute('CREATE TABLE favorites(user_id INTEGER NOT NULL REFERENCES users, '
+                                  'document_id INTEGER NOT NULL REFERENCES documents, created_at TEXT, '
+                                  'PRIMARY KEY(user_id,document_id))')
+                self.conn.execute('UPDATE schema_version SET version=2')
+            if version < 3:
+                self.conn.execute("""CREATE TABLE model_profiles(
+                    id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL,
+                    protocol TEXT NOT NULL CHECK(protocol IN('openai','anthropic')),
+                    base_url TEXT NOT NULL, api_key TEXT NOT NULL DEFAULT '', model TEXT NOT NULL,
+                    prompt TEXT NOT NULL, max_tokens INTEGER NOT NULL, temperature REAL,
+                    extra_headers_json TEXT NOT NULL DEFAULT '{}',
+                    extra_body_json TEXT NOT NULL DEFAULT '{}', created_at TEXT, updated_at TEXT)""")
+                self.conn.execute('ALTER TABLE pages ADD COLUMN model_label TEXT')
+                self.conn.execute('UPDATE schema_version SET version=3')
 
     @contextmanager
     def transaction(self):

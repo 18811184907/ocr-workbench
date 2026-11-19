@@ -291,7 +291,7 @@ def restore(config, archive_path, owner_name=None):
             if restored.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
                 raise ValueError('备份数据库完整性检查失败')
             versions = restored.execute('SELECT version FROM schema_version').fetchall()
-            if not versions or any(type(row[0]) is not int or row[0] != 1 for row in versions):
+            if not versions or any(type(row[0]) is not int or row[0] not in (1, 2, 3) for row in versions):
                 raise ValueError('备份数据库版本不受支持')
             if restored.execute('PRAGMA foreign_key_check').fetchone() is not None:
                 raise ValueError('备份数据库外键检查失败')
@@ -355,7 +355,8 @@ def check(config, path=None):
         if not hasattr(config, 'snapshot'):
             owned_db = Database(config.data_dir)
             config = RuntimeSettings(owned_db, config)
-        result = probe_model(config, transport=recognize)
+        config = config.snapshot()
+        result = dict(passed=True) if config.mock else probe_model(config, transport=recognize)
         reason = ('模拟模式，跳过模型连通性' if config.mock else
                   ('模型连接正常' if result['passed'] else '模型连接失败（{}）'.format(result.get('code', 'INTERNAL'))))
         results.append((result['passed'], reason))

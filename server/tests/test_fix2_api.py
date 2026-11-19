@@ -71,7 +71,7 @@ class APIRegressionTest(unittest.TestCase):
     def test_history_aggregation_is_filtered_before_grouping(self):
         statements = []
         self.app.db.conn.set_trace_callback(statements.append)
-        result = self.app.history({'q': 'sample', 'recognition': 'running'}, self.user)
+        result = self.app.history({'q': 'sample', 'recognition': 'waiting'}, self.user)
         self.assertEqual(result['total'], 1)
         aggregate = next(sql for sql in statements if 'GROUP BY' in sql)
         self.assertIn('filtered', aggregate)

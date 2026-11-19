@@ -2,12 +2,142 @@
 const a = require('node:assert/strict');
 const c = require('../core.js');
 const limits={max_file_bytes:100,max_pages:3};
-test('文件检查：大小写、空文件、大小、未知扩展名',()=>{a.equal(c.validateFile({name:'A.PNG',size:10},limits).ok,true);for(const f of [{name:'a.png',size:0},{name:'a.pdf',size:101},{name:'a.exe',size:2}])a.equal(c.validateFile(f,limits).ok,false)});
-test('文件头与伪装扩展名',()=>{a.equal(c.sniffType(Buffer.from('%PDF-1.7')),'pdf');a.equal(c.sniffType(Uint8Array.from([137,80,78,71,13,10,26,10])),'png');a.equal(c.sniffType(Buffer.from('bad')),null);a.notEqual(c.sniffType(Buffer.from('%PDF-')), 'png')});
-test('材料状态含全部失败和部分截断',()=>{a.equal(c.docRecognitionStatus([]),'待识别');a.equal(c.docRecognitionStatus([{status:'失败'}]),'失败');a.equal(c.docRecognitionStatus([{status:'完成'},{status:'可能截断'}]),'部分完成');a.equal(c.docRecognitionStatus([{status:'空结果'}]),'部分完成');a.equal(c.docRecognitionStatus([{status:'识别中'}]),'识别中');a.equal(c.docRecognitionStatus([{status:'完成'}]),'完成')});
-test('核对条件与不可变编辑',()=>{const d={reviewed:true,pages:[{status:'完成',text:'a',original:'a'}]};const n=c.applyEdit(d,0,'b');a.equal(d.pages[0].text,'a');a.equal(n.reviewed,false);a.equal(c.applyEdit(d,0,'a').reviewed,true);a.equal(c.canConfirm(d).ok,true);a.equal(c.canConfirm({pages:[]}).ok,false);a.equal(c.canConfirm({pages:[{status:'失败'}]}).ok,false);a.equal(c.canConfirm({pages:[{status:'空结果'}]}).ok,false);a.equal(c.canConfirm({supplemented:false,pages:[{status:'可能截断',text:'人工补全'}]}).ok,true)});
-test('全文与导出保留空页及BOM',()=>{const d={name:'材料',pages:[{status:'完成',text:'甲'},{status:'空结果',text:''}]};a.equal(c.buildFullText(d),'—— 第 1 页 ——\n甲\n\n—— 第 2 页 ——\n');const s=c.buildExport(d,{model:'模型',mode:'mock',now:new Date('2026-01-01Z')});a.ok(s.startsWith('\ufeff'));a.match(s,/模拟模式/);a.match(s,/未核对/);a.match(s,/空结果/);a.equal(c.buildFullText({pages:[]}), '')});
-test('缩放与重试边界',()=>{a.deepEqual(c.scaleToFit(4000,2000,2000),{width:2000,height:1000});a.deepEqual(c.scaleToFit(100,50,2000),{width:100,height:50});a.throws(()=>c.scaleToFit(0,1,2));a.equal(c.shouldAutoRetry({retryable:true},0),true);a.equal(c.shouldAutoRetry({retryable:true},1),false);a.equal(c.shouldAutoRetry({},0),false)});
-test('更多边界：文件头、取消混合状态、相同文本与非重试错误',()=>{a.equal(c.sniffType(Uint8Array.from([255,216,255,224])),'jpeg');a.equal(c.sniffType(Buffer.from('RIFF0000WEBP')),'webp');a.equal(c.sniffType(new Uint8Array()),null);a.equal(c.validateFile({name:'a.JPEG',size:100},limits).type,'jpeg');a.equal(c.validateFile({name:'a',size:1},limits).ok,false);a.equal(c.docRecognitionStatus([{status:'完成'},{status:'失败'}]),'部分完成');a.equal(c.docRecognitionStatus([{status:'完成'},{status:'排队中'}]),'排队中');a.equal(c.canConfirm({pages:[{status:'待识别'}]}).ok,false);a.equal(c.canConfirm({pages:[{status:'已取消'}]}).ok,false);const d={pages:[{text:'',original:'',status:'空结果'}]};a.equal(c.applyEdit(d,0,'').pages[0].text,'');a.throws(()=>c.applyEdit(d,2,'a'));a.equal(c.shouldAutoRetry(null,0),false);a.equal(c.shouldAutoRetry({retryable:false},0),false);a.match(c.buildExport({name:'甲',reviewed:true,pages:[]},{model:'OCR',mode:'live',now:0}),/识别来源：OCR\n核对状态：已核对/);});
-test('部分页已完成后取消剩余页，材料显示已取消',()=>{a.equal(c.docRecognitionStatus([{status:'完成'},{status:'已取消'}]),'已取消');});
-test('混有模拟页时导出仍标明模拟模式',()=>{a.match(c.buildExport({name:'甲',pages:[{status:'完成',source:{mode:'mock'},text:'演示'}]},{model:'OCR',mode:'live',now:0}),/识别来源：模拟模式/);});
+
+test('修订9 地址解析、外部判定与预设',()=>{
+ a.equal(c.modelEndpoint('https://host/v1/','openai'),'https://host/v1/chat/completions');
+ a.equal(c.modelEndpoint('https://host/chat/completions/','openai'),'https://host/chat/completions');
+ for(const base of ['https://host','https://host/v1','https://host/v1/messages'])
+  a.equal(c.modelEndpoint(base,'anthropic'),'https://host/v1/messages');
+ a.equal(c.modelEndpoint('http://host/raw/','openai',0),'http://host/raw/');
+ a.equal(c.modelEndpoint('','openai'),'');
+ for(const host of ['localhost','printer','ocr.local','ocr.internal','ocr.lan','10.1.2.3','172.16.1.2',
+  '192.168.1.2','127.0.0.1','169.254.1.2','[::1]','[fc00::1]','[fe80::1]','[::ffff:192.168.1.1]'])
+  a.equal(c.isExternalModel('http://'+host),false,host);
+ for(const host of ['example.com','8.8.8.8','100.64.0.1','[2606:4700::1111]','[::ffff:8.8.8.8]'])
+  a.equal(c.isExternalModel('https://'+host),true,host);
+ a.equal(c.isExternalModel(''),false);
+ a.equal(c.MODEL_PRESETS.length,10);
+ c.MODEL_PRESETS.forEach(p=>{
+  for(const key of ['label','protocol','base_url','model','prompt','description'])a.equal(typeof p[key],'string');
+  a.ok(['openai','anthropic'].includes(p.protocol));
+ });
+ a.equal(c.MODEL_PRESETS[0].prompt,'OCR:');
+ a.equal(c.MODEL_PRESETS[7].protocol,'anthropic');
+ a.ok(c.MODEL_PRESETS.slice(1).every(p=>p.prompt===c.DEFAULT_MODEL_PROMPT));
+});
+
+test('修订9 表单范围、JSON、请求头和内置字段校验',()=>{
+ const good={name:'测试模型',protocol:'openai',base_url:'http://localhost/v1',model:'vision',
+  prompt:'OCR:',max_tokens:'4096',temperature:'',extra_headers:'',extra_body:'{}',api_key:''};
+ a.deepEqual(c.validateModel(good),{name:'测试模型',protocol:'openai',base_url:'http://localhost/v1',
+  model:'vision',prompt:'OCR:',max_tokens:4096,temperature:null,extra_body:{}});
+ a.equal(c.validateModel({...good,api_key:'new'}).api_key,'new');
+ a.equal(c.validateModel({...good,clear_key:true}).api_key,'');
+ for(const [field,value] of [['name',''],['protocol','bad'],['base_url','ftp://host'],
+  ['base_url','http://user:secret@host'],['model',''],['prompt',''],['max_tokens','15'],
+  ['max_tokens','16.5'],['temperature','2.1'],['extra_headers','[]'],['extra_headers','{'],
+  ['extra_headers','{"Host":"x"}'],['extra_headers','{"x":"a\\nb"}'],['extra_headers','{"x":1}'],
+  ['extra_body','{"messages":[]}'],['extra_body','null']])
+  a.throws(()=>c.validateModel({...good,[field]:value}),e=>e.field===field,field+' '+value);
+ a.throws(()=>c.validateModel({...good,extra_body:JSON.stringify({x:'中'.repeat(3000)})}),e=>e.field==='extra_body');
+ a.equal(c.validateModel({...good,max_tokens:'16',temperature:'0'}).max_tokens,16);
+ a.equal(c.validateModel({...good,max_tokens:'65536',temperature:'2'}).temperature,2);
+ const builtin={id:0,base_url:'',model:'legacy',prompt:'OCR:',max_tokens:4096,locked:['model']};
+ a.deepEqual(c.validateModel({base_url:'',model:'legacy',prompt:'OCR:',max_tokens:'8192',api_key:''},builtin),
+  {max_tokens:8192});
+ a.throws(()=>c.validateModel({model:'changed'},builtin),e=>e.field==='model');
+});
+
+test('修订9 导出来源按页去重，空值回落，示例保留样张来源',()=>{
+ const d={pages:[{model_label:'甲 · vision'},{model_label:''},{model_label:'甲 · vision'},
+  {model_label:'乙 · ocr'}]};
+ a.equal(c.exportSource(d),'甲 · vision、乙 · ocr');
+ a.match(c.combinedText(d),/来源：甲 · vision、乙 · ocr/);
+ a.equal(JSON.parse(c.resultJSON(d)).source,'甲 · vision、乙 · ocr');
+ a.equal(c.exportSource({pages:[]}), '模型识别结果');
+ a.equal(c.exportSource({sample:true,pages:[]}), 'PaddleOCR-VL-1.6 识别结果');
+});
+test('v2 材料状态优先级与中文名称',()=>{
+ a.equal(typeof c.recognitionStatus,'function');
+ a.equal(c.recognitionStatus([]),'waiting');
+ a.equal(c.recognitionStatus([{status:'waiting'}]),'waiting');
+ a.equal(c.recognitionStatus([{status:'failed'},{status:'queued'}]),'running');
+ a.equal(c.recognitionStatus([{status:'done'},{status:'cancelled'}]),'needs');
+ a.equal(c.recognitionStatus([{status:'done'}]),'done');
+ a.equal(c.recognitionStatus([{status:'unknown'}]),'needs');
+ a.equal(c.recognitionName('done'),'识别完成'); a.equal(c.recognitionName('waiting'),'待识别');
+ a.equal(c.recognitionName('running'),'识别中'); a.equal(c.recognitionName('needs'),'需处理');
+ a.equal(c.recognitionName('unknown'),'需处理'); a.equal(c.statusNames.cancelled,'已取消');
+});
+test('v2 核对放行列出异常页且不接受空文稿',()=>{
+ a.deepEqual(c.reviewReadiness([{page_no:2,status:'truncated',text:'补全'},{page_no:3,status:'done',text:''}]),{allowed:false,warnings:[2],blocked:[3]});
+ a.deepEqual(c.reviewReadiness([{status:'empty',text:' '},{status:'cancelled',text:'a'}]),{allowed:false,warnings:[],blocked:[1,2]});
+ a.equal(c.reviewReadiness([]).allowed,false);
+});
+test('v2 文件必须为有限正数字节，魔数识别不接受短签名',()=>{
+ for(const size of [-1,NaN,Infinity,'10'])a.equal(c.validateFile({name:'x.png',size},limits).ok,false);
+ a.deepEqual(c.validateFile({name:'x.JPG',size:100},limits),{ok:true,type:'jpeg',reason:''});
+ a.equal(c.sniffType(new Uint8Array([255,216])),null);
+ a.equal(c.sniffType(Buffer.from('RIFF0000WEPB')),null);
+ for(const [bytes,type] of [[Buffer.from('%PDF-1.7'),'pdf'],[Uint8Array.from([137,80,78,71,13,10,26,10]),'png'],[Uint8Array.from([255,216,255]),'jpeg'],[Buffer.from('RIFF0000WEBP'),'webp']])a.equal(c.sniffType(bytes),type);
+ a.equal(c.validateFile({name:'x.exe',size:1},limits).ok,false);a.equal(c.validateFile({name:'x.pdf',size:101},limits).ok,false);a.equal(c.validateFile({name:'x.pdf',size:1},{}).ok,false);
+});
+test('v2 缩放保持比例且只缩小，受控错误替身能被测试发现',()=>{
+ const check=fn=>{a.deepEqual(fn(4000,2000,2000),{width:2000,height:1000});a.deepEqual(fn(100,50,2000),{width:100,height:50});a.deepEqual(fn(1,4000,1000),{width:1,height:1000});};
+ a.throws(()=>check(()=>({width:2000,height:2000})),a.AssertionError);check(c.scaleToFit);
+ for(const args of [[0,1,2],[1,-1,2],[NaN,1,2],[1,2,Infinity]])a.throws(()=>c.scaleToFit(...args),RangeError);
+});
+test('v2 导出保留页序模型原文和状态，阅读块不生成HTML',()=>{
+ const d={id:4,name:'测试.pdf',review_status:'pending',pages:[{page_no:3,status:'done',model_text:'原文',text:'<img onerror=x>'},{page_no:4,status:'empty',text:''}]};
+ a.match(c.combinedText(d),/第 3 页 · 识别完成\n<img onerror=x>/); a.match(c.combinedText(d),/第 4 页 · 空结果/);
+ const result=JSON.parse(c.resultJSON(d,'2026-01-01T00:00:00Z')); a.equal(result.source,'模型识别结果'); a.equal(result.document_id,4);a.equal(result.review_status,'pending');a.equal(result.exported_at,'2026-01-01T00:00:00Z');a.equal(result.pages[0].original,'原文');
+ a.ok(c.combinedText({pages:[]}));a.deepEqual(JSON.parse(c.resultJSON({id:1,pages:[]})).pages,[]);
+ a.deepEqual(c.readingBlocks('标题\n正文\n\n普通段落\n\n第一条 要求\n<script>x</script>'),[{type:'h2',text:'标题'},{type:'p',text:'正文'},{type:'p',text:'普通段落'},{type:'h3',text:'第一条 要求'},{type:'p',text:'<script>x</script>'}]);a.deepEqual(c.readingBlocks(' \n\n'),[]);
+});
+test('v2 设置只发送改动，MB转换与布尔保留，错误定位key',()=>{
+ const items=[{key:'max_file_bytes',type:'integer',value:1048576,min:1048576,max:5242880,editable:true},{key:'model',type:'string',value:'ocr',editable:true},{key:'api_key',type:'secret',value:null,editable:true},{key:'password_require_mix',type:'boolean',value:true,editable:true},{key:'timeout_seconds',type:'integer',value:10,min:10,max:1800,source:'env',editable:false}];
+ a.deepEqual(c.validateSettings(items,{max_file_bytes:'2',model:'ocr',api_key:'   ',password_require_mix:false},[]),{values:{max_file_bytes:2097152,password_require_mix:false},reset:[]});
+ a.deepEqual(c.validateSettings(items,{model:'ignored'},['model','model']),{values:{},reset:['model']});
+ for(const raw of [{max_file_bytes:'0'},{max_file_bytes:'2.2'},{timeout_seconds:'11'},{unknown:'x'},{password_require_mix:'false'}])a.throws(()=>c.validateSettings(items,raw,[]),e=>!!e.key);
+ a.throws(()=>c.validateSettings(items,{},['timeout_seconds']),e=>e.key==='timeout_seconds');
+ a.deepEqual(c.validateSettings(items,{timeout_seconds:'10'},[]),{values:{},reset:[]});
+});
+test('v2 列表参数仅发接口约定合法值',()=>{
+ a.deepEqual(c.listQuery({query:'  合同 ',favorites:true,type:'文档',status:'需处理',oldest:true}),{page:1,page_size:50,q:'合同',favorite:1,kind:'pdf',recognition:'needs',order:'asc'});
+ a.deepEqual(c.listQuery({page:-1,page_size:999,recognition:'bad',kind:'bad',order:'bad'}),{page:1,page_size:50,order:'desc'});
+ a.deepEqual(c.listQuery({mine:true,kind:'image',recognition:'waiting',page:2}),{page:2,page_size:50,mine:1,kind:'image',recognition:'waiting',order:'desc'});
+});
+test('v2 设置字符串范围与模型地址按后端限制校验，不在错误中泄露密钥',()=>{
+ const items=[{key:'api_url',type:'string',value:'',min:0,max:500},{key:'api_key',type:'string',value:null,min:1,max:16},{key:'model',type:'string',value:'ocr',min:1,max:100}];
+ for(const value of ['ftp://host','http://user:pass@host','http://host/#secret','http://bad host'])a.throws(()=>c.validateSettings(items,{api_url:value}),e=>e.key==='api_url');
+ for(const value of ['sensitive\nkey','abcdefghijklmnopq'])a.throws(()=>c.validateSettings(items,{api_key:value}),e=>e.key==='api_key'&&!e.message.includes(value));
+ a.deepEqual(c.validateSettings(items,{api_url:'https://model.local/ocr',api_key:'fake-key'}),{values:{api_url:'https://model.local/ocr',api_key:'fake-key'},reset:[]});
+});
+test('v2 轮询保留脏页文本与版本并接收干净页新值',()=>{
+ const local={id:1,pages:[{id:2,page_no:1,text:'编辑中',version:2},{id:3,page_no:2,text:'旧文',version:1}]};
+ const remote={id:1,version:5,pages:[{id:2,page_no:1,text:'服务器',status:'done',version:3},{id:3,page_no:2,text:'新文',version:2}]};
+ const merged=c.mergeDocument(local,remote,new Set([1])); a.equal(merged.version,5);a.equal(merged.pages[0].text,'编辑中');a.equal(merged.pages[0].version,2);a.equal(merged.pages[0].status,'done');a.equal(merged.pages[1].text,'新文');a.equal(remote.pages[0].text,'服务器');
+ a.deepEqual(c.mergeDocument(null,remote,[]),remote);a.deepEqual(c.mergeDocument(local,null,[]),local);
+ a.equal(c.mergeDocument(local,{id:9,pages:[]},[1]).id,9);
+});
+test('v2 改密按服务器策略校验，密码空格和确认输入保持原样',()=>{
+ a.equal(c.validatePassword('user','old12345','new12345','new12345',{}),'');
+ for(const args of [['u','','new12345','new12345',{}],['u','old12345','short1','short1',{}],['u','old12345','abcdefgh','abcdefgh',{}],['u','old12345','new12345','different',{}],['u','old12345','old12345','old12345',{}],['new12345','old12345','new12345','new12345',{}]])a.ok(c.validatePassword(...args));
+ a.equal(c.validatePassword('u','old','abcdef','abcdef',{password_min_length:6,password_require_mix:false}),'');
+});
+test('v2 导出材料头、核对空页、轮询旧版本与可操作设置提示',()=>{
+ a.deepEqual(c.reviewReadiness([{status:'done',text:' '}]),{allowed:false,warnings:[],blocked:[1]});
+ a.deepEqual(c.reviewReadiness([{status:'done',text:'已核'}]),{allowed:true,warnings:[],blocked:[]});
+ a.match(c.combinedText({name:'演示.pdf',review_status:'reviewed',pages:[{status:'done',text:'正文'}]}),/^材料：演示.pdf\n来源：模型识别结果\n识别状态：识别完成\n人工核对：已核对/);
+ const local={id:1,version:4,review_status:'pending',name:'新名称',pages:[{id:5,page_no:1,version:6,text:'已保存'}]};
+ const remote={id:1,version:3,review_status:'reviewed',name:'旧名称',pages:[{id:5,page_no:1,version:2,text:'旧文本'}]};
+ a.equal(c.mergeDocument(local,remote,[]).name,'新名称');a.equal(c.mergeDocument(local,remote,[]).pages[0].text,'已保存');
+ a.equal(c.mergeDocument(local,Object.assign({},remote,{version:5}),new Set([1])).review_status,'pending');
+ a.throws(()=>c.validateSettings([{key:'max_file_bytes',label:'文件大小上限',type:'integer',min:1048576,max:5242880,value:1048576}],{max_file_bytes:8}),e=>e.key==='max_file_bytes'&&e.message==='文件大小上限应为 1 至 5 的整数');
+});
+test('未配置模型地址时可保存其他参数，也可清空允许为空的地址',()=>{
+ const assert=require('node:assert/strict'),core=require('../core.js');
+ const items=[{key:'api_url',type:'string',min:0,max:500,value:'',editable:true},{key:'max_tokens',type:'integer',min:256,max:32768,value:4096,editable:true}];
+ assert.deepEqual(core.validateSettings(items,{api_url:'',max_tokens:'8192'},[]),{values:{max_tokens:8192},reset:[]});
+ assert.deepEqual(core.validateSettings([{...items[0],value:'http://localhost/ocr'}],{api_url:''},[]),{values:{api_url:''},reset:[]});
+});

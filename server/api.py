@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 from . import audit
 from .admin_api import AdminAPI, pagination
 from .db import Database, now
-from .documents import Documents, fail
+from .documents import ABNORMAL_STATES, KIND_SQL, RECOGNITION_SQL, Documents, fail
 from .ocr_client import ServiceError
 
 
@@ -29,12 +29,12 @@ from .runtime_settings import RuntimeSettings
 
 ROUTES = {
     'GET': (r'health', r'auth/me', r'batches/current', r'documents', r'documents/\d+', r'pages/\d+/image',
-            r'admin/users', r'admin/audit', r'admin/audit/export', r'admin/settings', r'admin/stats'),
+            r'admin/users', r'admin/audit', r'admin/audit/export', r'admin/settings', r'admin/stats', r'admin/models'),
     'POST': (r'auth/login', r'auth/logout', r'auth/password', r'batches/\d+/close', r'documents',
-             r'documents/\d+/(cancel|review|export)', r'documents/\d+/pages/\d+/(restore|retry|region)',
-             r'admin/users', r'admin/users/\d+/reset-password', r'admin/settings/test-model'),
-    'PUT': (r'documents/\d+', r'documents/\d+/order', r'documents/\d+/pages/\d+/(image|text)', r'admin/users/\d+', r'admin/settings'),
-    'DELETE': (r'documents/\d+',),
+             r'documents/\d+/(cancel|review|export|recognize)', r'documents/\d+/pages/\d+/(restore|retry|region)',
+             r'admin/users', r'admin/users/\d+/reset-password', r'admin/settings/test-model', r'admin/models', r'admin/models/test'),
+    'PUT': (r'documents/\d+', r'documents/\d+/(order|favorite)', r'documents/\d+/pages/\d+/(image|text)', r'admin/users/\d+', r'admin/settings', r'admin/models/active', r'admin/models/\d+'),
+    'DELETE': (r'documents/\d+', r'admin/models/\d+'),
 }
 
 
@@ -72,7 +72,7 @@ class Application:
             method = 'GET'
         parsed = urlsplit(path)
         parts = parsed.path.strip('/').split('/')[1:]
-        query = {k: v[-1] for k, v in parse_qs(parsed.query).items()}
+        query = {k: v[-1] for k, v in parse_qs(parsed.query, keep_blank_values=True).items()}
         if method in ('GET', 'HEAD') and parts == ['health']:
             return dict(ok=True, version=read_version(),
                         mode='mock' if self.config.mock else 'live'), None, None
@@ -87,6 +87,7 @@ class Application:
         if parts[:1] == ['auth']:
             if method == 'GET' and parts == ['auth', 'me']:
                 return dict(ok=True, user=public_user(user), settings=dict(
+                    model_label=self.config.snapshot().model_label,
                     image_retention_days=self.config.image_retention_days, session_idle_minutes=self.config.session_idle_minutes,
                     limits={k: getattr(self.config, k) for k in ('max_image_bytes', 'max_pages', 'max_file_bytes',
                         'pdf_long_edge', 'image_long_edge', 'password_min_length', 'password_require_mix')})), None, user
@@ -102,7 +103,7 @@ class Application:
         # Region model requests must run without a database transaction held.
         if method == 'POST' and len(parts) == 5 and parts[0] == 'documents' and parts[2] == 'pages' and parts[4] == 'region':
             return self.region(parts, data, user, ip), None, user
-        if method == 'POST' and parts == ['admin', 'settings', 'test-model']:
+        if method == 'POST' and parts in (['admin', 'settings', 'test-model'], ['admin', 'models', 'test']):
             return self.admin.dispatch(method, parts[1:], data, query, user, ip), None, user
         if (method == 'PUT' and len(parts) == 5 and parts[0] == 'documents'
                 and parts[2] == 'pages' and parts[4] == 'image'
@@ -185,7 +186,7 @@ class Application:
                 fail('NOT_FOUND', '尚未上传原件', 404)
             return (200, self.storage.read(page['image_path']), page['image_mime'])
         if len(parts) >= 2 and parts[0] == 'documents' and parts[1].isdigit():
-            doc = docs.get(parts[1], user, edit=method not in ('GET', 'HEAD') and parts[2:] != ['export'])
+            doc = docs.get(parts[1], user, edit=method not in ('GET', 'HEAD') and parts[2:] not in (['export'], ['favorite']))
             if len(parts) == 2:
                 if method == 'GET':
                     self.audit_view(doc, user, ip, token)
@@ -199,6 +200,22 @@ class Application:
                     return dict(ok=True)
             if len(parts) == 3:
                 action = parts[2]
+                if method == 'PUT' and action == 'favorite':
+                    favorite = data.get('favorite')
+                    if type(favorite) is not bool:
+                        fail()
+                    if favorite:
+                        self.db.execute('INSERT OR IGNORE INTO favorites(user_id,document_id,created_at) VALUES(?,?,?)',
+                                        (user['id'], doc['id'], now()))
+                    else:
+                        self.db.execute('DELETE FROM favorites WHERE user_id=? AND document_id=?', (user['id'], doc['id']))
+                    docs.event('favorite', doc, user, ip, detail={'favorite': favorite})
+                    return dict(ok=True, favorite=favorite)
+                if method == 'POST' and action == 'recognize':
+                    with operation_guard(self.config.data_dir) as acquired:
+                        if not acquired:
+                            raise ServiceError('BUSY', '系统维护中，请稍后重试', 429, True)
+                        return self.recognize_document(doc, data, user, ip)
                 if method == 'PUT' and action == 'order':
                     return dict(ok=True, document=docs.reorder(doc, data, user, ip))
                 if method == 'POST' and action == 'cancel':
@@ -286,14 +303,17 @@ class Application:
 
     def retry_page(self, doc, page, user, ip):
         docs = self.documents
-        if page['status'] not in ('failed', 'truncated', 'empty', 'cancelled'):
+        if page['status'] not in ABNORMAL_STATES + ('done',):
             fail('CONFLICT', '当前页状态不能重试', 409)
+        if page['status'] == 'done' and (page['text'] or '') != (page['model_text'] or ''):
+            fail('MANUAL_EDIT', '本页含人工修改，请先恢复模型原文或导出后再重新识别', 409)
         if not page['image_path'] and not page['image_purged_at']:
             # 契约修订 2：未上传就被取消的页，重试后回到待上传，由前端重新上传图片。
             self.db.execute("UPDATE pages SET status='waiting',error_code=NULL,error_message=NULL,version=version+1,updated_at=? WHERE id=?", (now(), page['id']))
+            docs.reset_review(doc, user, ip)
             docs.event('retry', doc, user, ip, page)
             return dict(ok=True, page=docs.page_detail(docs.page(doc, page['page_no'])))
-        if not page['image_path']:
+        if page['image_purged_at'] or not page['image_path']:
             fail('IMAGE_PURGED', '原件不可用，请重新上传', 410)
         self.db.execute("UPDATE pages SET status='queued',error_code=NULL,error_message=NULL,version=version+1,updated_at=? WHERE id=?", (now(), page['id']))
         docs.reset_review(doc, user, ip)
@@ -301,14 +321,56 @@ class Application:
         self.worker.enqueue(page['id'])
         return dict(ok=True, page=docs.page_detail(docs.page(doc, page['page_no'])))
 
+    def recognize_document(self, doc, data, user, ip):
+        scope = data.get('scope')
+        if scope not in ('all', 'abnormal'):
+            fail()
+        pages = self.db.query('SELECT * FROM pages WHERE document_id=? ORDER BY page_no', (doc['id'],))
+        targets = pages if scope == 'all' else [p for p in pages if p['status'] in ABNORMAL_STATES]
+        edited = [p['page_no'] for p in targets if (p['text'] or '') != (p['model_text'] or '')]
+        if edited:
+            raise ServiceError('MANUAL_EDIT', '目标页含人工修改，请先恢复模型原文或导出后再重新识别',
+                               409, details={'pages': edited})
+        if any(p['status'] in ('queued', 'recognizing') for p in pages):
+            fail('BUSY_DOCUMENT', '材料正在识别，请稍后重试', 409)
+        if not targets:
+            fail('BAD_REQUEST', '没有可重新识别的页', 400)
+        if any(p['image_purged_at'] for p in targets):
+            fail('IMAGE_PURGED', '原件已清理，请重新上传', 410)
+        if any(not p['image_path'] for p in targets):
+            fail('BAD_REQUEST', '目标页尚未上传原件，请先上传', 400)
+        # All validation precedes changes; dispatch holds the transaction and DB lock.
+        stamp = now()
+        for page in targets:
+            self.db.execute("UPDATE pages SET status='queued',error_code=NULL,error_message=NULL,"
+                            'version=version+1,updated_at=? WHERE id=?', (stamp, page['id']))
+        self.documents.reset_review(doc, user, ip)
+        self.documents.event('recognize_request', doc, user, ip,
+                             detail={'scope': scope, 'pages': [p['page_no'] for p in targets]})
+        result = dict(ok=True, document=self.documents.summary(self.documents.get(doc['id'], user), user, True))
+        for page in targets:
+            self.worker.enqueue(page['id'])
+        return result
+
     def history(self, query, user):
+        allowed = {'mine': ('1',), 'favorite': ('1',), 'kind': ('pdf', 'image'),
+                   'order': ('asc', 'desc'), 'recognition': ('waiting', 'running', 'needs', 'done')}
+        for key, values in allowed.items():
+            if key in query and query[key] not in values:
+                fail()
         clauses, params = ['d.deleted_at IS NULL'], []
-        if user['role'] != 'admin':
+        if user['role'] != 'admin' or query.get('mine') == '1':
             clauses.append('d.user_id=?')
             params.append(user['id'])
-        elif query.get('user_id'):
+        if user['role'] == 'admin' and query.get('user_id'):
             clauses.append('d.user_id=?')
             params.append(query['user_id'])
+        if query.get('favorite') == '1':
+            clauses.append('EXISTS(SELECT 1 FROM favorites fav WHERE fav.document_id=d.id AND fav.user_id=?)')
+            params.append(user['id'])
+        if query.get('kind'):
+            clauses.append(KIND_SQL + '=?')
+            params.append(query['kind'])
         for key in ('category', 'review_status'):
             if query.get(key):
                 clauses.append('d.' + key + '=?')
@@ -322,21 +384,19 @@ class Application:
                 clauses.append('substr(d.created_at,1,10)' + op + '?')
                 params.append(query[key][:10])
         prefix = 'WITH filtered AS (SELECT d.id FROM documents d WHERE ' + ' AND '.join(clauses) + ') '
-        aggregate = ("SELECT document_id,CASE WHEN SUM(status IN ('waiting','queued','recognizing'))>0 THEN 'running' "
-                     "WHEN SUM(status IN ('failed','truncated','empty','cancelled'))>0 THEN 'needs' ELSE 'done' END recognition "
+        aggregate = ("SELECT document_id," + RECOGNITION_SQL + " recognition "
                      "FROM pages WHERE document_id IN (SELECT id FROM filtered) GROUP BY document_id")
         clauses = []
         if query.get('recognition'):
-            if query['recognition'] not in ('done', 'needs', 'running'):
-                fail()
-            clauses.append("COALESCE(p.recognition,'done')=?")
+            clauses.append("COALESCE(p.recognition,'waiting')=?")
             params.append(query['recognition'])
         source = ' FROM documents d JOIN filtered f ON f.id=d.id LEFT JOIN (' + aggregate + ') p ON p.document_id=d.id'
         if clauses:
             source += ' WHERE ' + ' AND '.join(clauses)
         total = self.db.one(prefix + 'SELECT COUNT(*) n' + source, params)['n']
         page, size = pagination(query)
-        rows = self.db.query(prefix + 'SELECT d.id' + source + ' ORDER BY d.created_at DESC,d.id DESC LIMIT ? OFFSET ?',
+        order = query.get('order', 'desc').upper()
+        rows = self.db.query(prefix + 'SELECT d.id' + source + ' ORDER BY d.created_at ' + order + ',d.id ' + order + ' LIMIT ? OFFSET ?',
                              params + [size, (page - 1) * size])
         items = [self.documents.summary(self.documents.get(r['id'], user), user) for r in rows]
         return dict(ok=True, items=items, total=total, page=page, page_size=size)

@@ -1,26 +1,528 @@
-(function(root){
-'use strict';
-function validateFile(file,limits){const ext=(file.name.split('.').pop()||'').toLowerCase();if(!['png','jpg','jpeg','webp','pdf'].includes(ext))return {ok:false,reason:'不支持的文件格式'};if(!file.size)return {ok:false,reason:'文件为空'};if(file.size>limits.max_file_bytes)return {ok:false,reason:'文件大小超过服务限制'};return {ok:true,type:ext==='jpg'?'jpeg':ext};}
-function sniffType(b){const s=String.fromCharCode.apply(null,Array.from(b.slice(0,12)));if(s.startsWith('%PDF-'))return 'pdf';if([137,80,78,71,13,10,26,10].every((v,i)=>b[i]===v))return 'png';if(b[0]===255&&b[1]===216&&b[2]===255)return 'jpeg';if(s.slice(0,4)==='RIFF'&&s.slice(8,12)==='WEBP')return 'webp';return null;}
-function docRecognitionStatus(pages){const s=pages.map(p=>p.status);if(!s.length)return '待识别';if(s.includes('识别中'))return '识别中';if(s.includes('排队中'))return '排队中';if(s.includes('已取消'))return '已取消';if(s.includes('待识别'))return '待识别';if(s.every(x=>x==='失败'))return '失败';if(s.every(x=>x==='完成'))return '完成';return '部分完成';}
-function canConfirm(doc){if(!doc.pages.length)return {ok:false,reason:'没有可核对的页面'};if(doc.pages.some(p=>!['完成','空结果','可能截断'].includes(p.status)))return {ok:false,reason:'仍有失败、取消或未识别页面，请先重试'};if(doc.pages.some(p=>['空结果','可能截断'].includes(p.status)&&!String(p.text||'').trim()))return {ok:false,reason:'请人工补全空结果或截断页，并勾选确认'};return {ok:true,reason:''};}
-function applyEdit(doc,pageIndex,text){if(!doc.pages[pageIndex])throw new RangeError('页码无效');if(doc.pages[pageIndex].text===text)return {...doc,pages:doc.pages.slice()};return {...doc,reviewed:false,exported:false,supplemented:false,pages:doc.pages.map((p,i)=>i===pageIndex?{...p,text}:p)};}
-function buildFullText(doc){return doc.pages.map((p,i)=>'—— 第 '+(i+1)+' 页 ——\n'+(p.text||'')).join('\n\n');}
-function buildExport(doc,options){return '\ufeff材料名称：'+doc.name+'\n导出时间：'+new Date(options.now).toISOString()+'\n识别来源：'+((options.mode==='mock'||doc.pages.some(p=>p.source&&p.source.mode==='mock'))?'模拟模式':options.model||'未知模型')+'\n核对状态：'+(doc.reviewed?'已核对':'未核对')+'\n各页状态：'+doc.pages.map((p,i)=>(i+1)+'：'+p.status).join('；')+'\n\n'+buildFullText(doc);}
-function scaleToFit(w,h,maxSide){if(![w,h,maxSide].every(x=>Number.isFinite(x)&&x>0))throw new RangeError('尺寸无效');const r=Math.min(1,maxSide/Math.max(w,h));return {width:Math.max(1,Math.round(w*r)),height:Math.max(1,Math.round(h*r))};}
-function shouldAutoRetry(error,attempt){return !!(error&&error.retryable===true&&attempt===0);}
+(function(root) {
+  'use strict';
 
+  const DEFAULT_MODEL_PROMPT = '识别图片中的全部文字，按原有阅读顺序和段落输出纯文本；表格用 Markdown 表格；不要添加任何解释。';
+  const MODEL_PRESETS = Object.freeze([
+    ['行内 PaddleOCR-VL（vLLM 部署）', 'openai', '', 'PaddleOCR-VL-1.6',
+      '填内网地址，如 http://10.x.x.x:8000/v1', 'OCR:'],
+    ['阿里云百炼（通义千问 VL）', 'openai', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-vl-ocr-latest'],
+    ['智谱开放平台', 'openai', 'https://open.bigmodel.cn/api/paas/v4', 'glm-4v-flash'],
+    ['硅基流动', 'openai', 'https://api.siliconflow.cn/v1', 'Qwen/Qwen2.5-VL-72B-Instruct'],
+    ['火山方舟（豆包）', 'openai', 'https://ark.cn-beijing.volces.com/api/v3', '', '填推理接入点 ID'],
+    ['OpenAI', 'openai', 'https://api.openai.com/v1', 'gpt-4o-mini'],
+    ['Google Gemini（OpenAI 兼容）', 'openai', 'https://generativelanguage.googleapis.com/v1beta/openai', 'gemini-2.5-flash'],
+    ['Anthropic Claude', 'anthropic', 'https://api.anthropic.com', 'claude-haiku-5-5'],
+    ['Ollama 本机', 'openai', 'http://127.0.0.1:11434/v1', 'qwen2.5vl:7b', '无需密钥'],
+    ['自定义 OpenAI 兼容接口', 'openai', '', '']
+  ].map(p => Object.freeze({
+    label: p[0], protocol: p[1], base_url: p[2], model: p[3],
+    description: p[4] || '', prompt: p[5] || DEFAULT_MODEL_PROMPT
+  })));
 
-function checkIdCard(id){id=String(id).toUpperCase();if(!/^\d{17}[\dX]$/.test(id))return {valid:false,reason:'证件号码格式错误'};const y=+id.slice(6,10),m=+id.slice(10,12),d=+id.slice(12,14),date=new Date(y,m-1,d);if(y<1800||date.getFullYear()!==y||date.getMonth()!==m-1||date.getDate()!==d)return {valid:false,reason:'出生日期非法'};const w=[7,9,10,5,8,4,2,1,6,3,7,9,10,5,8,4,2];const valid='10X98765432'[w.reduce((n,x,i)=>n+x*Number(id[i]),0)%11]===id[17];return {valid,reason:valid?'':'身份证校验位错误'};}
-function parseChineseAmount(s){s=String(s).replace(/人民币|[整正]/g,'');if(!s||!/^[零壹贰叁肆伍陆柒捌玖拾佰仟万亿元角分]+$/.test(s))return null;const digits='零壹贰叁肆伍陆柒捌玖',units={拾:10,佰:100,仟:1000};function integer(t){let total=0,section=0,n=0;for(const c of t){if(digits.includes(c))n=digits.indexOf(c);else if(units[c]){section+=(n||1)*units[c];n=0;}else if(c==='万'){total+=(section+n)*10000;section=0;n=0;}else if(c==='亿'){total=(total+section+n)*100000000;section=0;n=0;}else return NaN;}return total+section+n;}const parts=s.split('元');if(parts.length>2)return null;let value=parts.length===2?integer(parts[0]):/[角分]/.test(s)?0:integer(s);const tail=parts.length===2?parts[1]:/[角分]/.test(s)?s:'';if(tail&&!/^(?:[零壹贰叁肆伍陆柒捌玖]角)?(?:零?[壹贰叁肆伍陆柒捌玖]分)?$/.test(tail))return null;for(const m of tail.matchAll(/([零壹贰叁肆伍陆柒捌玖])([角分])/g))value+=digits.indexOf(m[1])*(m[2]==='角'?.1:.01);return Number.isFinite(value)?Math.round(value*100)/100:null;}
-function checkAmountPairs(text){const upper=[...text.matchAll(/大写金额\s*[:：]?\s*(?:人民币\s*)?([零壹贰叁肆伍陆柒捌玖拾佰仟万亿元角分整正]+)/g)],lower=[...text.matchAll(/(?:小写金额|转账金额|交易金额|(?<![大写])金额)\s*[:：]?\s*(?:人民币|[¥￥])?\s*([\d,]+(?:\.\d{1,2})?)/g)];if(!upper.length||upper.length!==lower.length)return [];return upper.flatMap((m,i)=>{const v=parseChineseAmount(m[1]),n=Number(lower[i][1].replace(/,/g,''));return v!==null&&Math.abs(v-n)>.005?[{type:'amount',start:m.index,end:m.index+m[0].length,value:m[0],warning:'金额大写与小写不一致，请对照原件确认'}]:[];});}
-function findHints(text){const out=[];function add(re,type){for(const m of text.matchAll(re)){const start=m.index,end=start+m[0].length;if(out.some(h=>start<h.end&&end>h.start))continue;const h={type,start,end,value:m[0]};if(type==='idcard'){const c=checkIdCard(m[0]);if(!c.valid)h.warning=c.reason+'，请对照原件确认';}out.push(h);}}add(/(?<!\d)\d{17}[\dXx](?!\d)/g,'idcard');add(/\d{4}(?:年\d{1,2}月\d{1,2}日|([-./])\d{1,2}\1\d{1,2})/g,'date');add(/(?<!\d)(?:\d[ ]?){11,24}\d(?!\d)/g,'account');add(/(?:[¥￥]|人民币)\s*\d[\d,]*(?:\.\d{1,2})?|(?<![\d.])(?:\d{1,3}(?:,\d{3})+(?:\.\d{2})?|\d+\.\d{2})(?!\d)/g,'amount');return out.concat(checkAmountPairs(text)).sort((a,b)=>a.start-b.start);}
-function mergeAsPages(files){const images=files.filter(f=>! /\.pdf$/i.test(f.name));const result=images.length?[{name:images[0].name,files:images}]:[];return result.concat(files.filter(f=>/\.pdf$/i.test(f.name)).map(f=>({name:f.name,files:[f]})));}
-function reorderPages(doc,from,to){if(!Number.isInteger(from)||!Number.isInteger(to)||from<0||to<0||from>=doc.pages.length||to>=doc.pages.length)throw new RangeError('页码无效');const pages=doc.pages.slice();pages.splice(to,0,pages.splice(from,1)[0]);return {...doc,pages,reviewed:false,exported:false};}
-function group(d){return d.reviewed?'reviewed':d.pages.some(p=>['失败','已取消','空结果','可能截断'].includes(p.status))?'needs':'pending';}
-function queueGroups(docs){const needs=docs.filter(d=>group(d)==='needs'),pending=docs.filter(d=>group(d)==='pending'),reviewed=docs.filter(d=>group(d)==='reviewed');return {needs,pending,reviewed,todo:[...needs,...pending,...reviewed],all:docs.slice()};}
-function nextPending(docs,currentId){const i=docs.findIndex(d=>d.id===currentId);return [...docs.slice(i+1),...docs.slice(0,Math.max(i,0))].find(d=>!d.reviewed&&group(d)==='pending'&&canConfirm(d).ok)||null;}
-function sessionSummary(docs){const g=queueGroups(docs);return {total:docs.length,needs:g.needs.length,pending:g.pending.length,reviewed:g.reviewed.length};}
-function exportFileName(doc){const clean=s=>String(s).replace(/[<>:"/\\|?*\x00-\x1f]/g,'_');return (doc.category&&doc.category!=='未分类'?clean(doc.category)+'_':'')+clean(doc.name.replace(/\.[^.]+$/,''))+'_全文.txt';}
-const api={findHints,checkIdCard,parseChineseAmount,checkAmountPairs,mergeAsPages,reorderPages,queueGroups,nextPending,sessionSummary,exportFileName,validateFile,sniffType,docRecognitionStatus,canConfirm,applyEdit,buildFullText,buildExport,scaleToFit,shouldAutoRetry};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.OCRCore=api;
-})(typeof window==='undefined'?globalThis:window);
+  function modelEndpoint(base, protocol, id) {
+    if(id === 0)
+      return String(base || '');
+    const value = String(base || '').replace(/\/+$/, '');
+    if(!value)
+      return '';
+    if(protocol !== 'anthropic')
+      return value.endsWith('/chat/completions') ? value : value + '/chat/completions';
+    if(value.endsWith('/messages'))
+      return value;
+    return value + (value.endsWith('/v1') ? '/messages' : '/v1/messages');
+  }
+
+  function isPrivateIPv4(host) {
+    const a = host.split('.').map(Number), n = a[0] * 16777216 + a[1] * 65536 + a[2] * 256 + a[3];
+    // 与便携 Python 3.8 ipaddress 的 private/loopback/link-local 范围一致。
+    const ranges = [[0, 8], [0x0a000000, 8], [0x7f000000, 8], [0xa9fe0000, 16], [0xac100000, 12],
+      [0xc0000000, 29], [0xc00000aa, 31], [0xc0000200, 24], [0xc0a80000, 16], [0xc6120000, 15],
+      [0xc6336400, 24], [0xcb007100, 24], [0xf0000000, 4]];
+    return ranges.some(r => Math.floor(n / Math.pow(2, 32 - r[1])) === Math.floor(r[0] / Math.pow(2, 32 - r[1])));
+  }
+
+  function isExternalModel(address) {
+    let host;
+    try {
+      host = new URL(address).hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    }
+    catch(error) {
+      return false;
+    }
+    if(host.includes(':')) {
+      // URL 已将 IPv4 映射地址规范成十六进制；还原后沿用 IPv4 的判定。
+      const parts = host.split('::'), left = parts[0] ? parts[0].split(':') : [];
+      const right = parts[1] ? parts[1].split(':') : [];
+      const words = parts.length === 1 ? left : left.concat(Array(8 - left.length - right.length).fill('0'), right);
+      const nums = words.map(w => parseInt(w, 16));
+      if(nums.slice(0, 5).every(n => n === 0) && nums[5] === 65535) {
+        return !isPrivateIPv4([nums[6] >> 8, nums[6] & 255, nums[7] >> 8, nums[7] & 255].join('.'));
+      }
+      const zero = nums.slice(0, 7).every(n => n === 0);
+      const first = nums[0], second = nums[1];
+      return !((zero && nums[7] <= 1) || (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80 ||
+        (first === 0x2001 && second <= 0x1ff) || (first === 0x2001 && second === 0xdb8) ||
+        (first === 0x100 && nums.slice(1, 4).every(n => n === 0)));
+    }
+    if(/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+      return !isPrivateIPv4(host);
+    }
+    return !(host === 'localhost' || !host.includes('.') || /\.(local|internal|lan)$/.test(host));
+  }
+
+  function validateModel(raw, existing) {
+    const values = {}, builtin = existing && existing.id === 0;
+    const allowed = builtin ? ['base_url', 'api_key', 'model', 'prompt', 'max_tokens'] :
+      ['name', 'protocol', 'base_url', 'api_key', 'model', 'prompt', 'max_tokens', 'temperature', 'extra_headers', 'extra_body'];
+    function fail(field, message) {
+      throw Object.assign(new Error(message), {field});
+    }
+    allowed.forEach(field => {
+      if(raw[field] === undefined)
+        return;
+      let value = raw[field];
+      if(field === 'api_key') {
+        // 编辑时空输入不发送；显式清除才发空串。测试接口另有沿用密钥语义。
+        if(!raw.clear_key && value === '')
+          return;
+        value = raw.clear_key ? '' : value;
+      }
+      else if(['extra_headers', 'extra_body'].includes(field)) {
+        if(field === 'extra_headers' && value === '')
+          return;
+        try {
+          value = typeof value === 'string' ? JSON.parse(value || '{}') : value;
+        }
+        catch(error) {
+          fail(field, '请输入有效的 JSON 对象');
+        }
+        if(!value || Array.isArray(value) || typeof value !== 'object')
+          fail(field, '请输入 JSON 对象');
+        if(field === 'extra_headers') {
+          if(Object.keys(value).length > 20)
+            fail(field, '附加请求头最多 20 项');
+          Object.keys(value).forEach(key => {
+            if(!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(key) ||
+              /^(host|content-length|transfer-encoding|connection)$/i.test(key) ||
+              typeof value[key] !== 'string' || value[key].length > 4096 || /[\x00-\x1f\x7f]/.test(value[key]))
+              fail(field, '请求头名称或值无效，不能包含连接控制头');
+          });
+        }
+        else if(Object.prototype.hasOwnProperty.call(value, 'messages') ||
+          new TextEncoder().encode(JSON.stringify(value)).length > 8192)
+          fail(field, '附加请求体不能含 messages，且不得超过 8 KB');
+      }
+      else if(field === 'max_tokens' || field === 'temperature') {
+        value = field === 'temperature' && (value === null || String(value).trim() === '') ? null : Number(value);
+        if(field === 'max_tokens' ? !Number.isInteger(value) || value < 16 || value > 65536 :
+          value !== null && (!Number.isFinite(value) || value < 0 || value > 2))
+          fail(field, field === 'max_tokens' ? '输出上限应为 16 至 65536 的整数' : '温度应为 0 至 2，或留空');
+      }
+      else {
+        if(typeof value !== 'string')
+          fail(field, '请输入文字');
+        value = value.trim();
+        const maximum = {name: 50, base_url: 500, model: 100, prompt: 2000}[field];
+        if(maximum && ((!value && !(builtin && field === 'base_url')) || value.length > maximum))
+          fail(field, '该项不能为空，且最长 ' + maximum + ' 字');
+        if(field === 'protocol' && !['openai', 'anthropic'].includes(value))
+          fail(field, '请选择支持的协议');
+        if(field === 'base_url' && value) {
+          try {
+            const url = new URL(value);
+            if(!['http:', 'https:'].includes(url.protocol) || !url.hostname || url.username || url.password)
+              fail(field, '接口地址仅支持 HTTP/HTTPS，不能含用户名密码');
+          }
+          catch(error) {
+            fail(field, '接口地址仅支持 HTTP/HTTPS，不能含用户名密码');
+          }
+        }
+      }
+      if(existing && value === existing[field])
+        return;
+      const locked = existing && existing.locked || [];
+      if(locked.includes(field) || (field === 'base_url' && locked.includes('api_url')))
+        fail(field, '该项由环境变量锁定（只读）');
+      values[field] = value;
+    });
+    return values;
+  }
+
+  function exportSource(doc) {
+    if(doc.sample)
+      return MODEL_PRESETS[0].model + ' 识别结果';
+    const labels = (doc.pages || []).map(p => String(p.model_label || '').trim()).filter(Boolean);
+    return Array.from(new Set(labels)).join('、') || '模型识别结果';
+  }
+
+  function validateFile(file, limits) {
+    const match = /\.([^.]+)$/.exec(String(file && file.name || ''));
+    const ext = match ? match[1].toLowerCase() : '';
+    const type = ext === 'jpg' ? 'jpeg' : ext;
+    if(!['png', 'jpeg', 'webp', 'pdf'].includes(type))
+      return {
+        ok: false,
+        type: null,
+        reason: '仅支持 PDF、PNG、JPG、WebP 文件'
+      };
+    if(!Number.isFinite(file.size) || file.size <= 0)
+      return {
+        ok: false,
+        type,
+        reason: '文件为空或大小无效'
+      };
+    const maximum = limits && limits.max_file_bytes;
+    if(!Number.isFinite(maximum) || maximum <= 0)
+      return {
+        ok: false,
+        type,
+        reason: '服务文件大小限制无效，请刷新重试'
+      };
+    if(file.size > maximum)
+      return {
+        ok: false,
+        type,
+        reason: '文件大小超过服务限制'
+      };
+    return {
+      ok: true,
+      type,
+      reason: ''
+    };
+  }
+
+  function sniffType(b) {
+    const s = String.fromCharCode.apply(null, Array.from(b.slice(0, 12)));
+    if(s.startsWith('%PDF-'))
+      return 'pdf';
+    if([137, 80, 78, 71, 13, 10, 26, 10].every((v, i) => b[i] === v))
+      return 'png';
+    if(b[0] === 255 && b[1] === 216 && b[2] === 255)
+      return 'jpeg';
+    if(s.slice(0, 4) === 'RIFF' && s.slice(8, 12) === 'WEBP')
+      return 'webp';
+    return null;
+  }
+
+  function scaleToFit(w, h, maxSide) {
+    if(![w, h, maxSide].every(x => Number.isFinite(x) && x > 0))
+      throw new RangeError('尺寸无效');
+    const r = Math.min(1, maxSide / Math.max(w, h));
+    return {
+      width: Math.max(1, Math.round(w * r)),
+      height: Math.max(1, Math.round(h * r))
+    };
+  }
+  const statusNames = {
+    waiting: '待识别',
+    queued: '排队中',
+    recognizing: '识别中',
+    done: '识别完成',
+    empty: '空结果',
+
+    truncated: '可能截断',
+    failed: '识别失败',
+    cancelled: '已取消'
+  };
+
+  function recognitionStatus(pages) {
+    if(!pages.length || pages.every(p => p.status === 'waiting'))
+      return 'waiting';
+    if(pages.some(p => ['waiting', 'queued', 'recognizing'].includes(p.status)))
+      return 'running';
+    return pages.every(p => p.status === 'done') ? 'done' : 'needs';
+  }
+
+  function recognitionName(value) {
+    return {
+      waiting: '待识别',
+      running: '识别中',
+      needs: '需处理',
+      done: '识别完成'
+    }[value] || '需处理';
+  }
+
+  function reviewReadiness(pages) {
+    const warnings = [], blocked = [];
+    pages.forEach((p, index) => {
+      const n = p.page_no || index + 1;
+      if(['empty', 'truncated'].includes(p.status) && String(p.text || '').trim())
+        warnings.push(n);
+      else if(p.status !== 'done' || !String(p.text || '').trim())
+        blocked.push(n);
+    });
+    return {
+      allowed: pages.length > 0 && !blocked.length,
+      warnings,
+      blocked
+    };
+  }
+
+  function combinedText(doc) {
+    const pages = doc.pages || [];
+    const header = '材料：' + String(doc.name || '') + '\n来源：' + exportSource(doc) + '\n识别状态：' +
+      recognitionName(recognitionStatus(pages)) + '\n人工核对：' + (doc
+        .review_status === 'reviewed' ?
+        '已核对' : '未核对');
+    return header + '\n\n' + pages.map((p, index) => '第 ' + (p.page_no || index + 1) +
+      ' 页 · ' + (statusNames[p.status] || '未知状态') + '\n' + String(p.text || '')).join('\n\n');
+  }
+
+  function resultJSON(doc, exportedAt) {
+    return JSON.stringify({
+      filename: doc.name,
+      source: exportSource(doc),
+      document_id: doc.id,
+
+      exported_at: exportedAt === undefined ? new Date().toISOString() : exportedAt,
+
+      reviewed: doc.review_status === 'reviewed',
+      review_status: doc.review_status ||
+        'pending',
+      pages: (doc.pages || []).map((p, index) => ({
+        page: p.page_no || index + 1,
+        status: p.status,
+        original: p.model_text || '',
+
+        text: p.text || ''
+      }))
+    }, null, 2);
+  }
+  // These objects contain text only; callers create the fixed element types and use textContent.
+
+  function readingBlocks(text) {
+    const output = [];
+    String(text || '').split(/\n\s*\n/).filter(block => block.trim()).forEach((block,
+      index) => {
+      const lines = block.split('\n');
+      if(index === 0 || /^(第[一二三四五六七八九十]+条|[一二三四五六七八九十]+、)/.test(lines[0])) {
+        output.push({
+          type: index === 0 ? 'h2' : 'h3',
+          text: lines.shift()
+        });
+      }
+      if(lines.length)
+        output.push({
+          type: 'p',
+          text: lines.join('\n')
+        });
+    });
+    return output;
+  }
+
+  function validateSettings(items, raw, reset) {
+    const values = {}, resets = Array.from(new Set(reset || [])), byKey = new Map(items.map(
+      item => [item.key, item]));
+
+    function fail(key, message) {
+      const error = new Error(message);
+      error.key = key;
+      throw error;
+    }
+
+    function itemFor(key) {
+      const item = byKey.get(key);
+      if(!item)
+        fail(key, '未知设置项');
+      return item;
+    }
+
+    function writable(item) {
+      if(item.source === 'env' || item.editable === false)
+        fail(item.key, '该项由环境变量或服务配置锁定');
+    }
+    resets.forEach(key => writable(itemFor(key)));
+    Object.keys(raw || {}).forEach(key => {
+      const item = itemFor(key);
+      if(resets.includes(key))
+        return;
+      let value = raw[key];
+      if(key === 'api_key' && typeof value === 'string' && !value.trim())
+        return;
+      const bytes = key === 'max_image_bytes' || key === 'max_file_bytes';
+      if(item.type === 'bool' || item.type === 'boolean') {
+        if(typeof value !== 'boolean')
+          fail(key, '请输入有效的开关值');
+      }
+      else if(bytes || ['int', 'integer', 'number'].includes(item.type)) {
+        const unit = bytes ? 1048576 : 1;
+        const message = (item.label || key) + '应为 ' + (item.min / unit) + ' 至 ' + (item
+          .max / unit) + ' 的整数';
+        if((typeof value !== 'number' && typeof value !== 'string') || String(value)
+          .trim() === '')
+          fail(key, message);
+        value = Number(value);
+        if(!Number.isInteger(value))
+          fail(key, message);
+        if(bytes)
+          value *= 1024 * 1024;
+        if(!Number.isSafeInteger(value) || (item.min !== undefined && value < item
+          .min) || (item.max !== undefined && value > item.max))
+          fail(key, message);
+      }
+      else {
+        if(typeof value !== 'string')
+          fail(key, '请输入文字');
+        if(key !== 'api_key')
+          value = value.trim();
+        if((item.min !== undefined && value.length < item.min) || (item
+          .max !== undefined && value.length > item.max))
+          fail(key, '文字长度超出允许范围');
+        if(key === 'api_key' && /[\x00-\x1f\x7f]/.test(value))
+          fail(key, '密钥包含无效字符');
+        const maximum = {
+          api_url: 500,
+          model: 100,
+          prompt: 500
+        }[key];
+        if(maximum && ((!value && !(key === 'api_url' && item.min === 0)) || value
+          .length > maximum))
+          fail(key, '文字长度超出允许范围');
+        if(key === 'api_url' && value) {
+          try {
+            const url = new URL(value);
+            if(!['http:', 'https:'].includes(url.protocol) || !url.hostname || url
+              .username || url.password || url.hash || /[\s\x00-\x1f]/.test(value))
+              fail(key, '模型地址仅支持 HTTP 或 HTTPS');
+          }
+          catch(error) {
+            fail(key, '模型地址仅支持 HTTP 或 HTTPS');
+          }
+        }
+      }
+      if(value === item.value)
+        return;
+      writable(item);
+      values[key] = value;
+    });
+    return {
+      values,
+      reset: resets
+    };
+  }
+
+  function listQuery(options) {
+    const o = options || {}, result = {
+      page: Number.isInteger(o.page) && o.page > 0 ? o.page : 1,
+      page_size: 50
+    };
+    const q = String(o.q || o.query || '').trim();
+    if(q)
+      result.q = q;
+    if(o.mine === true || o.mine === 1 || o.mine === '1')
+      result.mine = 1;
+    if(o.favorites || o.favorite === true || o.favorite === 1 || o.favorite === '1')
+      result.favorite = 1;
+    const kind = o.kind || {
+      '文档': 'pdf',
+      '图片': 'image'
+    }[o.type];
+    if(['pdf', 'image'].includes(kind))
+      result.kind = kind;
+    const state = o.recognition || {
+      '待识别': 'waiting',
+      '待解析': 'waiting',
+      '识别中': 'running',
+      '解析中': 'running',
+      '需处理': 'needs',
+      '解析失败': 'needs',
+      '识别完成': 'done',
+      '解析完成': 'done'
+    }[o.status];
+    if(['waiting', 'running', 'needs', 'done'].includes(state))
+      result.recognition = state;
+    result.order = o.order === 'asc' || o.oldest || o.sort === '时间从旧到新' ? 'asc' : 'desc';
+    if(['pending', 'reviewed'].includes(o.review_status))
+      result.review_status = o.review_status;
+    if(o.category && o.category !== '全部')
+      result.category = String(o.category);
+    ['from', 'to'].forEach(key => {
+      if(/^\d{4}-\d{2}-\d{2}$/.test(o[key] || ''))
+        result[key] = o[key];
+    });
+    if(Number.isInteger(o.user_id) && o.user_id > 0)
+      result.user_id = o.user_id;
+    return result;
+  }
+
+  function mergeDocument(local, remote, dirtyPages) {
+    if(!remote)
+      return local;
+    if(!local || local.id !== remote.id)
+      return remote;
+
+    function dirty(n) {
+      return dirtyPages instanceof Set ? dirtyPages.has(n) : Array.isArray(dirtyPages) ?
+        dirtyPages.includes(n) : !!(dirtyPages && dirtyPages[n]);
+    }
+    const latest = Number(local.version) > Number(remote.version) ? Object.assign({},
+      remote, local) : Object.assign({}, local, remote);
+    let hasDirty = false;
+    const pages = (remote.pages || []).map((page, index) => {
+      const n = page.page_no || index + 1;
+      const previous = (local.pages || []).find(p => page.id !== undefined ? p
+        .id === page.id : p.page_no === n);
+      if(!previous)
+        return Object.assign({}, page);
+      if(!dirty(n))
+        return Object.assign({}, Number(previous.version) > Number(page.version) ?
+          previous : page);
+      hasDirty = true;
+      return Object.assign({}, page, {
+        text: previous.text,
+        version: previous.version
+      });
+    });
+    if(hasDirty)
+      latest.review_status = 'pending';
+    return Object.assign(latest, {
+      pages
+    });
+  }
+
+  function validatePassword(username, oldPassword, newPassword, confirm, limits) {
+    const policy = limits || {}, minimum = policy.password_min_length || 8;
+    if(typeof oldPassword !== 'string' || !oldPassword)
+      return '请输入原密码';
+    if(typeof newPassword !== 'string' || newPassword.length < minimum)
+      return '新密码至少 ' + minimum + ' 位';
+    if(newPassword !== confirm)
+      return '两次输入的新密码不一致';
+    if(newPassword === oldPassword)
+      return '新密码不能与原密码相同';
+    if(newPassword === username)
+      return '新密码不能与用户名相同';
+    if(policy.password_require_mix !== false && (!/[a-zA-Z]/.test(newPassword) || !/[0-9]/
+      .test(newPassword)))
+      return '新密码须同时包含字母和数字';
+    return '';
+  }
+  const api = {
+    DEFAULT_MODEL_PROMPT,
+    MODEL_PRESETS,
+    modelEndpoint,
+    isExternalModel,
+    validateModel,
+    exportSource,
+    statusNames,
+    recognitionStatus,
+    recognitionName,
+    reviewReadiness,
+    validateFile,
+
+    sniffType,
+    scaleToFit,
+    combinedText,
+    resultJSON,
+    readingBlocks,
+    validateSettings,
+    listQuery,
+
+    mergeDocument,
+    validatePassword
+  };
+  if(typeof module !== 'undefined' && module.exports)
+    module.exports = api;
+  else
+    root.OCRCore = api;
+})(typeof window === 'undefined' ? globalThis : window);

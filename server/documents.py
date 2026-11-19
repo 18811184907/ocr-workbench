@@ -7,6 +7,15 @@ from .db import now
 from .ocr_client import ServiceError
 
 
+ABNORMAL_STATES = ('failed', 'truncated', 'empty', 'cancelled')
+# Both projections and history filtering execute this same aggregate expression.
+RECOGNITION_SQL = (
+    "CASE WHEN COUNT(*)=0 OR SUM(status='waiting')=COUNT(*) THEN 'waiting' "
+    "WHEN SUM(status IN ('waiting','queued','recognizing'))>0 THEN 'running' "
+    "WHEN SUM(status IN {})>0 THEN 'needs' ELSE 'done' END".format(ABNORMAL_STATES))
+KIND_SQL = "CASE WHEN lower(substr(d.name,-4))='.pdf' THEN 'pdf' ELSE 'image' END"
+
+
 def fail(code='BAD_REQUEST', message='请求参数无效', status=400):
     raise ServiceError(code, message, status)
 
@@ -21,7 +30,7 @@ class Documents:
                           'WHERE d.id=? AND d.deleted_at IS NULL', (document_id,))
         if not doc or (doc['user_id'] != user['id'] and user['role'] != 'admin'):
             fail('NOT_FOUND', '材料不存在', 404)
-        doc['editable'] = doc['user_id'] == user['id'] and doc['batch_status'] == 'open'
+        doc['editable'] = doc['user_id'] == user['id'] and not doc['deleted_at']
         if edit and not doc['editable']:
             fail('FORBIDDEN', '材料只读，不能修改', 403)
         return doc
@@ -35,15 +44,18 @@ class Documents:
     def summary(self, doc, user, detail=False):
         pages = self.db.query('SELECT * FROM pages WHERE document_id=? ORDER BY page_no', (doc['id'],))
         states = [p['status'] for p in pages]
-        running = any(s in ('waiting', 'queued', 'recognizing') for s in states)
-        needs = any(s in ('failed', 'truncated', 'empty', 'cancelled') for s in states)
+        recognition = self.db.one('SELECT ' + RECOGNITION_SQL + ' recognition FROM pages WHERE document_id=?',
+                                  (doc['id'],))['recognition']
         keys = ('id', 'batch_id', 'name', 'category', 'page_count', 'review_status', 'export_count',
                 'created_at', 'updated_at', 'version', 'username', 'display_name', 'batch_status')
         result = {key: doc[key] for key in keys if key in doc}
-        result.update(recognition='running' if running else ('needs' if needs else 'done'),
-                      pages_done=states.count('done'), pages_failed=sum(s in ('failed', 'truncated', 'empty', 'cancelled') for s in states),
+        result.update(recognition=recognition,
+                      favorite=self.db.one('SELECT 1 FROM favorites WHERE user_id=? AND document_id=?',
+                                           (user['id'], doc['id'])) is not None,
+                      kind='pdf' if doc['name'].lower().endswith('.pdf') else 'image',
+                      pages_done=states.count('done'), pages_failed=sum(s in ABNORMAL_STATES for s in states),
                       image_purged=any(p['image_purged_at'] for p in pages),
-                      editable=doc['user_id'] == user['id'] and doc['batch_status'] == 'open' and not doc['deleted_at'])
+                      editable=doc['user_id'] == user['id'] and not doc['deleted_at'])
         if detail:
             result.update(fields=json.loads(doc['fields_json']), checklist=json.loads(doc['checklist_json']),
                           pages=[self.page_detail(p) for p in pages])
@@ -51,7 +63,7 @@ class Documents:
 
     @staticmethod
     def page_detail(page):
-        keys = ('id', 'page_no', 'status', 'finish_reason', 'latency_ms', 'error_code', 'error_message', 'attempts', 'version')
+        keys = ('id', 'page_no', 'status', 'finish_reason', 'latency_ms', 'error_code', 'error_message', 'attempts', 'version', 'model_label')
         result = {key: page[key] for key in keys}
         result.update(text=page['text'] or '', model_text=page['model_text'] or '',
                       model_text_changed=(page['text'] or '') != (page['model_text'] or ''),
@@ -104,11 +116,12 @@ class Documents:
         if not isinstance(name, str) or not name.strip() or len(name) > 1024 or not isinstance(category, str) or len(category) > 256:
             fail()
         batch = self.current(user, ip)
-        usage = self.db.one('SELECT COUNT(*) n,COALESCE(SUM(page_count),0) pages FROM documents '
-                            'WHERE batch_id=? AND deleted_at IS NULL', (batch['id'],))
-        if usage['n'] >= config.max_documents_per_batch or usage['pages'] + count > config.max_pages_per_batch:
-            fail('QUOTA_EXCEEDED', '当前作业的材料份数或页数超过限制，请结束作业后重试', 413)
         stamp = now()
+        usage = self.db.one('SELECT COUNT(*) n,COALESCE(SUM(page_count),0) pages FROM documents '
+                            'WHERE user_id=? AND substr(created_at,1,10)=? AND deleted_at IS NULL',
+                            (user['id'], stamp[:10]))
+        if usage['n'] >= config.max_documents_per_batch or usage['pages'] + count > config.max_pages_per_batch:
+            fail('QUOTA_EXCEEDED', '今日新建材料份数或页数超过限制，请明日重试或联系管理员', 413)
         cursor = self.db.execute('INSERT INTO documents(batch_id,user_id,name,category,page_count,created_at,updated_at) '
                                  'VALUES(?,?,?,?,?,?,?)', (batch['id'], user['id'], name, category, count, stamp, stamp))
         document_id = cursor.lastrowid

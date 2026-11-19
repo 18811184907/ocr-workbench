@@ -21,7 +21,7 @@ Copy-Item -Recurse (Join-Path $root 'web') $stage
 Remove-Item -Recurse -Force (Join-Path $stage 'web\tests')
 Copy-Item (Join-Path $root 'start.cmd'), (Join-Path $root 'start-mock.cmd'), `
           (Join-Path $root 'config.example.json'), (Join-Path $root 'README.md'), (Join-Path $root 'VERSION') $stage
-Get-ChildItem $stage -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force
+Get-ChildItem $stage -Recurse -Directory -Force | Where-Object { $_.Name -in '__pycache__', '.codex' } | Remove-Item -Recurse -Force
 
 if (Test-Path $zip) { Remove-Item -Force $zip }
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip

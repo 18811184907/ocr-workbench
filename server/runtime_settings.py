@@ -25,9 +25,9 @@ def spec(group, label, kind, low=None, high=None, unit=None):
 SPECS = {
     'api_url': spec('model', '模型接口地址', 'string', 0, 500),
     'model': spec('model', '模型名称', 'string', 1, 100),
-    'api_key': spec('model', '模型密钥', 'string', 1, 16384),
-    'prompt': spec('model', '提示词', 'string', 1, 500),
-    'max_tokens': spec('model', '输出上限', 'integer', 256, 32768),
+    'api_key': spec('model', '模型密钥', 'string', 0, 16384),
+    'prompt': spec('model', '提示词', 'string', 1, 2000),
+    'max_tokens': spec('model', '输出上限', 'integer', 16, 65536),
     'timeout_seconds': spec('model', '模型超时', 'integer', 10, 1800, '秒'),
     'upstream_retries': spec('model', '重试次数', 'integer', 0, 5),
     'max_concurrency': spec('model', '页识别并发', 'integer', 1, 16),
@@ -37,8 +37,8 @@ SPECS = {
     'max_image_bytes': spec('image', '单页图片上限', 'integer', 1048576, 50 * 1048576, '字节'),
     'max_file_bytes': spec('image', '文件大小上限', 'integer', 1048576, 500 * 1048576, '字节'),
     'max_pages': spec('image', '材料页数上限', 'integer', 1, 1000),
-    'max_documents_per_batch': spec('quota', '作业材料数上限', 'integer', 1, 5000),
-    'max_pages_per_batch': spec('quota', '作业页数上限', 'integer', 1, 50000),
+    'max_documents_per_batch': spec('quota', '每人每日材料数上限', 'integer', 1, 5000),
+    'max_pages_per_batch': spec('quota', '每人每日页数上限', 'integer', 1, 50000),
     'min_free_disk_mb': spec('quota', '最小可用磁盘空间', 'integer', 100, 1048576, 'MiB'),
     'image_retention_days': spec('account', '原件保留天数', 'integer', 1, 3650, '天'),
     'session_idle_minutes': spec('account', '会话空闲时限', 'integer', 5, 480, '分钟'),
@@ -113,12 +113,16 @@ class RuntimeSettings:
         with self.db.lock:
             return self._value(key, self._read())[0]
 
-    def snapshot(self):
+    def snapshot(self, profile=None):
         with self.db.lock:
+            if __package__:
+                from .model_profiles import ModelProfiles
+            else:
+                from model_profiles import ModelProfiles
             saved = self._read()
             values = {key: getattr(self.base, key, default) for key, default in DEFAULTS.items()}
             values.update({key: self._value(key, saved)[0] for key in SPECS})
-            return SimpleNamespace(**values)
+            return SimpleNamespace(**ModelProfiles(self).overlay(values, profile))
 
     def items(self):
         with self.db.lock:

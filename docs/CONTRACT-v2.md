@@ -54,7 +54,7 @@ schema_version(version INTEGER NOT NULL)
 
 ### 审计动作 action
 
-`login`、`login_failed`、`logout`、`password_change`、`user_create`、`user_update`、`password_reset`、`settings_update`、`batch_open`、`batch_close`、`document_create`、`page_upload`、`recognize_done`、`recognize_failed`、`retry`、`cancel`、`region_recognize`、`text_edit`、`text_restore`、`page_reorder`、`fields_update`、`category_change`、`review_confirm`、`review_reset`、`export`、`document_delete`、`view_history_document`、`image_purge`（系统动作，user 为空）、`backup`。
+`login`、`login_failed`、`logout`、`password_change`、`user_create`、`user_update`、`password_reset`、`settings_update`、`batch_open`、`batch_close`、`document_create`、`page_upload`、`recognize_done`、`recognize_failed`、`retry`、`cancel`、`region_recognize`、`text_edit`、`text_restore`、`page_reorder`、`fields_update`、`category_change`、`review_confirm`、`review_reset`、`recognize_request`、`favorite`、`export`、`document_delete`、`view_history_document`、`image_purge`（系统动作，user 为空）、`backup`。
 
 ## 4. 接口
 
@@ -174,3 +174,42 @@ PageDetail      = {id,page_no,status,text,model_text,model_text_changed:bool,fin
   - **审计** `settings_update`：detail 为 `{changes:[{key,old,new}],reset:[key]}`，`api_key` 的 old/new 一律写 `"***"`。
   - **前端获取**：`GET /auth/me` 的 `settings.limits` 增加 `pdf_long_edge`、`image_long_edge`，并含 `password_min_length`、`password_require_mix`；前端渲染与改密校验按这些值执行，不再写死。
   - 改密、建号、`manage.py` 设密码统一按当前生效的密码策略校验。
+- 2026-11-18 修订 8（界面按交互原型 `design/prototype/` 重做，后端配套调整；本修订与前文冲突处以本修订为准）：
+  - **收藏**：新表 `favorites(user_id INTEGER NOT NULL REFERENCES users, document_id INTEGER NOT NULL REFERENCES documents, created_at TEXT, PRIMARY KEY(user_id,document_id))`，`schema_version` 升到 2（v1 库启动时自动迁移，迁移在一个事务内完成）。收藏按人记录，管理员收藏他人材料不影响材料所有人。
+    - `PUT /documents/{id}/favorite`：`{favorite:bool}` → `{ok,favorite}`。能查看该材料的用户均可调用；不检查、不递增 `version`；记审计 `favorite`（detail `{favorite}`）。
+  - **DocumentSummary 新增**：`favorite:bool`（当前用户）、`kind:'pdf'|'image'`（按 `name` 扩展名 `.pdf` 判定，大小写不敏感）。`recognition` 增加取值 `waiting`：材料无页或全部页为 `waiting` 时为 `waiting`；否则有 `waiting/queued/recognizing` 页为 `running`；否则有 `failed/truncated/empty/cancelled` 页为 `needs`；否则 `done`。界面对应名称：`waiting` 待识别、`running` 识别中、`needs` 需处理、`done` 识别完成。
+  - **`GET /documents` 新增参数**：`mine=1`（只看自己的，管理员也生效）、`favorite=1`（只看当前用户收藏的）、`kind=pdf|image`、`recognition` 接受 `waiting`、`order=asc|desc`（按创建时间，默认 desc）。非法取值 400。
+  - **可编辑条件**：`editable` 改为「当前用户是所有人且材料未删除」，不再要求作业为 open。作业（batch）在界面上不再出现：材料仍挂在当前用户的 open 作业下，界面不调用结束作业接口（接口保留）。
+  - **配额改为按人按日**：`max_documents_per_batch`、`max_pages_per_batch` 两个键名不变，含义改为「同一用户在服务器本地日历日内新建的材料数和页数上限」（不含已删除材料），界面标签改为「每人每日材料数上限」「每人每日页数上限」，超出仍返回 413 `QUOTA_EXCEEDED`。
+  - **重新识别**：
+    - `POST /documents/{id}/pages/{n}/retry` 放宽：`done` 页在 `text` 与 `model_text` 相同时也可重试；`done` 页有人工修改返回 409 `MANUAL_EDIT`（message「本页含人工修改，请先恢复模型原文或导出后再重新识别」）。原件已清理返回 410 `IMAGE_PURGED`。
+    - 新增 `POST /documents/{id}/recognize`（目标页中有尚未上传原件的页返回 400，什么都不改）：`{scope:'all'|'abnormal'}`。`all` 指全部页，`abnormal` 指 `failed/truncated/empty/cancelled` 页。目标页中有任何一页含人工修改则整体返回 409 `MANUAL_EDIT`（`error.details.pages` 为页码数组），什么都不改；有 `queued/recognizing` 页返回 409 `BUSY_DOCUMENT`；没有目标页返回 400；有原件已清理的目标页返回 410 `IMAGE_PURGED`。成功则目标页全部改 `queued` 入队，返回 `{ok,document:DocumentDetail}`，记一条审计 `recognize_request`（detail `{scope,pages:[页码]}`）。
+    - 任何重新识别（单页或整份）若材料已核对，自动退回 `pending` 并记 `review_reset`。
+  - **核对放行**：沿用修订 3。界面在存在 `empty/truncated` 页（文本非空）时先弹窗列出这些页，使用者确认后才以 `acknowledged_warnings=true` 提交。
+  - **默认值调整**：`max_file_bytes` 默认 30 MB，`max_pages` 默认 30（原型值，管理员可改）。加密 PDF 由前端拒绝，提示「PDF 已加密，请先解除密码保护」。
+  - **导出**：界面只提供 `txt`、`json` 两种，仍在前端生成后调 `POST /documents/{id}/export` 登记，`masked=false`。
+  - **界面不再使用的接口**（保留，不删）：结束作业、局部识别、调整页序、字段与核对清单更新、取消识别。
+  - **模型地址**：`api_url` 允许保存为空字符串（未配置），此时识别返回 503 `NOT_CONFIGURED`。
+  - **示例材料**：首页五类示例仅在前端本地演示，不调用任何材料接口，不进入历史与审计。
+- 2026-11-18 修订 9（模型配置：管理员可登记任意多个模型、选定当前使用的一个；本修订与前文冲突处以本修订为准）：
+  - **数据**：新表 `model_profiles(id INTEGER PK, name TEXT UNIQUE NOT NULL, protocol TEXT NOT NULL CHECK(protocol IN('openai','anthropic')), base_url TEXT NOT NULL, api_key TEXT NOT NULL DEFAULT '', model TEXT NOT NULL, prompt TEXT NOT NULL, max_tokens INTEGER NOT NULL, temperature REAL, extra_headers_json TEXT NOT NULL DEFAULT '{}', extra_body_json TEXT NOT NULL DEFAULT '{}', created_at TEXT, updated_at TEXT)`；`pages` 增加列 `model_label TEXT`（识别该页时所用模型的「名称 · 模型」）。`schema_version` 升到 3，v2 库启动时在一个事务内迁移；`manage.py restore` 接受 v1–v3 备份。当前使用的模型存 `settings` 表键 `active_model_id`（不在运行参数列表中出现），缺省为 0。
+  - **内置模型 id=0「默认模型」**：不入 `model_profiles` 表，取值就是运行参数里的 `api_url`、`api_key`、`model`、`prompt`、`max_tokens`（沿用修订 7 的取值顺序与环境变量锁定），协议固定 `openai`，`api_url` 原样作为调用地址（不补路径，保证已部署环境行为不变）。不可删除；编辑它等于改这几项运行参数。
+  - **ModelProfile**（接口返回）：`{id,name,builtin:bool,protocol,base_url,endpoint,model,prompt,max_tokens,temperature:number|null,extra_header_names:[str],extra_body:object,key_configured:bool,locked:[字段名],external:bool,active:bool,updated_at}`。`api_key` 与附加请求头的值从不返回。`locked` 只对 id=0 有意义，列出被环境变量锁定的字段。`external` 为 true 表示地址不是本机或内网（主机为 IP 时按 `ipaddress` 的 loopback/private/link-local 判定；主机名为 `localhost`、不含点、或以 `.local`/`.internal`/`.lan` 结尾视为内网；其余主机名视为外部）。
+  - **调用地址 endpoint**：`openai` 协议：`base_url` 去掉末尾 `/` 后，若以 `/chat/completions` 结尾原样使用，否则追加 `/chat/completions`。`anthropic` 协议：以 `/messages` 结尾原样使用；以 `/v1` 结尾追加 `/messages`；否则追加 `/v1/messages`。id=0 例外，见上。
+  - **请求格式**：
+    - `openai`：`POST endpoint`，头 `Authorization: Bearer <key>`（key 为空不发），体 `{model,max_tokens,temperature?,stream:false,messages:[{role:'user',content:[{type:'image_url',image_url:{url:dataURL}},{type:'text',text:prompt}]}]}`；`temperature` 为 null 时不发该字段。响应取 `choices[0].message.content`（字符串；若为数组则拼接其中 `type='text'` 的 `text`），`finish_reason`，`usage.prompt_tokens/completion_tokens`。
+    - `anthropic`：`POST endpoint`，头 `x-api-key: <key>`、`anthropic-version: 2023-06-01`，体 `{model,max_tokens,temperature?,messages:[{role:'user',content:[{type:'image',source:{type:'base64',media_type,data}},{type:'text',text:prompt}]}]}`。响应拼接 `content` 中 `type='text'` 的 `text`；`stop_reason='max_tokens'` 映射为 finish `length`，其余映射为 `stop`；`usage.input_tokens/output_tokens` 映射为 prompt/completion tokens。
+    - `extra_headers` 合并进请求头（覆盖同名头）；`extra_body` 浅合并进请求体，值为 null 的键表示从请求体删除该键（例如 `{"max_tokens":null,"max_completion_tokens":4096}`）。
+  - **校验**（不符 400 `BAD_REQUEST`，`error.details.field` 指出字段）：`name` 1–50 字且唯一（重名 409 `DUPLICATE_NAME`）；`base_url` 仅 http/https、不含用户名密码、最长 500；`model` 1–100；`prompt` 1–2000；`max_tokens` 16–65536；`temperature` null 或 0–2；`extra_headers` 为字符串到字符串的对象，最多 20 项，头名为 token 字符，不得是 `Host`、`Content-Length`、`Transfer-Encoding`、`Connection`，值不含控制字符、最长 4096；`extra_body` 为对象，序列化后不超过 8 KB，不得含 `messages` 键。
+  - **接口**（均需 admin）：
+    - `GET /admin/models` → `{ok,active_id,items:[ModelProfile]}`，id=0 排第一，其余按 id。
+    - `POST /admin/models`：`{name,protocol,base_url,model,api_key?,prompt?,max_tokens?,temperature?,extra_headers?,extra_body?}`；`prompt` 缺省为「识别图片中的全部文字，按原有阅读顺序和段落输出纯文本；表格用 Markdown 表格；不要添加任何解释。」，`max_tokens` 缺省 4096，`temperature` 缺省 0。→ `{ok,model:ModelProfile}`，审计 `model_create`。
+    - `PUT /admin/models/{id}`：同上字段，可只传改动项；`api_key` 不传为保持、传非空为更新、传空字符串为清除；`extra_headers` 不传为保持、传对象为整体替换。id=0 只接受 `api_url`（即 base_url，字段名仍用 `base_url`）、`api_key`、`model`、`prompt`、`max_tokens`，改被环境变量锁定的字段返回 400；其他字段返回 400。→ `{ok,model}`，审计 `model_update`。
+    - `DELETE /admin/models/{id}`：id=0 返回 400；当前使用中的返回 409 `MODEL_IN_USE`。→ `{ok}`，审计 `model_delete`。
+    - `PUT /admin/models/active`：`{id}` → `{ok,active_id}`，id 不存在 404，审计 `model_activate`。立即生效：之后开始识别的页用新模型，正在调用的页沿用旧值。
+    - `POST /admin/models/test`：`{id?, values?}`。`id` 给定时以该模型已存值为底、用 `values`（字段同 POST）覆盖后测试；`values.api_key` 为空或不传时沿用已存密钥。不给 `id` 时只用 `values`（新增前测试）。不保存任何东西。用服务端内置的一张约 200×60、含文字「OCR 2026」的 PNG，`max_tokens=64`、超时不超过 15 秒、不重试，**模拟模式下也真实调用**所填地址。→ `{ok:true,result:{passed:bool,latency_ms,endpoint,code?,http_status?,upstream_message?,sample_text?}}`：`upstream_message` 为上游错误响应体中 `error.message` 或 `message` 字段（取不到则取响应体前 300 字），去除密钥后截断到 300 字；`sample_text` 为识别结果前 200 字。同一时间最多 1 个测试，否则 429 `BUSY`。审计 `model_test`（detail 只含 id、passed、code、http_status）。
+    - 原 `POST /admin/settings/test-model` 保留，改为测试当前使用的模型。
+  - **审计**：新增动作 `model_create`、`model_update`、`model_delete`、`model_activate`、`model_test`。detail 含 id、name 与改动的字段名；`api_key` 与附加请求头的值一律不写。
+  - **识别**：队列取当前使用模型的配置调用，`timeout_seconds`、`upstream_retries`、`max_concurrency` 仍为全局运行参数。识别完成或失败时把该页 `model_label` 写成「名称 · 模型」（id=0 名称为「默认模型」）。模拟模式仍不调用模型，`model_label` 写「模拟模式」。
+  - **对外字段**：PageDTO 增加 `model_label`。`GET /auth/me` 的 `settings` 增加 `model_label`（当前使用模型的「名称 · 模型」，模拟模式为「模拟模式」；不含地址）。`/admin/stats` 的 `model` 增加 `active_id`、`name`、`protocol`、`external`。
+  - **界面**：设置页新增第一个页签「模型配置」：模型列表、新增、编辑、测试连接、设为当前使用、删除；新增时可选常用服务商预设（只是填表，所有字段可改）。外部地址显示提示「材料图片会发送到该外部服务」，设为当前使用前弹窗确认。运行参数页签不再显示 `api_url`、`api_key`、`model`、`prompt`、`max_tokens`（改到「默认模型」中编辑）。首页模型标识与导出的「来源」改用 `model_label`，不再写死。

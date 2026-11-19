@@ -249,7 +249,7 @@ class V2Test(unittest.TestCase):
         self.assertEqual(status, 200, value)
         self.assertEqual(value['summary']['total'], 1)
         self.assertEqual(value['summary']['reviewed'], 1)
-        self.assertFalse(self.get_document(document)['editable'])
+        self.assertTrue(self.get_document(document)['editable'])
         self.assertNotEqual(self.call('GET', '/api/batches/current')[1]['batch']['id'], document['batch_id'])
         status, value, _ = self.call('GET', '/api/documents?q=sample&category=contract&recognition=done&page_size=1')
         self.assertEqual(status, 200, value)
@@ -468,7 +468,7 @@ class V2Test(unittest.TestCase):
             self.assertEqual(status, 200, value)
             release.set()
             result = self.wait_document(document, ('cancelled',))
-            self.assertFalse(result['editable'])
+            self.assertTrue(result['editable'])
 
 
 

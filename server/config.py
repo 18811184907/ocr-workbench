@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 DEFAULTS = dict(api_url='', api_key='', model='PaddleOCR-VL-1.6', prompt='OCR:',
                 max_tokens=4096, timeout_seconds=180, max_concurrency=2,
                 queue_wait_seconds=300, max_image_bytes=15728640, upstream_retries=1,
-                max_pages=100, max_file_bytes=52428800, host='127.0.0.1', port=8765,
+                max_pages=30, max_file_bytes=31457280, host='127.0.0.1', port=8765,
                 data_dir=str(Path('/var/lib/ocr-workbench') if sys.platform.startswith('linux')
                              else Path(__file__).resolve().parent.parent / 'data'),
                 cookie_secure=False, trusted_proxy=False, mock=False,

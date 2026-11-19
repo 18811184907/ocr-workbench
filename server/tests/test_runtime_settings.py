@@ -37,7 +37,7 @@ class RuntimeSettingsTest(unittest.TestCase):
     def test_four_layers_reset_and_secret_metadata(self):
         settings = self.settings()
         self.assertEqual(settings.max_tokens, 1024)
-        self.assertEqual(settings.max_pages, 100)
+        self.assertEqual(settings.max_pages, 30)
         settings.update({'max_tokens': 2048, 'api_key': 'fictional-secret'})
         self.assertEqual(settings.max_tokens, 2048)
         self.assertNotIn('fictional-secret', json.dumps(settings.items()))
@@ -64,8 +64,8 @@ class RuntimeSettingsTest(unittest.TestCase):
         sources = {item['key']: item['source'] for item in settings.items()}
         self.assertEqual(sources['max_tokens'], 'file')
         self.assertEqual(sources['max_pages'], 'default')
-        for key, value in [('max_tokens', 255), ('max_tokens', 32769), ('max_pages', True),
-                           ('timeout_seconds', 9), ('max_concurrency', 17), ('api_key', ''),
+        for key, value in [('max_tokens', 15), ('max_tokens', 65537), ('max_pages', True),
+                           ('timeout_seconds', 9), ('max_concurrency', 17), ('api_key', '\n'),
                            ('api_url', 'ftp://localhost'), ('api_url', 'https://localhost/' + 'x' * 500)]:
             with self.subTest(key=key, value=value), self.assertRaises(ServiceError):
                 settings.update({key: value})
@@ -208,8 +208,8 @@ class RuntimeSettingsTest(unittest.TestCase):
                 redirect_stdout(io.StringIO()):
             self.assertEqual(manage.check(config), 0)
         probe = transport.call_args[0][2]
-        self.assertEqual((probe.model, probe.max_tokens, probe.upstream_retries), ('saved-model', 1, 0))
-        self.assertLessEqual(probe.timeout_seconds, 10)
+        self.assertEqual((probe.model, probe.max_tokens, probe.upstream_retries), ('saved-model', 64, 0))
+        self.assertLessEqual(probe.timeout_seconds, 15)
 
     def test_retention_and_session_use_environment_over_ui(self):
         from server.retention import purge
@@ -300,9 +300,10 @@ class RuntimeHTTPTest(unittest.TestCase):
         self.assertNotEqual(self.server.application.config.model, 'preview-only')
         response = self.call('POST', path, {}, cookie=admin)
         self.assertEqual(response[0], 200)
-        self.assertTrue(response[1]['result']['passed'])
+        self.assertFalse(response[1]['result']['passed'])
+        self.assertEqual(response[1]['result']['code'], 'NOT_CONFIGURED')
         row = self.server.db.one("SELECT detail_json FROM audit_log WHERE action='settings_test_model' ORDER BY id DESC")
-        self.assertEqual(json.loads(row['detail_json']), {'passed': True})
+        self.assertEqual(json.loads(row['detail_json']), {'passed': False, 'code': 'NOT_CONFIGURED'})
 
     def test_upload_body_and_file_limits_change_immediately(self):
         self.admin_cookie = self.login('admin')

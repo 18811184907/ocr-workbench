@@ -11,6 +11,7 @@ from .db import now
 from .documents import fail
 from .security import public_user
 from .model_probe import probe_model
+from .model_profiles import ModelProfiles, invalid
 
 
 def pagination(query):
@@ -40,15 +41,47 @@ class AdminAPI:
     def __init__(self, app):
         self.app, self.db, self.config = app, app.db, app.config
         self.test_lock = threading.Lock()
+        self.models = ModelProfiles(self.config)
 
     def settings(self):
-        return dict(items=self.config.items(), upstream_configured=bool(self.config.api_url),
+        return dict(items=self.config.items(), upstream_configured=bool(self.config.snapshot().api_url),
                     mode='mock' if self.config.mock else 'live')
 
     def dispatch(self, method, parts, data, query, user, ip):
         if user['role'] != 'admin':
             fail('FORBIDDEN', '需要管理员权限', 403)
         resource = parts[0] if parts else ''
+        if resource == 'models':
+            if parts == ['models']:
+                if method == 'GET':
+                    return self.models.listing()
+                if method == 'POST':
+                    return self.models.save(data, actor=user, ip=ip)
+            if parts == ['models', 'active'] and method == 'PUT':
+                if set(data) != {'id'}:
+                    invalid('id')
+                return self.models.activate(data['id'], user, ip)
+            if parts == ['models', 'test'] and method == 'POST':
+                if not self.test_lock.acquire(False):
+                    fail('BUSY', '已有模型连接测试正在进行', 429)
+                try:
+                    if set(data) - {'id', 'values'}:
+                        invalid('values')
+                    if 'id' in data and (type(data['id']) is not int or data['id'] < 0):
+                        invalid('id')
+                    config = self.models.preview(data.get('id'), data.get('values', {}))
+                    result = probe_model(config)
+                    detail = {k: result[k] for k in ('passed', 'code', 'http_status') if k in result}
+                    detail['id'] = data.get('id')
+                    self.app.event('model_test', user, ip, detail)
+                    return dict(ok=True, result=result)
+                finally:
+                    self.test_lock.release()
+            if len(parts) == 2 and parts[1].isdigit():
+                if method == 'PUT':
+                    return self.models.save(data, int(parts[1]), user, ip)
+                if method == 'DELETE':
+                    return self.models.delete(int(parts[1]), user, ip)
         if parts == ['settings', 'test-model'] and method == 'POST':
             if not self.test_lock.acquire(False):
                 fail('BUSY', '已有模型连接测试正在进行', 429)
@@ -118,6 +151,7 @@ class AdminAPI:
                                      params + [size, (page - 1) * size])
                 return dict(ok=True, items=rows, total=total, page=page, page_size=size)
         if parts == ['stats'] and method == 'GET':
+            active = self.config.snapshot()
             today = now()[:10]
             def count(sql, args=()):
                 return self.db.one(sql, args)['n']
@@ -133,7 +167,9 @@ class AdminAPI:
                         disk=dict(db_bytes=(root / 'ocr.db').stat().st_size,
                                   images_bytes=sum(p.stat().st_size for p in images.rglob('*') if p.is_file()),
                                   free_bytes=shutil.disk_usage(str(root)).free),
-                        model=dict(mode='mock' if self.config.mock else 'live', model=self.config.model,
-                                   upstream_configured=bool(self.config.api_url), last_ok_at=self.app.worker.last_ok_at,
+                        model=dict(mode='mock' if self.config.mock else 'live', model=active.model,
+                                   active_id=active.active_model_id, name=active.model_name,
+                                   protocol=active.protocol, external=active.external,
+                                   upstream_configured=bool(active.api_url), last_ok_at=self.app.worker.last_ok_at,
                                    last_error=self.app.worker.last_error))
         fail('NOT_FOUND', '接口不存在', 404)
