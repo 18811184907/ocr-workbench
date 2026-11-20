@@ -14,3 +14,11 @@ web/tests/screenshots/*_20[0-9][0-9][0-9][0-9][0-9][0-9]_[0-9][0-9][0-9][0-9].*
 
 # 本机私有凭据
 .claude/PROJECT_VAULT.md
+
+# 工具运行结果与临时报告
+.codex/portable-last-tests.json
+**/.codex/portable-last-tests.json
+web/tests/*-portable-report.txt
+
+# 使用者本人的需求文档（含行内标识，仅留本地）
+docs/需求分析说明书-*.docx
