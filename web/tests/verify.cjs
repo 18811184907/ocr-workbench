@@ -41,5 +41,5 @@ for(const file of ['index.html',...styles,...files]){
 for(const file of ['index.html',...styles,...files,...fs.readdirSync(__dirname).filter(x=>x.endsWith('.cjs')).map(x=>'tests/'+x)]){
   const source=fs.readFileSync(path.join(root,file),'utf8');assert.ok(!source.includes('\u003f'.repeat(3))&&!source.includes('\ufffd'),file+' UTF-8 或中文文本损坏');
 }
-for(const m of html.matchAll(/(?:src|href)="([^"]+)"/g))assert.ok(fs.existsSync(path.join(root,m[1])),'资源不可用 '+m[1]);
+for(const m of html.matchAll(/(?:src|href)="([^"?]+)/g))assert.ok(fs.existsSync(path.join(root,m[1])),'资源不可用 '+m[1]);
 console.log('通过：完整单元测试、自有 JS/CSS/HTML 行长、JS/CJS 语法、DOM id、资源、外网引用与 innerHTML 检查');

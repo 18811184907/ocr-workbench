@@ -170,8 +170,44 @@ test('history defaults to reviewed, paginates and opens text-safe names',async()
  flat(h.nodes.history).find(n=>n.textContent==='下一页'&&n.tagName==='button').click();await settle();assert.equal(h.calls[1].page,2);
  h.management.hide();assert.equal(h.nodes.history.hidden,true);
 });
+
+test('history custom dates allow either endpoint, clear on preset change and count conditions',async()=>{
+ const h=harness('admin');await h.management.showHistory();
+ const nodes=flat(h.nodes.history),form=nodes.find(n=>n.attrs['aria-label']==='历史查询条件');
+ const field=name=>nodes.find(n=>n.name===name),toggle=findTest(h.nodes.history,'history-filter-toggle');
+ assert.ok(toggle,'mobile filter toggle exists');
+ assert.equal(toggle.textContent,'筛选');assert.equal(toggle.attrs['aria-expanded'],'false');
+ toggle.click();assert.equal(toggle.attrs['aria-expanded'],'true');
+ field('date_preset').value='custom';form.handlers.change();
+ assert.equal(field('from').parent.parent.hidden,false);
+ for(const endpoint of ['from','to']){
+  field('from').value='';field('to').value='';field(endpoint).value='2026-11-01';
+  await form.handlers.submit({preventDefault(){}});
+  const query=h.calls[h.calls.length-1];assert.equal(query[endpoint],'2026-11-01');
+  assert.equal(query[endpoint==='from'?'to':'from'],undefined);
+ }
+ field('q').value='名称';field('category').value='合同';form.handlers.input();
+ assert.equal(toggle.textContent,'筛选 · 2');
+ field('review_status').value='';form.handlers.change();assert.equal(toggle.textContent,'筛选 · 3');
+ field('date_preset').value='all';form.handlers.change();
+ assert.equal(field('from').value,'');assert.equal(field('to').value,'');
+ assert.equal(field('from').parent.parent.hidden,true);
+ await form.handlers.submit({preventDefault(){}});
+ assert.equal(h.calls[h.calls.length-1].from,undefined);
+ h.management.hide();
+});
 test('operators cannot load settings',async()=>{
  let count=0;const h=harness('operator',{getSettings:async()=>{count++;return {};}});h.management.showSettings();await settle();assert.equal(count,0);assert.equal(h.nodes.settings.hidden,true);
+});
+
+test('history cells expose labels for both operator and administrator mobile cards',async()=>{
+ for(const role of ['operator','admin']){
+  const h=harness(role);await h.management.showHistory();
+  const cells=flat(h.nodes.history).find(n=>n.tagName==='tbody').children[0].children;
+  const labels=['材料名称',...(role==='admin'?['经办人']:[]),'类别','页数','识别状态','核对状态','时间','操作'];
+  assert.deepEqual(cells.map(n=>n.attrs['data-label']),labels);
+  h.management.hide();
+ }
 });
 
 test('运行参数移除模型配置字段，保留范围与完整来源说明',async()=>{

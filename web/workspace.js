@@ -11,6 +11,15 @@
     let listLoading = false, listLoaded = false, listError = false;
     const samples = [], cache = new Map(), uploadStates = new Map();
     let searchTimer;
+    $('mobile-pane-switch').onclick = event => {
+      const target = event.target.closest('button[data-mobile-pane]');
+      if(!target)
+        return;
+      const pane = target.dataset.mobilePane;
+      $('work-detail').dataset.mobilePane = pane;
+      $('mobile-original').setAttribute('aria-pressed', String(pane === 'original'));
+      $('mobile-text').setAttribute('aria-pressed', String(pane === 'text'));
+    };
     const editor = OCREditor.create({
       api: api,
       onState: () => {

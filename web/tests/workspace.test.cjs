@@ -22,6 +22,15 @@ test('从首页打开示例仍显示服务器材料，示例排在最前',async(
  assert.equal(queries[0].mine,1);
 });
 
+test('mobile pane selection changes in memory and survives document rendering',async()=>{
+ const h=harness();await h.work.addSample(0);
+ for(const pane of ['original','text']){
+  h.nodes['mobile-pane-switch'].onclick({target:{closest:()=>({dataset:{mobilePane:pane}})}});
+  assert.equal(h.nodes['work-detail'].dataset.mobilePane,pane);
+  await h.work.show();assert.equal(h.nodes['work-detail'].dataset.mobilePane,pane);
+ }
+});
+
 test('列表等待返回时显示加载中，空响应后才显示无匹配材料',async()=>{
  let resolve;
  const h=harness(null,{listDocuments:()=>new Promise(done=>{resolve=done;})});

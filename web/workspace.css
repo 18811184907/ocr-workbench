@@ -675,7 +675,7 @@ dialog form {
   border-radius: 7px;
   font-size: 12px;
   box-shadow: 0 4px 20px #20264022;
-  max-width: 85vw;
+  max-width: calc(85vw / var(--z));
   z-index: 20;
   line-height: 1.8;
 }

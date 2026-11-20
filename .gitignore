@@ -11,3 +11,6 @@ data/
 # 走查生成的临时目录与导出文件
 web/tests/screenshots/*-v2-*/
 web/tests/screenshots/*_20[0-9][0-9][0-9][0-9][0-9][0-9]_[0-9][0-9][0-9][0-9].*
+
+# 本机私有凭据
+.claude/PROJECT_VAULT.md

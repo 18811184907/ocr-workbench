@@ -3,6 +3,29 @@ const a = require('node:assert/strict');
 const c = require('../core.js');
 const limits={max_file_bytes:100,max_pages:3};
 
+test('history date presets use local inclusive days and clamp calendar months',()=>{
+ const today=new Date(2026,4,31,23,59),stamp=today.getTime();
+ for(const [preset,from] of [['today','2026-05-31'],['7d','2026-05-25'],
+  ['30d','2026-05-02'],['3m','2026-02-28']])
+  a.deepEqual(c.historyDateRange(preset,today),{from,to:'2026-05-31'});
+ a.deepEqual(c.historyDateRange('3m',new Date(2024,4,31)),{from:'2024-02-29',to:'2024-05-31'});
+ a.deepEqual(c.historyDateRange('3m',new Date(2026,0,15)),{from:'2025-10-15',to:'2026-01-15'});
+ a.deepEqual(c.historyDateRange('7d',new Date(2026,0,3)),{from:'2025-12-28',to:'2026-01-03'});
+ for(const preset of ['all','custom','invalid','',null])a.deepEqual(c.historyDateRange(preset,today),{});
+ a.deepEqual(c.historyDateRange('today',new Date(NaN)),{});
+ a.equal(today.getTime(),stamp,'caller date unchanged');
+});
+
+test('history custom query preserves either date endpoint independently',()=>{
+ const check=build=>{
+  for(const endpoint of ['from','to']){
+   const query=build(Object.assign(c.historyDateRange('custom',new Date(2026,4,31)),{[endpoint]:'2026-05-01'}));
+   a.equal(query[endpoint],'2026-05-01');a.equal(query[endpoint==='from'?'to':'from'],undefined);
+  }
+ };
+ a.throws(()=>check(()=>({})),a.AssertionError);check(c.listQuery);
+});
+
 test('修订9 地址解析、外部判定与预设',()=>{
  a.equal(c.modelEndpoint('https://host/v1/','openai'),'https://host/v1/chat/completions');
  a.equal(c.modelEndpoint('https://host/chat/completions/','openai'),'https://host/chat/completions');

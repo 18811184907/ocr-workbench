@@ -1,3 +1,37 @@
+/*
+ * 大屏等比放大：界面按 1366-1600 宽设计，宽屏下整体 zoom，版式比例不变。
+ * 视口单位会随 zoom 一起放大，桌面端用到 vw/vh 的地方都要除以 --z 抵消。
+ */
+:root {
+  --z: 1;
+}
+
+@media(min-width:1700px) {
+  :root {
+    --z: 1.125;
+  }
+}
+
+@media(min-width:2200px) {
+  :root {
+    --z: 1.33;
+  }
+}
+
+@media(min-width:3200px) {
+  :root {
+    --z: 1.75;
+  }
+}
+
+html {
+  zoom: var(--z);
+}
+
+#mobile-pane-switch {
+  display: none;
+}
+
 @media(min-width:1600px) {
   .hero {
     padding-top: 56px;
@@ -356,6 +390,7 @@
 
 .doc-row-main small {
   line-height: 1.6;
+  word-break: keep-all;
 }
 
 .sidebar-foot {
@@ -439,8 +474,8 @@
   top: 155px;
   right: auto;
   bottom: auto;
-  left: min(12vw,170px);
-  max-width: calc(100vw - 30px);
+  left: min(calc(12vw / var(--z)),170px);
+  max-width: calc(100vw / var(--z) - 30px);
   margin: 0;
 }
 
@@ -519,7 +554,7 @@
 }
 
 .workspace-view {
-  height: calc(100vh - 66px);
+  height: calc(100vh / var(--z) - 66px);
   min-height: 0;
 }
 
@@ -637,12 +672,12 @@
 
 .copy-dialog {
   width: 650px;
-  max-width: 90vw;
+  max-width: calc(90vw / var(--z));
 }
 
 .copy-dialog textarea {
   width: 100%;
-  height: 45vh;
+  height: calc(45vh / var(--z));
   padding: 12px;
   border: 1px solid var(--line);
   font-size: 13px;
@@ -662,6 +697,7 @@
 .page-thumbs small {
   margin-top: 6px;
   font-size: 8px;
+  white-space: nowrap;
 }
 
 #list-filter,
@@ -763,7 +799,7 @@
     overflow: visible;
   }
 
-  .search-box {
+  .search-box:not([hidden]) {
     display: flex;
   }
 
@@ -780,5 +816,222 @@
 @media(max-width:760px) {
   #document-list .list-message {
     padding: 0 12px;
+  }
+
+  .topbar {
+    height: 105px;
+  }
+
+  .top-end {
+    min-width: 0;
+    max-width: 42%;
+  }
+
+  #user-menu-btn {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .dropdown {
+    max-width: calc(100vw - 32px);
+  }
+
+  /* 手机上工作台随页面滚动，正文栏单独占接近一屏，避免被列表和标题挤压 */
+  .workspace-view {
+    height: auto;
+    min-height: calc(100vh - 105px);
+  }
+
+  .document-sidebar {
+    flex: 0 0 auto;
+    min-height: 0;
+  }
+
+  .work-main,
+  .work-detail {
+    min-height: 0;
+    flex: none;
+  }
+
+  .work-title {
+    position: relative;
+    display: block;
+    min-height: 86px;
+    padding: 10px 14px;
+  }
+
+  .work-title h1 {
+    padding-right: 88px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .work-title .toolbar {
+    position: absolute;
+    top: 7px;
+    right: 12px;
+  }
+
+  .file-meta {
+    gap: 4px 8px;
+    overflow-wrap: anywhere;
+  }
+
+  #mobile-pane-switch {
+    display: flex;
+    flex: 0 0 42px;
+    border-bottom: 1px solid var(--line);
+    background: #fff;
+  }
+
+  #mobile-pane-switch button {
+    flex: 1;
+    min-height: 40px;
+  }
+
+  #mobile-pane-switch [aria-pressed=true] {
+    color: var(--blue);
+    background: #eff2ff;
+    box-shadow: inset 0 -2px var(--blue);
+  }
+
+  .compare {
+    flex: none;
+    height: calc(100vh - 150px);
+    min-height: 420px;
+    overflow: hidden;
+  }
+
+  .original-column,
+  .text-column {
+    height: 100%;
+    flex: 1;
+    overflow: hidden;
+  }
+
+  [data-mobile-pane=text]>.compare>.original-column,
+  [data-mobile-pane=original]>.compare>.text-column {
+    display: none;
+  }
+
+  .source-body {
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .page-thumbs {
+    display: flex;
+    width: 100%;
+    gap: 10px;
+    padding: 6px 10px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    overflow-x: auto;
+  }
+
+  .thumb {
+    flex: 0 0 64px;
+    height: 48px;
+    margin: 0;
+  }
+
+  .original-stage {
+    min-height: 0;
+  }
+
+  .result-head {
+    height: auto;
+    min-height: 84px;
+    flex-wrap: wrap;
+    gap: 0;
+  }
+
+  .result-head .tabbar {
+    height: 40px;
+  }
+
+  .result-tools {
+    margin-left: auto;
+  }
+
+  .column-title .result-tools button {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .page-status-line {
+    flex-shrink: 0;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .text-foot {
+    flex-shrink: 0;
+  }
+
+  .review-bottom {
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+    flex-shrink: 0;
+    flex-wrap: nowrap;
+    min-height: 64px;
+    padding: 8px 12px;
+  }
+
+  .review-bottom>span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .review-bottom>div {
+    flex-shrink: 0;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: 190px;
+  }
+
+  .work-warning {
+    max-height: 64px;
+    overflow: auto;
+    flex-shrink: 0;
+  }
+
+  input,
+  select,
+  textarea,
+  .search-box input,
+  .copy-dialog textarea {
+    font-size: 16px;
+  }
+
+  dialog,
+  .copy-dialog,
+  .auth-card {
+    max-width: calc(100vw - 32px);
+    max-height: calc(100vh - 32px);
+    overflow: auto;
+  }
+
+  .auth-overlay {
+    padding: 16px;
+  }
+
+  .auth-card {
+    padding: 24px;
+  }
+
+  #list-filter,
+  #display-options {
+    left: 16px;
+    right: 16px;
+    max-width: calc(100vw - 32px);
+    max-height: calc(100vh - 150px);
+    overflow: auto;
   }
 }

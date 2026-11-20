@@ -497,7 +497,30 @@
       return '新密码须同时包含字母和数字';
     return '';
   }
+  function historyDateRange(preset, today) {
+    if(!(today instanceof Date) || Number.isNaN(today.getTime()))
+      return {};
+    const end = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    const start = new Date(end.getTime());
+    if(preset === '3m') {
+      start.setDate(1);
+      start.setMonth(start.getMonth() - 3);
+      const last = new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate();
+      start.setDate(Math.min(end.getDate(), last));
+    }
+    else if(['today', '7d', '30d'].includes(preset))
+      start.setDate(start.getDate() - ({today: 0, '7d': 6, '30d': 29}[preset]));
+    else
+      return {};
+    function localDate(date) {
+      return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') +
+        '-' + String(date.getDate()).padStart(2, '0');
+    }
+    return {from: localDate(start), to: localDate(end)};
+  }
+
   const api = {
+    historyDateRange,
     DEFAULT_MODEL_PROMPT,
     MODEL_PRESETS,
     modelEndpoint,

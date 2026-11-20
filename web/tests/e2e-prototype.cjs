@@ -2,11 +2,14 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const {start,wait}=require('./e2e-proto-driver.cjs');
 const {modelsFlow}=require('./e2e-models.cjs');
+const {mobileFlow,mobileLoginFlow}=require('./e2e-mobile.cjs');
+const {desktopHistory}=require('./e2e-history.cjs');
 async function main(){
   const session=await start(),{browser:b,page:p,temp}=session;
   try{
     await wait(()=>b.visible('#login-form'),'login ready');
     for(const [w,h] of [[1536,900],[1366,768]])await p.shot('login',w,h);
+    await mobileLoginFlow(b);
     await p.login('protoadmin','AdminTemp1234','AdminFinal1234');
     await modelsFlow(b,p,temp);
     await p.route('settings');await b.click('[data-testid="admin-tab-settings"]');
@@ -60,8 +63,22 @@ async function main(){
     await wait(async()=>!/proto-three\.pdf/.test(await b.text('#document-list'))&&/proto-main\.png/.test(await b.text('#document-list')),'image filter excludes PDF');
     await b.click('#favorite-tab');await wait(async()=>/proto-main\.png/.test(await b.text('#document-list'))&&!/long-proto/.test(await b.text('#document-list')),'favorites exclude other files');await b.click('#recent-tab');
     await p.route('history');await wait(()=>b.visible('[data-testid="history-query"]'),'history loaded');await b.fill('#history input[name="q"]','proto-main');await b.click('[data-testid="history-query"]');await wait(()=>b.visible('[data-testid="history-open-'+first.id+'"]'),'reviewed history result');
+    await desktopHistory(b,p);
     for(const [w,h] of [[1536,900],[1366,768]])await p.shot('history',w,h);
     await b.click('[data-testid="history-open-'+first.id+'"]');await wait(async()=>(await b.text('#current-name'))===names[0],'history opens material');
+    await p.logout();await p.login('protoadmin','AdminFinal1234');
+    const mobileName='mobile-admin.png',mobileFile=path.join(temp,mobileName);
+    fs.copyFileSync(path.join(__dirname,'fixtures','sample.png'),mobileFile);
+    await p.importFile(mobileFile);await p.finished(mobileName);
+    await wait(async()=>/完成/.test(await b.text('#doc-status')),'mobile recognized material ready');
+    await b.click('#confirm-review');
+    await wait(async()=>(await p.detail(mobileName)).review_status==='reviewed','mobile history material reviewed');
+    await mobileFlow(b,p);
+    await p.route('workspace');
+    assert.equal(await b.visible('#mobile-pane-switch'),false,'desktop mobile switch hidden');
+    assert.equal(await b.visible('.original-column'),true,'desktop original retained');
+    assert.equal(await b.visible('.text-column'),true,'desktop text retained');
+    await p.shot('workspace-after-mobile',1536,900,mobileName);
     assert.deepEqual(b.errors,[],'no uncaught exceptions or console errors');
     console.log('PASS prototype E2E: forced passwords, roles/settings errors, PNG/PDF, autosave/refresh/restore, manual-edit protection, warning review, retry, TXT/JSON, favorites/search/filter, history, 1536x900/1366x768 screenshots');
   }finally{await session.close();}
