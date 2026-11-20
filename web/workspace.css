@@ -59,14 +59,69 @@
 }
 
 .doc-row {
-  display: flex;
+  position: relative;
   width: 100%;
-  gap: 10px;
-  align-items: flex-start;
-  padding: 16px 12px;
   border-left: 3px solid transparent;
   text-align: left;
   border-bottom: 1px solid #f0f1f6;
+}
+
+.doc-open {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 12px;
+  text-align: left;
+}
+
+.doc-row-main small {
+  display: flex;
+  align-items: center;
+  padding-right: 48px;
+  min-height: 22px;
+  overflow-wrap: anywhere;
+}
+
+.doc-actions {
+  position: absolute;
+  right: 8px;
+  bottom: 9px;
+  display: flex;
+}
+
+.doc-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  font: 12px/1 sans-serif;
+  color: #838ba2;
+  opacity: 0;
+}
+
+.doc-action svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.doc-row:hover .doc-action,
+.doc-row:focus-within .doc-action,
+.doc-row.active .doc-action,
+.doc-action.is-favorite {
+  opacity: 1;
+}
+
+.doc-action.is-favorite,
+.doc-action:hover {
+  color: var(--blue);
 }
 
 .doc-row.active {
@@ -79,7 +134,7 @@
   background: #fff;
   border: 1px solid #e5e7f1;
   border-radius: 4px;
-  padding: 8px 4px;
+  padding: 5px 4px;
   color: #7f87b3;
 }
 
@@ -95,7 +150,8 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  margin: 0 0 8px;
+  margin: 0 0 2px;
+  line-height: 1.5;
 }
 
 .doc-row-main small {
@@ -266,6 +322,7 @@
   border-right: 1px solid #e3e6ef;
   background: #f8f9fc;
   overflow: auto;
+  overflow-x: hidden;
   padding: 12px 7px;
 }
 

@@ -164,3 +164,12 @@ test('未配置模型地址时可保存其他参数，也可清空允许为空�
  assert.deepEqual(core.validateSettings(items,{api_url:'',max_tokens:'8192'},[]),{values:{max_tokens:8192},reset:[]});
  assert.deepEqual(core.validateSettings([{...items[0],value:'http://localhost/ocr'}],{api_url:''},[]),{values:{api_url:''},reset:[]});
 });
+
+test('shortTime formats list timestamps compactly',()=>{
+ const assert=require('node:assert/strict'),core=require('../core.js');
+ const now=new Date(2026,10,19,10,0);
+ assert.equal(core.shortTime(new Date(2026,0,5,8,3).toISOString(),now),'01-05 08:03');
+ assert.equal(core.shortTime(new Date(2025,11,31,23,59).toISOString(),now),'2025-12-31');
+ assert.equal(core.shortTime('',now),'—');
+ assert.equal(core.shortTime('not-a-date',now),'—');
+});

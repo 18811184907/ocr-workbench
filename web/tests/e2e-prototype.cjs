@@ -4,6 +4,42 @@ const {start,wait}=require('./e2e-proto-driver.cjs');
 const {modelsFlow}=require('./e2e-models.cjs');
 const {mobileFlow,mobileLoginFlow}=require('./e2e-mobile.cjs');
 const {desktopHistory}=require('./e2e-history.cjs');
+async function listActionsFlow(b,p,temp,mainName){
+  const name='proto-delete-only.png',file=path.join(temp,name);
+  fs.copyFileSync(path.join(__dirname,'fixtures','sample.png'),file);
+  await p.importFile(file);const doc=await p.finished(name);
+  await b.clickText('#document-list button b',mainName);
+  await wait(async()=>(await b.text('#current-name'))===mainName,'main material open');
+  const row='[data-document-id="'+doc.id+'"]',favorite=row+' .doc-favorite';
+  await b.evaluate('document.activeElement.blur()');
+  assert.equal(await b.evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(favorite)})).opacity`),'0','inactive actions hidden');
+  const rect=await b.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(row)});e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+  await b.send('Input.dispatchMouseEvent',{type:'mouseMoved',...rect});
+  await wait(()=>b.evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(favorite)})).opacity==='1'`),'hover shows actions');
+  await p.shot('workspace-list-actions',1536,900,name);
+  await b.click(favorite);await wait(async()=>(await p.detail(name)).favorite,'row favorite persisted');
+  assert.equal(await b.text('#current-name'),mainName,'favorite does not open material');
+  await b.click('#favorite-tab');
+  await wait(()=>b.visible(favorite),'favorite material appears');
+  assert.equal(await b.text(favorite),'★');
+  await b.click(favorite);await wait(async()=>!await b.visible(row),'unfavorite removes row');
+  await b.click('#recent-tab');await wait(()=>b.visible(row),'recent material returns');
+  await b.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
+  assert.ok(await b.evaluate(`Array.from(document.querySelectorAll('#document-list .doc-action')).every(e=>{const r=e.getBoundingClientRect();return getComputedStyle(e).opacity==='1'&&r.width>=36&&r.height>=36})`),'mobile actions visible and tappable');
+  assert.ok(await b.evaluate('document.documentElement.scrollWidth<=innerWidth'),'mobile has no horizontal overflow');
+  await b.send('Emulation.setDeviceMetricsOverride',{width:1536,height:900,deviceScaleFactor:1,mobile:false});
+  await b.evaluate(`(()=>{const s=document.querySelector('.thumb small');s.style.fontSize='12px'})()`);
+  assert.ok(await b.evaluate(`(()=>{const t=document.querySelector('.page-thumbs'),s=t.querySelector('small');return getComputedStyle(t).overflowX==='hidden'&&s.scrollWidth<=s.clientWidth&&getComputedStyle(s).textAlign==='center'})()`),'thumbnail status wraps at 12px');
+  await b.evaluate(`document.querySelector('.thumb small').style.fontSize=''`);
+  await b.clickText('#document-list button b',name);await wait(async()=>(await b.text('#current-name'))===name,'deletion fixture open');
+  await b.click(row+' .doc-delete');await wait(()=>b.visible('#delete-dialog'),'delete confirmation');
+  assert.match(await b.text('#delete-message'),/proto-delete-only.png/);
+  assert.ok((await b.request('/documents?mine=1')).items.some(d=>d.id===doc.id),'confirmation required');
+  await b.click('#apply-delete');
+  await wait(async()=>!await b.visible(row)&&await b.visible('#work-empty'),'deleted row removed and workspace cleared');
+  assert.ok(!(await b.request('/documents?mine=1')).items.some(d=>d.id===doc.id),'deleted document absent from API');
+  await b.clickText('#document-list button b',mainName);await wait(async()=>(await b.text('#current-name'))===mainName,'main restored');
+}
 async function main(){
   const session=await start(),{browser:b,page:p,temp}=session;
   try{
@@ -26,6 +62,7 @@ async function main(){
     fs.copyFileSync(path.join(__dirname,'fixtures','three-pages.pdf'),path.join(temp,'proto-three.pdf'));
     await p.importFile(path.join(temp,names[0]));const first=await p.finished(names[0]);
     await wait(async()=>/完成/.test(await b.text('#doc-status')),'PNG complete UI');
+    await listActionsFlow(b,p,temp,names[0]);
     await p.route('home');
     for(const [w,h] of [[1536,900],[1366,768]])await p.shot('home',w,h);
     await b.click('#sample-grid button');

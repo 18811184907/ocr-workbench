@@ -497,6 +497,17 @@
       return '新密码须同时包含字母和数字';
     return '';
   }
+  // 列表行用短时间：今年写「MM-DD HH:mm」，往年写「YYYY-MM-DD」，给行内图标留位置
+  function shortTime(value, now) {
+    const d = new Date(value), ref = now || new Date();
+    if(!value || Number.isNaN(d.getTime()))
+      return '—';
+    const pad = n => String(n).padStart(2, '0'), day = pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+    if(d.getFullYear() !== ref.getFullYear())
+      return d.getFullYear() + '-' + day;
+    return day + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+
   function historyDateRange(preset, today) {
     if(!(today instanceof Date) || Number.isNaN(today.getTime()))
       return {};
@@ -521,6 +532,7 @@
 
   const api = {
     historyDateRange,
+    shortTime,
     DEFAULT_MODEL_PROMPT,
     MODEL_PRESETS,
     modelEndpoint,

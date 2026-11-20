@@ -1,0 +1,4 @@
+- A 已实现行内收藏、确认删除、删除前保存、示例本地操作及只读限制：[workspace.js:109](E:/大模型/OCR/ocr-app/web/workspace.js:109)、[workspace.js:459](E:/大模型/OCR/ocr-app/web/workspace.js:459)。显示规则及点击区见 [workspace.css:92](E:/大模型/OCR/ocr-app/web/workspace.css:92)、[responsive.css:271](E:/大模型/OCR/ocr-app/web/responsive.css:271)。
+- B 已隐藏桌面页签横向滚动条，状态居中并允许换行：[workspace.css:317](E:/大模型/OCR/ocr-app/web/workspace.css:317)、[responsive.css:717](E:/大模型/OCR/ocr-app/web/responsive.css:717)。裁决：保留完整状态；理由是保持原文；代价是大字号时按钮可能增高。
+- 已增加删除对话框并更新全部资源版本号：[index.html:256](E:/大模型/OCR/ocr-app/web/index.html:256)、[index.html:7](E:/大模型/OCR/ocr-app/web/index.html:7)。完整前端检查及 portable 验证通过，58 项测试通过：[workspace.test.cjs:13](E:/大模型/OCR/ocr-app/web/tests/workspace.test.cjs:13)。
+- 未验证项：浏览器初始化报 `CDP timeout: Page.enable`，新增端到端断言未执行，指定截图未生成，需 Claude 在沙箱外运行：[e2e-prototype.cjs:7](E:/大模型/OCR/ocr-app/web/tests/e2e-prototype.cjs:7)。进度与裁决见 [T11-list-actions.progress.md:1](E:/大模型/OCR/ocr-app/qa/dispatch/T11-list-actions.progress.md:1)。

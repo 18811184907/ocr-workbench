@@ -76,10 +76,6 @@ html {
     margin-left: 8px;
   }
 
-  .document-sidebar {
-    width: 183px;
-  }
-
   .work-title {
     padding: 12px 15px;
   }
@@ -256,7 +252,33 @@ html {
   .doc-row {
     min-width: 185px;
     max-width: 185px;
-    padding: 11px 9px;
+    padding: 0;
+  }
+
+  .doc-open {
+    padding: 8px 9px;
+  }
+
+  .doc-actions {
+    right: 4px;
+    bottom: 2px;
+  }
+
+  .doc-action {
+    width: 36px;
+    height: 36px;
+    opacity: 1;
+    font-size: 14px;
+  }
+
+  .doc-action svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  .doc-row-main small {
+    padding-right: 0;
+    padding-bottom: 32px;
   }
 
   .sidebar-foot {
@@ -344,7 +366,6 @@ html {
 }
 
 .document-sidebar {
-  width: 260px;
   background: white;
   padding-top: 8px;
 }
@@ -697,7 +718,16 @@ html {
 .page-thumbs small {
   margin-top: 6px;
   font-size: 8px;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+@media(min-width:761px) {
+  .thumb {
+    min-height: 58px;
+    height: auto;
+  }
 }
 
 #list-filter,
@@ -764,9 +794,19 @@ html {
   width: auto!important;
 }
 
+/* 标题区与左侧「最近上传」标题行同高，两条分隔线对齐 */
 .work-title {
-  min-height: 73px;
-  height: auto;
+  height: 56px;
+  min-height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.work-title h1 {
+  margin-bottom: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .work-title>div:first-child {

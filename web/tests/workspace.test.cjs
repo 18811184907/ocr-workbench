@@ -2,13 +2,56 @@
 const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
 function harness(doc,overrides){
  const nodes={},calls=[];
- class Node{constructor(){this.children=[];this.value='';this.style={};this.dataset={};this.classList={toggle(){}};}set textContent(s){this.text=s;this.children=[];}get textContent(){return this.text||'';}get childNodes(){return this.children;}append(...ns){this.children.push(...ns);}after(){}setAttribute(){}focus(){}get firstElementChild(){return this.children[0];}}
- const $=id=>nodes[id]||(nodes[id]=new Node()),el=(tag,text)=>{const n=new Node();if(text!==undefined)n.textContent=text;return n;},button=(text,handler)=>{const n=el('button',text);n.onclick=handler;return n;};
+ class Node{constructor(){this.children=[];this.value='';this.style={};this.dataset={};this.attributes={};this.classList={toggle(){}};}set textContent(s){this.text=s;this.children=[];}get textContent(){return this.text||'';}get childNodes(){return this.children;}append(...ns){this.children.push(...ns);}after(){}setAttribute(k,v){this.attributes[k]=v;}focus(){}showModal(){this.open=true;}close(){this.open=false;}get firstElementChild(){return this.children[0];}}
+ const $=id=>nodes[id]||(nodes[id]=new Node()),el=(tag,text,cls)=>{const n=new Node();n.tagName=tag;n.className=cls||'';if(text!==undefined)n.textContent=text;return n;},button=(text,handler,cls)=>{const n=el('button',text,cls);n.onclick=handler;return n;};
  const api={getDocument:async()=>{calls.push('get');return {document:doc};},listDocuments:async()=>{calls.push('list');return {items:[],total:0};},registerExport:async()=>calls.push('export')};
  Object.assign(api,overrides);
- const context={window:{},document:{querySelectorAll:()=>[],activeElement:null},OCRCore:require('../core.js'),OCREditor:require('../editor.js'),OCRSamples:[{name:'示例.pdf',title:'样张',category:'合同',pages:['全文']}],OCRUI:{$,el,button,guard:f=>f,time:()=>'',toast(){},download(){},copy:async()=>{},confirm:async()=>false},Blob,Map,Set,setTimeout,clearTimeout,setInterval(){}};
+ const context={window:{},document:{querySelectorAll:()=>[],activeElement:null,createElementNS:(ns,tag)=>el(tag)},OCRCore:require('../core.js'),OCREditor:require('../editor.js'),OCRSamples:[{name:'示例.pdf',title:'样张',category:'合同',pages:['全文']}],OCRUI:{$,el,button,guard:f=>f,time:()=>'',toast(){},download(){},copy:async()=>{},confirm:async()=>false},Blob,Map,Set,setTimeout,clearTimeout,setInterval(){}};
  vm.runInNewContext(fs.readFileSync(require.resolve('../workspace.js'),'utf8'),context);let work;work=context.window.OCRWorkspace.create({api,user:()=>({role:'operator'}),route:async()=>work.show()});return {work,nodes,calls};
 }
+function action(h,index,label){return h.nodes['document-list'].children[index].children[1].children.find(n=>n.attributes['aria-label']===label);}
+test('材料行使用独立打开按钮及两个操作按钮，收藏不打开材料并同步标题',async()=>{
+ const doc={id:1,name:'测试.png',editable:true,category:'图片',pages:[{page_no:1,status:'done',text:'内容',model_text:'内容'}]};
+ const h=harness(doc,{listDocuments:async()=>({items:[doc],total:1}),request:async(route,options)=>{assert.equal(route,'/documents/1/favorite');assert.equal(options.method,'PUT');return {favorite:options.body.favorite};}});
+ await h.work.show();const row=h.nodes['document-list'].children[0];
+ assert.equal(row.tagName,'div');assert.equal(row.children[0].tagName,'button');
+ assert.equal(row.children[1].children.length,2);
+ await action(h,0,'收藏').onclick();assert.equal(h.work.current(),null);assert.deepEqual(h.calls,[]);
+ assert.equal(action(h,0,'取消收藏').textContent,'★');
+ await row.children[0].onclick();assert.match(h.nodes['favorite-current'].textContent,/已收藏/);
+ await action(h,0,'取消收藏').onclick();assert.match(h.nodes['favorite-current'].textContent,/☆/);
+});
+test('示例材料删除先确认，取消不删除，确认仅改本地并回到空状态',async()=>{
+ const h=harness(null,{deleteDocument:async()=>assert.fail('示例不能请求删除接口')});await h.work.addSample(0);
+ await action(h,0,'删除').onclick();assert.equal(h.nodes['delete-dialog'].open,true);
+ assert.match(h.nodes['delete-message'].textContent,/示例.pdf/);assert.ok(h.work.current());
+ h.nodes['cancel-delete'].onclick();assert.ok(h.work.current());
+ await action(h,0,'删除').onclick();await h.nodes['apply-delete'].onclick();
+ assert.equal(h.work.current(),null);assert.equal(h.nodes['work-empty'].hidden,false);
+ assert.equal(h.nodes['document-list'].children[0].textContent,'未找到匹配材料');assert.deepEqual(h.calls,['list']);
+});
+test('只读材料没有删除按钮，收藏失败保留状态',async()=>{
+ const doc={id:2,name:'只读.png',editable:false};const h=harness(doc,{listDocuments:async()=>({items:[doc],total:1}),request:async()=>{throw new Error('收藏失败');}});
+ await h.work.show();assert.equal(action(h,0,'删除'),undefined);
+ await assert.rejects(action(h,0,'收藏').onclick(),/收藏失败/);assert.equal(action(h,0,'取消收藏'),undefined);
+});
+test('删除当前材料先保存，保存或删除失败均保留材料及确认框，可重试',async()=>{
+ const doc={id:3,name:'待删.png',editable:true,category:'图片',pages:[{page_no:1,version:1,status:'done',text:'原文',model_text:'原文'}]};
+ const order=[];let saveFail=true,deleteFail=true,removed=false;
+ const h=harness(doc,{listDocuments:async()=>({items:removed?[]:[doc],total:removed?0:1}),saveText:async(id,page,body)=>{order.push('save');if(saveFail)throw new Error('保存失败');assert.equal(body.text,'修改');return {page:{version:2}};},deleteDocument:async(id)=>{assert.equal(id,3);order.push('delete');if(deleteFail)throw new Error('删除失败');removed=true;}});
+ await h.work.open(3);h.nodes['text-editor'].oninput({target:{value:'修改'}});
+ await action(h,0,'删除').onclick();await assert.rejects(h.nodes['apply-delete'].onclick(),/保存失败/);
+ assert.deepEqual(order,['save']);assert.equal(h.work.current().id,3);assert.equal(h.nodes['delete-dialog'].open,true);
+ saveFail=false;await assert.rejects(h.nodes['apply-delete'].onclick(),/删除失败/);assert.equal(h.work.current().id,3);
+ assert.equal(h.nodes['apply-delete'].disabled,false);deleteFail=false;await h.nodes['apply-delete'].onclick();
+ assert.deepEqual(order,['save','save','delete','delete']);assert.equal(h.work.current(),null);
+});
+test('示例收藏在我的收藏中出现，标题区取消收藏使行移除',async()=>{
+ const h=harness();await h.work.addSample(0);await action(h,0,'收藏').onclick();
+ await h.nodes['favorite-tab'].onclick();assert.equal(h.nodes['document-list'].children.length,1);
+ await h.nodes['favorite-current'].onclick();assert.equal(h.nodes['document-list'].children[0].textContent,'未找到匹配材料');
+ assert.match(h.nodes['favorite-current'].textContent,/☆/);
+});
 test('示例只读取服务器列表，核对和导出不请求示例材料接口',async()=>{const h=harness();await h.work.addSample(0);assert.deepEqual(h.calls,['list']);assert.match(h.nodes['current-meta'].textContent,/示例，不保存/);await h.nodes['confirm-review'].onclick();await h.nodes['export-txt'].onclick();assert.deepEqual(h.calls,['list']);assert.equal(h.work.current().review_status,'reviewed');});
 
 test('从首页打开示例仍显示服务器材料，示例排在最前',async()=>{
@@ -17,8 +60,8 @@ test('从首页打开示例仍显示服务器材料，示例排在最前',async(
  await h.work.addSample(0);
  const rows=h.nodes['document-list'].children;
  assert.equal(rows.length,2);
- assert.equal(rows[0].children[1].children[0].textContent,'示例.pdf');
- assert.equal(rows[1].children[1].children[0].textContent,'已上传.png');
+ assert.equal(rows[0].children[0].children[1].children[0].textContent,'示例.pdf');
+ assert.equal(rows[1].children[0].children[1].children[0].textContent,'已上传.png');
  assert.equal(queries[0].mine,1);
 });
 

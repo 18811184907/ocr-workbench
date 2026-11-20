@@ -10,7 +10,7 @@
       }, listSerial = 0, pollBusy = false, listBusy = false, active = false;
     let listLoading = false, listLoaded = false, listError = false;
     const samples = [], cache = new Map(), uploadStates = new Map();
-    let searchTimer;
+    let searchTimer, deleteTarget = null;
     $('mobile-pane-switch').onclick = event => {
       const target = event.target.closest('button[data-mobile-pane]');
       if(!target)
@@ -110,19 +110,48 @@
       $('document-list').textContent = '';
       const visible = samples.filter(sampleMatches).slice().reverse().concat(list);
       for(const d of visible) {
-        const b = button('', ui.guard(() => open(d.id)), 'doc-row' + (current &&
-          current.id === d.id ? ' active' : '')), main = el('div', undefined,
-            'doc-row-main');
+        const row = el('div', undefined, 'doc-row' + (current &&
+          current.id === d.id ? ' active' : ''));
+        const b = button('', ui.guard(() => open(d.id)), 'doc-open'), main =
+          el('div', undefined, 'doc-row-main');
+        row.dataset.documentId = String(d.id);
         main.append(el('b', d.name));
-        const progress = uploadStates.get(d.id), state = progress ? '上传 ' + progress
-          .done + '/' + progress.total + (progress.failed ? ' · ' + progress.failed +
-            ' 页失败' :
-            '') : core
-              .recognitionName(d.pages ? core.recognitionStatus(d.pages) : d.recognition);
-        main.append(el('small', (d.sample ? '示例 · ' : ui.time(d.created_at) + ' · ') + (
-          d.page_count || d.pages && d.pages.length || 0) + ' 页 · ' + state));
+        // 识别完成是常态，列表行不再写出，只提示上传进度和需要关注的状态
+        const progress = uploadStates.get(d.id), status = d.pages ? core.recognitionStatus(
+          d.pages) : d.recognition, state = progress ? '上传 ' + progress.done + '/' +
+            progress.total + (progress.failed ? ' · ' + progress.failed + ' 页失败' : '') :
+            status === 'done' ? '' : core.recognitionName(status);
+        const pages = (d.page_count || d.pages && d.pages.length || 0) + ' 页';
+        main.append(el('small', (d.sample ? '示例 · ' : core.shortTime(d.created_at) + ' · ') +
+          pages + (state ? ' · ' + state : '')));
         b.append(el('span', d.kind === 'pdf' ? 'PDF' : 'IMG', 'doc-symbol'), main);
-        $('document-list').append(b);
+        const actions = el('div', undefined, 'doc-actions');
+        const favorite = button(d.favorite ? '★' : '☆', ui.guard(() => toggleFavorite(d)),
+          'doc-action doc-favorite' + (d.favorite ? ' is-favorite' : ''));
+        const label = d.favorite ? '取消收藏' : '收藏';
+        favorite.setAttribute('aria-label', label);
+        favorite.title = label;
+        actions.append(favorite);
+        if(d.editable !== false) {
+          const remove = button('', () => {
+            deleteTarget = d;
+            $('delete-message').textContent = '删除后「' + d.name +
+              '」将从列表和历史记录中移除，原件 7 天后清理。确定删除？';
+            $('delete-dialog').showModal();
+          }, 'doc-action doc-delete');
+          const icon = document.createElementNS('http:' + '/' + '/www.w3.org/2000/svg', 'svg');
+          icon.setAttribute('viewBox', '0 0 24 24');
+          icon.setAttribute('aria-hidden', 'true');
+          const path = document.createElementNS(icon.namespaceURI, 'path');
+          path.setAttribute('d', 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7');
+          icon.append(path);
+          remove.append(icon);
+          remove.setAttribute('aria-label', '删除');
+          remove.title = '删除';
+          actions.append(remove);
+        }
+        row.append(b, actions);
+        $('document-list').append(row);
       }
       if(!visible.length || listLoading || listError) {
         const message = listLoading || !listLoaded && !listError ? '加载中…' : listError ?
@@ -428,23 +457,67 @@
         });
       ui.toast('已导出' + (json ? ' JSON' : ' TXT'));
     }
-    $('favorite-current').onclick = ui.guard(async () => {
-      if(!current)
-        return;
-      if(current.sample)
-        current.favorite = !current.favorite;
-      else
-        current.favorite = (await api.request('/documents/' + current.id + '/favorite', {
+    async function toggleFavorite(doc) {
+      const value = doc.sample ? !doc.favorite :
+        (await api.request('/documents/' + doc.id + '/favorite', {
           method: 'PUT',
           body: {
-            favorite: !current.favorite
+            favorite: !doc.favorite
           }
         })).favorite;
-      renderMeta();
-      if(!current.sample)
+      doc.favorite = value;
+      if(cache.has(doc.id))
+        cache.get(doc.id).favorite = value;
+      for(const item of list)
+        if(item.id === doc.id)
+          item.favorite = value;
+      if(current && current.id === doc.id) {
+        current.favorite = value;
+        renderMeta();
+      }
+      renderList();
+      if(!doc.sample)
         await loadList();
-      else
-        renderList();
+    }
+    $('favorite-current').onclick = ui.guard(async () => {
+      if(current)
+        await toggleFavorite(current);
+    });
+    $('cancel-delete').onclick = () => {
+      deleteTarget = null;
+      $('delete-dialog').close();
+    };
+    $('delete-dialog').oncancel = () => {
+      deleteTarget = null;
+    };
+    $('apply-delete').onclick = ui.guard(async () => {
+      const doc = deleteTarget;
+      if(!doc || doc.editable === false)
+        return;
+      $('apply-delete').disabled = true;
+      try {
+        if(current && current.id === doc.id)
+          await flush();
+        if(!doc.sample)
+          await api.deleteDocument(doc.id);
+        const index = samples.findIndex(item => item.id === doc.id);
+        if(index !== -1)
+          samples.splice(index, 1);
+        list = list.filter(item => item.id !== doc.id);
+        cache.delete(doc.id);
+        uploadStates.delete(doc.id);
+        if(current && current.id === doc.id)
+          current = null;
+        deleteTarget = null;
+        $('delete-dialog').close();
+        render();
+        ui.toast('已删除');
+        if(!doc.sample)
+          await loadList();
+      }
+      finally {
+        $('apply-delete').disabled = false;
+      }
     });
     $('recent-tab').onclick = ui.guard(() => selectList(false));
     $('favorite-tab').onclick = ui.guard(() => selectList(true));
