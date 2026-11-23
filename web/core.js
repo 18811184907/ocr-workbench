@@ -1,7 +1,9 @@
 (function(root) {
   'use strict';
 
-  const DEFAULT_MODEL_PROMPT = '识别图片中的全部文字，按原有阅读顺序和段落输出纯文本；表格用 Markdown 表格；不要添加任何解释。';
+  const DEFAULT_MODEL_PROMPT = '逐字转写图片中的全部文字，保持原文的段落、顺序和用词，' +
+    '不要总结、不要改写、不要合并或省略重复内容，不要把段落整理成表格；' +
+    '只有原图本身是表格时才输出 Markdown 表格。不要添加任何解释。';
   const MODEL_PRESETS = Object.freeze([
     ['行内 PaddleOCR-VL（vLLM 部署）', 'openai', '', 'PaddleOCR-VL-1.6',
       '填内网地址，如 http://10.x.x.x:8000/v1', 'OCR:'],
@@ -213,6 +215,42 @@
       height: Math.max(1, Math.round(h * r))
     };
   }
+  function splitPoints(rowInk, height, parts) {
+    const minimum = Math.ceil(height * .2), width = rowInk && rowInk.width;
+    if(!Number.isInteger(height) || height <= 0 || ![2, 3, 4].includes(parts) ||
+      !rowInk || rowInk.length !== height || minimum * parts > height ||
+      !Number.isFinite(width) || width <= 0 ||
+      !Array.from(rowInk).every(n => Number.isFinite(n) && n >= 0))
+      throw new RangeError('切片尺寸或墨迹数据无效');
+    const points = [], threshold = width * .005;
+    let previous = 0;
+    for(let part = 1; part < parts; part++) {
+      const target = height * part / parts;
+      const low = Math.max(previous + minimum, Math.ceil(target - height * .15));
+      const high = Math.min(height - (parts - part) * minimum, Math.floor(target + height * .15));
+      let best = low, least = low, run = -1, longest = 0;
+      for(let y = low; y <= high + 1; y++) {
+        if(y <= high && rowInk[y] < rowInk[least])
+          least = y;
+        if(y <= high && rowInk[y] <= threshold) {
+          if(run < 0)
+            run = y;
+        }
+        else if(run >= 0) {
+          const length = y - run, middle = Math.floor((run + y - 1) / 2);
+          if(length > longest || length === longest && Math.abs(middle - target) < Math.abs(best - target)) {
+            longest = length;
+            best = middle;
+          }
+          run = -1;
+        }
+      }
+      previous = longest ? best : least;
+      points.push(previous);
+    }
+    return points;
+  }
+
   const statusNames = {
     waiting: '待识别',
     queued: '排队中',
@@ -295,10 +333,15 @@
     String(text || '').split(/\n\s*\n/).filter(block => block.trim()).forEach((block,
       index) => {
       const lines = block.split('\n');
-      if(index === 0 || /^(第[一二三四五六七八九十]+条|[一二三四五六七八九十]+、)/.test(lines[0])) {
+      const first = lines[0].trim().replace(/^#{1,6}\s+/, '');
+      // 只把短句当标题；「一、工作范围。2020年……」这类整段正文含句号或过长，仍按段落显示。
+      const short = first.length <= 30 && !/[。；！？;!?]/.test(first);
+      const numbered = /^(第[一二三四五六七八九十]+条|[一二三四五六七八九十]+、)/.test(first);
+      if(short && (index === 0 || numbered || /^#{1,6}\s+/.test(lines[0].trim()))) {
+        lines.shift();
         output.push({
           type: index === 0 ? 'h2' : 'h3',
-          text: lines.shift()
+          text: first
         });
       }
       if(lines.length)
@@ -531,6 +574,7 @@
   }
 
   const api = {
+    splitPoints,
     historyDateRange,
     shortTime,
     DEFAULT_MODEL_PROMPT,

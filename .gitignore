@@ -22,3 +22,4 @@ web/tests/*-portable-report.txt
 
 # 使用者本人的需求文档（含行内标识，仅留本地）
 docs/需求分析说明书-*.docx
+qa/bench/results/

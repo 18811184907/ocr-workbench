@@ -45,7 +45,7 @@ sudo ./deploy/install.sh                 # 经 nginx HTTPS 反向代理时加 --
 |---|---|---|
 | `max_tokens` | 4096 | 单页输出上限，达到上限的页标为「可能截断」 |
 | `timeout_seconds` | 180 | 单次调用模型的超时秒数 |
-| `max_concurrency` | 2 | 同时识别的页数 |
+| `max_concurrency` | 4 | 同时识别的页数 |
 | `max_documents_per_batch` / `max_pages_per_batch` | 200 / 2000 | 每人每日新建的材料数与页数上限 |
 | `max_file_bytes` / `max_pages` | 30 MB / 30 | 单个文件大小与页数上限 |
 | `min_free_disk_mb` | 1024 | 数据目录剩余空间低于此值时拒绝上传 |
@@ -94,7 +94,7 @@ node web/tests/e2e-prototype.cjs                 # 无头 Edge 全流程走查�
 python deploy/test_deploy.py                     # 部署脚本检查
 ```
 
-接口约定以 `docs/CONTRACT-v2.md` 为准（最新为修订 10），界面以 `design/prototype/` 为准，实施计划见 `docs/plans/2026-11-18-prototype-system.md`。
+接口约定以 `docs/CONTRACT-v2.md` 为准（最新为修订 12），界面以 `design/prototype/` 为准，实施计划见 `docs/plans/2026-11-18-prototype-system.md`。
 
 ## 尚未完成
 

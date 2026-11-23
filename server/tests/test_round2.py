@@ -90,7 +90,7 @@ class Round2(unittest.TestCase):
     def test_missing_explicit_config(self):
         with self.assertRaisesRegex(ValueError, '配置文件不存在'):
             load_config('server/tests/does-not-exist.json', {})
-        self.assertEqual(load_config(environ={}).max_concurrency, 2)
+        self.assertEqual(load_config(environ={}).max_concurrency, 4)
 
 
 

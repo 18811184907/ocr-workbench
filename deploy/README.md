@@ -96,7 +96,7 @@ sudo -u ocr /opt/ocr-workbench/.python /opt/ocr-workbench/server/manage.py reset
 | prompt | 识别提示词，示例 OCR: | 是 |
 | max_tokens | 单页输出上限，示例 4096；达到上限需人工检查截断 | 是 |
 | timeout_seconds | 模型超时 180 秒；后端同时接受 timeout 别名，主键优先 | 是 |
-| max_concurrency | 模型并发，示例 2，按模型承载能力调整 | 是 |
+| max_concurrency | 模型并发，示例 4，按模型承载能力调整 | 是 |
 | queue_wait_seconds | 排队等待上限 300 秒 | 否 |
 | max_region_concurrency | 局部识别独立并发，默认 1；每用户同时最多 1 个请求 | 是 |
 | max_documents_per_batch / max_pages_per_batch | 每个 open 作业最多 200 份、2000 页；超过返回 413 QUOTA_EXCEEDED | 是 |

@@ -5,10 +5,15 @@ import threading
 import time
 import logging
 from contextlib import nullcontext
+from concurrent.futures import ThreadPoolExecutor
 
 from . import audit
 from .db import now, OperationalError, is_busy
 from .ocr_client import ServiceError, recognize
+from .tidy import tidy, join_strips
+
+
+NEAR_LIMIT_RATIO = 0.85
 
 
 class DynamicSlots:
@@ -101,6 +106,26 @@ class QueueWorker:
             with self.activity:
                 self.region_users.discard(user_id)
 
+    def split(self, payloads, sizes, config):
+        """Each strip competes for the same admission slots as whole pages."""
+        def one(item):
+            data, size = item
+            return self._recognize(data, size, self.slots, config=config)
+        # map preserves strip order and the context waits for all calls on failure.
+        with ThreadPoolExecutor(max_workers=len(payloads)) as pool:
+            results = list(pool.map(one, zip(payloads, sizes)))
+        text = join_strips([item[0] for item in results])
+        finish = 'split'
+        if any(item[1] == 'length' for item in results):
+            finish = 'length'
+        elif not config.mock and any(
+                isinstance(usage, dict) and type(usage.get('completion_tokens')) in (int, float) and
+                usage['completion_tokens'] >= NEAR_LIMIT_RATIO * config.max_tokens
+                for _, _, usage in results):
+            finish = 'near_limit'
+        status = 'empty' if not text else ('truncated' if finish != 'split' else 'done')
+        return text, finish, status
+
     def _recognize(self, data, size, slots, admitted=False, config=None):
         deadline = time.monotonic() + self.config.queue_wait_seconds
         while not admitted:
@@ -118,7 +143,8 @@ class QueueWorker:
             self.active += 1
         try:
             config = config or (self.config.snapshot() if hasattr(self.config, 'snapshot') else self.config)
-            return recognize(data, size, config, config.mock)
+            text, finish, usage = recognize(data, size, config, config.mock)
+            return (text if config.mock else tidy(text)), finish, usage
         except ServiceError as exc:
             self.last_error = dict(code=exc.code, time=now())
             raise ServiceError(exc.code, '识别失败，请重试或联系管理员', exc.status, exc.retryable) from None
@@ -221,8 +247,15 @@ class QueueWorker:
             raw = self.storage.read(page['image_path'])
             data = dict(image='data:{};base64,{}'.format(page['image_mime'], base64.b64encode(raw).decode('ascii')),
                         filename=page['name'], page=page['page_no'], pages=page['page_count'], request_id=str(page_id))
-            text, finish, _ = self._recognize(data, len(raw), self.slots, admitted=True, config=config)
+            text, finish, usage = self._recognize(data, len(raw), self.slots, admitted=True, config=config)
             status = 'truncated' if finish == 'length' else ('empty' if not text.strip() else 'done')
+            completion_tokens = usage.get('completion_tokens') if isinstance(usage, dict) else None
+            if (not config.mock and finish != 'length' and status != 'empty' and
+                    type(completion_tokens) in (int, float) and
+                    completion_tokens >= NEAR_LIMIT_RATIO * config.max_tokens):
+                status, finish = 'truncated', 'near_limit'
+            if not config.mock and not text:
+                status = 'empty'
         except ServiceError as exc:
             error = exc
         except Exception:

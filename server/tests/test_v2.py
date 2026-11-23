@@ -35,6 +35,8 @@ class V2Test(unittest.TestCase):
         self.config = load_config(environ={})
         self.config.data_dir = self.folder.name
         self.config.mock = True
+        # 用例按并发 2 设计（如 3 页里须有 1 页排队），不随默认值变化。
+        self.config.max_concurrency = 2
         self.server = create_server(configure(self, self.config), port=0, mock=True)
         self.runner = running(self.server)
         self.runner.__enter__()

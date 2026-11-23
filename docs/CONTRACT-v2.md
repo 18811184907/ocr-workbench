@@ -54,7 +54,7 @@ schema_version(version INTEGER NOT NULL)
 
 ### 审计动作 action
 
-`login`、`login_failed`、`logout`、`password_change`、`user_create`、`user_update`、`password_reset`、`settings_update`、`batch_open`、`batch_close`、`document_create`、`page_upload`、`recognize_done`、`recognize_failed`、`retry`、`cancel`、`region_recognize`、`text_edit`、`text_restore`、`page_reorder`、`fields_update`、`category_change`、`review_confirm`、`review_reset`、`recognize_request`、`favorite`、`export`、`document_delete`、`view_history_document`、`image_purge`（系统动作，user 为空）、`backup`。
+`login`、`login_failed`、`logout`、`password_change`、`user_create`、`user_update`、`password_reset`、`settings_update`、`batch_open`、`batch_close`、`document_create`、`page_upload`、`recognize_done`、`recognize_failed`、`retry`、`cancel`、`region_recognize`、`recognize_split`、`text_edit`、`text_restore`、`page_reorder`、`fields_update`、`category_change`、`review_confirm`、`review_reset`、`recognize_request`、`favorite`、`export`、`document_delete`、`view_history_document`、`image_purge`（系统动作，user 为空）、`backup`。
 
 ## 4. 接口
 
@@ -203,7 +203,7 @@ PageDetail      = {id,page_no,status,text,model_text,model_text_changed:bool,fin
   - **校验**（不符 400 `BAD_REQUEST`，`error.details.field` 指出字段）：`name` 1–50 字且唯一（重名 409 `DUPLICATE_NAME`）；`base_url` 仅 http/https、不含用户名密码、最长 500；`model` 1–100；`prompt` 1–2000；`max_tokens` 16–65536；`temperature` null 或 0–2；`extra_headers` 为字符串到字符串的对象，最多 20 项，头名为 token 字符，不得是 `Host`、`Content-Length`、`Transfer-Encoding`、`Connection`，值不含控制字符、最长 4096；`extra_body` 为对象，序列化后不超过 8 KB，不得含 `messages` 键。
   - **接口**（均需 admin）：
     - `GET /admin/models` → `{ok,active_id,items:[ModelProfile]}`，id=0 排第一，其余按 id。
-    - `POST /admin/models`：`{name,protocol,base_url,model,api_key?,prompt?,max_tokens?,temperature?,extra_headers?,extra_body?}`；`prompt` 缺省为「识别图片中的全部文字，按原有阅读顺序和段落输出纯文本；表格用 Markdown 表格；不要添加任何解释。」，`max_tokens` 缺省 4096，`temperature` 缺省 0。→ `{ok,model:ModelProfile}`，审计 `model_create`。
+    - `POST /admin/models`：`{name,protocol,base_url,model,api_key?,prompt?,max_tokens?,temperature?,extra_headers?,extra_body?}`；`prompt` 缺省为「逐字转写图片中的全部文字，保持原文的段落、顺序和用词，不要总结、不要改写、不要合并或省略重复内容，不要把段落整理成表格；只有原图本身是表格时才输出 Markdown 表格。不要添加任何解释。」，`max_tokens` 缺省 4096，`temperature` 缺省 0。→ `{ok,model:ModelProfile}`，审计 `model_create`。
     - `PUT /admin/models/{id}`：同上字段，可只传改动项；`api_key` 不传为保持、传非空为更新、传空字符串为清除；`extra_headers` 不传为保持、传对象为整体替换。id=0 只接受 `api_url`（即 base_url，字段名仍用 `base_url`）、`api_key`、`model`、`prompt`、`max_tokens`，改被环境变量锁定的字段返回 400；其他字段返回 400。→ `{ok,model}`，审计 `model_update`。
     - `DELETE /admin/models/{id}`：id=0 返回 400；当前使用中的返回 409 `MODEL_IN_USE`。→ `{ok}`，审计 `model_delete`。
     - `PUT /admin/models/active`：`{id}` → `{ok,active_id}`，id 不存在 404，审计 `model_activate`。立即生效：之后开始识别的页用新模型，正在调用的页沿用旧值。
@@ -224,3 +224,22 @@ PageDetail      = {id,page_no,status,text,model_text,model_text_changed:bool,fin
     - `backup`：MySQL 模式打包 `images/`，并用 `mysqldump`（PATH 或配置项 `mysqldump_path`）导出为归档内 `mysql.sql`，密码经环境变量 `MYSQL_PWD` 传递；找不到或导出失败时仍打包图片，以非零退出码结束并提示数据库部分未备份。
     - `restore`：MySQL 模式只恢复图片；归档含 `mysql.sql` 时提示由 DBA 用 mysql 客户端导入，不自动导入。
     - 新增 `migrate-to-mysql --from <SQLite 数据目录>`：要求 `db_backend=mysql`、服务已停止、源库 schema 为 3（低版本先自动升级）、目标库业务表为空；按外键顺序逐表复制并保留 id，按 500 行或约 4 MB 分批，完成后逐表核对行数（不一致则非零退出），把各表 AUTO_INCREMENT 调到 `MAX(id)+1`；源与目标数据目录不同时复制图片。
+- 2026-11-22 修订 11（识别结果后处理；本修订与前文冲突处以本修订为准）：
+  - **接近输出上限**：整页识别继续将 `finish_reason='length'` 记为 `truncated`；否则，若 `usage.completion_tokens` 为数值且 `>= 0.85 × max_tokens`，非空结果的页状态记为 `truncated`，`finish_reason` 新增值 `near_limit`。阈值为模块常量 `server.queue_worker.NEAR_LIMIT_RATIO=0.85`，使用本次识别调用的配置快照。Anthropic 的 `output_tokens` 沿用修订 9 映射为 `completion_tokens`。usage 未提供或计数无效时不增加截断判断；模拟模式行为不变。局部识别仍不判断截断。
+  - **格式修正**：非模拟的整页和局部识别结果统一调用一次 `server.tidy.tidy(text)`，只改格式，不改文字。规则如下：
+    - 整段仅由一对代码块标记包裹，开头为三个反引号及可选语言标记 `markdown`、`md`、`text`，结尾为三个反引号时，去掉这对标记；正文中间的代码块保留，代码块内部不做表格拼接。
+    - 首个非空行去除首尾空格等字符后长度不超过 30 字、以中文或英文冒号结尾，包含「以下是」「如下」「识别结果」任一项，并且包含「识别」「图片」「图中」「图像」「提取」任一项时，删除该引导语行；「具体要求如下：」这类正文行保留。
+    - Markdown 表格由表头及分隔行（每列至少三个短横线，可带对齐冒号）确认。表格后至多隔一行空行、含竖线的文本，按竖线拆分并去掉首尾空单元格后，若列数等于表头列数，则补齐首尾竖线、接回表格并删除中间空行；列数不符或缺少分隔行时不拼接。
+    - 每行去掉行尾空格、制表符等字符（含 Markdown 两空格硬换行），连续三个及以上换行压成两个，去掉全文首尾空格、制表符和换行等字符。不做繁简转换、不改标点、不合并段落。空输入或全由空格、制表符和换行等字符组成的输入返回空字符串，修正后为空的整页结果记为 `empty`。
+  - **默认并发**：`max_concurrency` 默认值由 2 改为 4（实测见 `qa/bench/report.md`），取值范围不变，管理员仍可在设置页调整。
+  - **写入**：整页结果先完成格式修正，再按原有写入规则保存到 `model_text` 和 `text`；已有人工修改的 `text` 保留。`model_text` 为修正后文本，不另存模型原样输出。
+
+- 2026-11-23 修订 12：截断页自动切片重识别（与此前修订冲突时以本修订为准）。
+  - **新接口**：`POST /documents/{id}/pages/{n}/split`，请求 `{strips:[dataURL,...],version:int}`，返回 `{ok,page:PageDetail}`。权限、材料与页存在性校验同 `region`；经办人及管理员仅可修改自己的可编辑材料。每次须提供 2–4 张切片，各张按 `region` 校验类型、魔数、Base64 和 `max_image_bytes`。段数越界返回 400 `BAD_REQUEST`，页版本不符返回 409 `CONFLICT`。允许页状态为 `truncated`（包括 `near_limit`）、`done`、`empty`；其他状态返回 409 `BUSY`。同一页同时仅能执行一次分段识别。
+  - **调度与写入**：领取页后置为 `recognizing`，每段使用整页队列的 `max_concurrency` 并发槽和同一配置快照，执行相同的 `recognize` 与格式修正，不占用局部识别槽。全部成功后按原顺序拼接；`model_text` 写入拼接结果，`text` 仅在未被人工修改时同步。任一段失败则保留原状态、文本和原 `finish_reason`，返回对应错误码及固定中文提示，不返回上游原始错误内容；识别期间的人工保存不被旧文本覆盖。
+  - **结果状态**：任一段 `finish_reason='length'` 时结果为 `truncated/length`；否则任一段达到修订 11 的接近上限阈值时为 `truncated/near_limit`。其余结果为 `done`，`finish_reason` 新增值 `split`。拼接结果为空时状态为 `empty`。识别成功撤销原有已核对状态，并增加页版本。
+  - **拼接规则**：`server.tidy.join_strips(texts)` 为纯函数。普通段落之间用一个空行连接，忽略空段。前段末尾与后段开头同为 Markdown 表格且列数相同时直接续接，中间不留空行；后段带分隔行且表头相同时删除重复表头和分隔行；表头不同时保留该行作为数据行，只删分隔行；无分隔行时保留全部续行。列数不同时作为独立表格保留空行。拼接后整体再过一次 `tidy`。
+  - **浏览器切片**：从同源的现有页原图地址加载到 canvas，以整页单通道亮度中位数估计背景，统计每行比背景暗至少 60 的像素数。`OCRCore.splitPoints(rowInk,height,parts)` 返回 `parts-1` 个切点，`rowInk.width` 提供行宽。每个等分目标位置上下总高 15% 的范围内，选墨迹不超过行宽 0.5% 的最长低墨迹连续带中点；没有低墨迹连续带时取墨迹最少的行。切点严格递增，每段高度至少为总高 20%；范围同时受这些高度限制约束。按切点裁图后复用 `encode` 的压缩规则生成 dataURL，不向外部加载图片或脚本。
+  - **自动与手动触发**：工作台打开可编辑材料及轮询页状态时，发现 `truncated` 且 `finish_reason!='split'`、本浏览器会话尚未自动尝试的页，排队自动切片重识别，任一时刻最多处理一页。`length` 自动切 3 段，`near_limit` 自动切 2 段；自动失败后本会话不再重复尝试。自动尝试记录使用浏览器会话存储，刷新页面后继续生效；无原图、只读材料与演示样张不自动提交。页卡片显示“分段重识别中”。状态为“可能截断”的页新增“分段重新识别”按钮，经办人和管理员在可编辑材料中可见，每次按 2 段执行，可在任务结束后再次点击。
+  - **审计**：成功记录 `recognize_split`，`detail` 仅含 `{strips:段数,status:结果状态}`，不记录图片、识别文本或上游内容。
+  - **新增模型默认提示词**：新增模型的默认提示词改为逐字转写版本（`server/model_profiles.py` 的 `DEFAULT_PROMPT`，前端 `DEFAULT_MODEL_PROMPT`），内置默认模型仍为 `OCR:`。

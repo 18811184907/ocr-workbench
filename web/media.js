@@ -202,7 +202,64 @@
       r.readAsDataURL(blob);
     });
   }
+
+  async function split(imageURL, parts, limits) {
+    const address = new URL(imageURL, location.href);
+    if(address.origin !== location.origin || !/^\/api\/pages\/\d+\/image$/.test(address.pathname))
+      throw new Error('原图地址无效');
+    const response = await fetch(address.href, {credentials: 'same-origin', cache: 'no-store'});
+    if(!response.ok)
+      throw new Error('原件读取失败，请刷新材料后重试');
+    const im = await bitmap(await response.blob());
+    let c;
+    try {
+      c = canvas(im.width, im.height);
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(im, 0, 0);
+      const pixels = ctx.getImageData(0, 0, c.width, c.height).data;
+      const histogram = new Uint32Array(256);
+      function gray(i) {
+        return Math.round(pixels[i] * .299 + pixels[i + 1] * .587 + pixels[i + 2] * .114);
+      }
+      for(let i = 0; i < pixels.length; i += 4)
+        histogram[gray(i)]++;
+      let background = 0, accumulated = 0;
+      const middle = Math.ceil(c.width * c.height / 2);
+      for(; background < 255; background++) {
+        accumulated += histogram[background];
+        if(accumulated >= middle)
+          break;
+      }
+      const rowInk = new Uint32Array(c.height);
+      rowInk.width = c.width;
+      for(let y = 0; y < c.height; y++)
+        for(let x = 0; x < c.width; x++)
+          if(gray((y * c.width + x) * 4) <= background - 60)
+            rowInk[y]++;
+      const points = [0].concat(OCRCore.splitPoints(rowInk, c.height, parts), [c.height]), strips = [];
+      for(let n = 1; n < points.length; n++) {
+        const height = points[n] - points[n - 1], strip = canvas(c.width, height);
+        try {
+          strip.getContext('2d').drawImage(c, 0, points[n - 1], c.width, height, 0, 0, c.width, height);
+          strips.push(await dataURL(await encode(strip, limits.max_image_bytes, false)));
+        }
+        finally {
+          strip.width = strip.height = 0;
+        }
+      }
+      return strips;
+    }
+    finally {
+      if(im.close)
+        im.close();
+      if(c)
+        c.width = c.height = 0;
+    }
+  }
   window.OCRMedia = {
+    split,
     convert,
     stream,
     rotated,

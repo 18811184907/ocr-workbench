@@ -91,10 +91,22 @@ async function main(){
     await b.click('#find-doc');await b.fill('#doc-search','no-match');await wait(async()=>!/proto-main/.test(await b.text('#document-list')),'favorite search filters');await b.fill('#doc-search','');await b.click('#recent-tab');
     await b.click('#filter-doc');await wait(()=>b.visible('#list-filter'),'filter popover');await b.click('#list-filter [name="kind"][value="image"]');await b.evaluate('document.querySelector("#list-filter").requestSubmit()');
     for(const [w,h] of [[1536,900],[1366,768]])await p.shot('workspace',w,h,names[0]);
-    for(const [name,status] of [['blank-proto.png','empty'],['long-proto.png','truncated']]){
+    for(const [name,status] of [['blank-proto.png','empty']]){
       await p.importFile(path.join(temp,name));await p.finished(name,status);if(status==='empty')await p.edit('对照虚构原件补全的文字');
       await b.click('#confirm-review');await wait(()=>b.visible('#review-dialog'),'warning confirmation');assert.notEqual((await p.detail(name)).review_status,'reviewed','warning requires confirmation');await b.click('#apply-review');await wait(async()=>(await p.detail(name)).review_status==='reviewed','warning acknowledged');
     }
+    await p.importFile(path.join(temp,'long-proto.png'));
+    const splitLong=await p.finished('long-proto.png','done');
+    assert.equal(splitLong.pages[0].finish_reason,'split','length page automatically completes through split OCR');
+    await wait(async()=>/识别完成/.test(await b.text('#page-status')),'automatic split completion displayed');
+    await b.send('Page.reload');
+    await wait(async()=>!await b.visible('#auth-overlay')&&await b.visible('[data-route="workspace"]'),'workspace reload');
+    await p.route('workspace');await wait(async()=>/long-proto/.test(await b.text('#document-list')),'split document listed');
+    await b.clickText('#document-list button b','long-proto.png');
+    await wait(async()=>(await b.text('#current-name'))==='long-proto.png','split document reopened');
+    assert.equal((await p.detail('long-proto.png')).pages[0].finish_reason,'split','reload retains split result');
+    // 刷新会清掉前面设的「图片」筛选，后续断言依赖它，这里重新设置。
+    await b.click('#filter-doc');await wait(()=>b.visible('#list-filter'),'filter popover after reload');await b.click('#list-filter [name="kind"][value="image"]');await b.evaluate('document.querySelector("#list-filter").requestSubmit()');
     await p.importFile(path.join(temp,'fail-proto.png'));await p.finished('fail-proto.png','failed');await wait(()=>b.visible('#retry'),'retry visible');await b.click('#retry');await p.finished('fail-proto.png');
     await p.importFile(path.join(temp,'proto-three.pdf'));const pdf=await p.finished('proto-three.pdf');assert.equal(pdf.pages.length,3,'PDF rendered and uploaded all pages');await wait(async()=>/完成/.test(await b.text('#doc-status')),'PDF complete UI');
     await wait(async()=>!/proto-three\.pdf/.test(await b.text('#document-list'))&&/proto-main\.png/.test(await b.text('#document-list')),'image filter excludes PDF');

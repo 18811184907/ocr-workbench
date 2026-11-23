@@ -15,7 +15,9 @@ else:
     import audit
 
 
-DEFAULT_PROMPT = '识别图片中的全部文字，按原有阅读顺序和段落输出纯文本；表格用 Markdown 表格；不要添加任何解释。'
+# 通用视觉模型易把段落「整理」成表格或省略重复段（2026-11-22 实测 GLM-4V-Flash 漏字 65%→0.1%），须明确要求逐字转写。
+DEFAULT_PROMPT = ('逐字转写图片中的全部文字，保持原文的段落、顺序和用词，不要总结、不要改写、不要合并或省略重复内容，'
+                  '不要把段落整理成表格；只有原图本身是表格时才输出 Markdown 表格。不要添加任何解释。')
 FIELDS = {'name', 'protocol', 'base_url', 'model', 'api_key', 'prompt', 'max_tokens',
           'temperature', 'extra_headers', 'extra_body'}
 BUILTIN = {'base_url': 'api_url', 'api_key': 'api_key', 'model': 'model',

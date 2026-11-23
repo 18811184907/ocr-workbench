@@ -31,7 +31,7 @@ ROUTES = {
     'GET': (r'health', r'auth/me', r'batches/current', r'documents', r'documents/\d+', r'pages/\d+/image',
             r'admin/users', r'admin/audit', r'admin/audit/export', r'admin/settings', r'admin/stats', r'admin/models'),
     'POST': (r'auth/login', r'auth/logout', r'auth/password', r'batches/\d+/close', r'documents',
-             r'documents/\d+/(cancel|review|export|recognize)', r'documents/\d+/pages/\d+/(restore|retry|region)',
+             r'documents/\d+/(cancel|review|export|recognize)', r'documents/\d+/pages/\d+/(restore|retry|region|split)',
              r'admin/users', r'admin/users/\d+/reset-password', r'admin/settings/test-model', r'admin/models', r'admin/models/test'),
     'PUT': (r'documents/\d+', r'documents/\d+/(order|favorite)', r'documents/\d+/pages/\d+/(image|text)', r'admin/users/\d+', r'admin/settings', r'admin/models/active', r'admin/models/\d+'),
     'DELETE': (r'documents/\d+', r'admin/models/\d+'),
@@ -100,9 +100,11 @@ class Application:
                 self.security.change_password(user, token, data['old_password'], data['new_password'], ip=ip)
                 return dict(ok=True), None, user
             fail('NOT_FOUND', '接口不存在', 404)
-        # Region model requests must run without a database transaction held.
-        if method == 'POST' and len(parts) == 5 and parts[0] == 'documents' and parts[2] == 'pages' and parts[4] == 'region':
-            return self.region(parts, data, user, ip), None, user
+        # Synchronous model requests must run without a database transaction held.
+        if (method == 'POST' and len(parts) == 5 and parts[0] == 'documents' and parts[2] == 'pages'
+                and parts[1].isdigit() and parts[3].isdigit() and parts[4] in ('region', 'split')):
+            handler = self.region if parts[4] == 'region' else self.split
+            return handler(parts, data, user, ip), None, user
         if method == 'POST' and parts in (['admin', 'settings', 'test-model'], ['admin', 'models', 'test']):
             return self.admin.dispatch(method, parts[1:], data, query, user, ip), None, user
         if (method == 'PUT' and len(parts) == 5 and parts[0] == 'documents'
@@ -131,6 +133,57 @@ class Application:
                 fail('BUSY', '服务已关闭，请重新发起识别', 503)
             self.documents.event('region_recognize', doc, user, ip, page)
         return dict(ok=True, text=text, latency_ms=int((time.monotonic() - started) * 1000))
+
+    def split(self, parts, data, user, ip):
+        docs = self.documents
+        with self.db.transaction():
+            doc = docs.get(parts[1], user, True)
+            page = docs.page(doc, parts[3])
+            if page['status'] not in ('truncated', 'done', 'empty'):
+                fail('BUSY', '当前页状态不允许分段识别，请稍后重试', 409)
+            docs.check_version(data, page, doc, user)
+            strips = data.get('strips')
+            if not isinstance(strips, list) or not 2 <= len(strips) <= 4:
+                fail('BAD_REQUEST', '请提供 2 至 4 张分段图片', 400)
+            config = self.config.snapshot()
+            payloads = [dict(image=image, filename=doc['name'], page=page['page_no'],
+                             pages=doc['page_count'], request_id='split-{}-{}'.format(page['id'], i + 1))
+                        for i, image in enumerate(strips)]
+            sizes = [validate_page(payload, config) for payload in payloads]
+            # The mock long marker represents a full page hitting its token cap.
+            # A strip has a separate synthetic filename so it can complete normally.
+            if config.mock:
+                for payload in payloads:
+                    payload['filename'] = doc['name'].replace('long', 'strip')
+            self.db.execute("UPDATE pages SET status='recognizing',updated_at=? WHERE id=?", (now(), page['id']))
+        started = time.monotonic()
+        try:
+            text, finish, status = self.worker.split(payloads, sizes, config)
+            with self.db.transaction():
+                current = self.db.one('SELECT * FROM pages WHERE id=?', (page['id'],))
+                latest_doc = docs.get(doc['id'], user, True)
+                if self.worker.closed.is_set() or current['status'] != 'recognizing' or current['attempts'] != page['attempts']:
+                    fail('BUSY', '页面状态已变化，请刷新后重试', 409)
+                unchanged = current['text'] == current['model_text'] or current['text'] is None
+                self.db.execute('UPDATE pages SET status=?,model_text=?,text=?,finish_reason=?,latency_ms=?, '
+                                'model_label=?,error_code=NULL,error_message=NULL,version=version+1,updated_at=? WHERE id=?',
+                                (status, text, text if unchanged else current['text'], finish,
+                                 int((time.monotonic() - started) * 1000), config.model_label, now(), page['id']))
+                docs.reset_review(latest_doc, user, ip)
+                self.db.execute('UPDATE documents SET updated_at=? WHERE id=?', (now(), doc['id']))
+                docs.event('recognize_split', latest_doc, user, ip, current,
+                           detail={'strips': len(strips), 'status': status})
+                self.worker.last_ok_at, self.worker.last_error = now(), None
+                return dict(ok=True, page=docs.page_detail(self.db.one('SELECT * FROM pages WHERE id=?', (page['id'],))))
+        except Exception as exc:
+            # Claim changes no text/version, so concurrent manual saves survive rollback.
+            with self.db.transaction():
+                self.db.execute('UPDATE pages SET status=?,updated_at=? WHERE id=? '
+                                "AND status='recognizing' AND attempts=?",
+                                (page['status'], page['updated_at'], page['id'], page['attempts']))
+            if isinstance(exc, ServiceError):
+                raise ServiceError(exc.code, '分段识别失败，请重试或联系管理员', exc.status, exc.retryable) from None
+            raise ServiceError('INTERNAL', '分段识别失败，请重试或联系管理员', 500) from None
 
     def audit_view(self, doc, user, ip, token):
         if user['role'] != 'admin' or user['id'] == doc['user_id']:

@@ -272,6 +272,8 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
                     limit = 4096 if public else (256 * 1024 if material_json else None)
                     if not public and self.command == 'POST' and path.endswith('/region'):
                         limit = ((config.max_image_bytes + 2) // 3) * 4 + 65536
+                    if not public and self.command == 'POST' and path.endswith('/split'):
+                        limit = 4 * ((config.max_image_bytes + 2) // 3) * 4 + 65536
                     data, raw = self.body(image, limit, 400 if material_json and not public else 413) \
                         if self.command not in ('GET', 'HEAD') else ({}, b'')
                     ip = self.client_address[0]

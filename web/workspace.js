@@ -10,6 +10,8 @@
       }, listSerial = 0, pollBusy = false, listBusy = false, active = false;
     let listLoading = false, listLoaded = false, listError = false;
     const samples = [], cache = new Map(), uploadStates = new Map();
+    const splitQueue = [], splitPending = new Set(), splitSeen = new Set();
+    let splitRunning = false, splitEpoch = 0;
     let searchTimer, deleteTarget = null;
     $('mobile-pane-switch').onclick = event => {
       const target = event.target.closest('button[data-mobile-pane]');
@@ -30,6 +32,13 @@
         }
       }
     });
+    const splitButton = button('分段重新识别', ui.guard(async () => {
+      if(current && p())
+        queueSplit(current, p(), false);
+    }), 'secondary');
+    splitButton.id = 'split-recognize';
+    splitButton.hidden = true;
+    $('retry').after(splitButton);
     const more = button('加载更多', ui.guard(async () => {
       listPage++;
       await loadList(true);
@@ -39,6 +48,96 @@
 
     function p() {
       return current && current.pages[pageIndex];
+    }
+
+    function splitKey(doc, page) {
+      return 'ocr-split:' + (options.user() || {}).id + ':' + doc.id + ':' + page.id;
+    }
+
+    function seenSplit(key) {
+      try {
+        return splitSeen.has(key) || sessionStorage.getItem(key) === '1';
+      }
+      catch(error) {
+        return splitSeen.has(key);
+      }
+    }
+
+    function queueSplit(doc, page, automatic) {
+      const key = splitKey(doc, page);
+      if(doc.sample || !doc.editable || !page.image_url || page.image_purged ||
+        splitPending.has(key) || automatic && seenSplit(key))
+        return;
+      splitSeen.add(key);
+      try {
+        sessionStorage.setItem(key, '1');
+      }
+      catch(error) {
+      }
+      splitPending.add(key);
+      splitQueue.push({doc, pageId: page.id, key, automatic, epoch: splitEpoch});
+      Promise.resolve().then(drainSplits);
+    }
+
+    function autoSplit(doc) {
+      if(!active || !doc || doc.sample || !doc.editable)
+        return;
+      for(const page of doc.pages)
+        if(page.status === 'truncated' && page.finish_reason !== 'split')
+          queueSplit(doc, page, true);
+    }
+
+    function pageStatus(doc, page) {
+      return splitPending.has(splitKey(doc, page)) ? '分段重识别中' : core.statusNames[page.status];
+    }
+
+    async function drainSplits() {
+      if(splitRunning)
+        return;
+      splitRunning = true;
+      try {
+        while(splitQueue.length) {
+          const item = splitQueue.shift(), doc = item.doc;
+          try {
+            if(item.epoch !== splitEpoch || !options.user())
+              continue;
+            await editor.flush(doc);
+            applyRemote(doc, (await api.getDocument(doc.id)).document);
+            const page = doc.pages.find(x => x.id === item.pageId);
+            if(!page || !doc.editable || !page.image_url || page.image_purged ||
+              item.automatic && (page.status !== 'truncated' || page.finish_reason === 'split'))
+              continue;
+            if(current === doc)
+              render();
+            const response = await api.request('/auth/me');
+            const parts = item.automatic && page.finish_reason === 'length' ? 3 : 2;
+            const strips = await OCRMedia.split(page.image_url, parts, response.settings.limits);
+            await editor.flush(doc);
+            if(item.epoch !== splitEpoch || !options.user())
+              continue;
+            const result = await api.request('/documents/' + doc.id + '/pages/' + page.page_no + '/split', {
+              method: 'POST', body: {strips, version: page.version}
+            });
+            if(item.epoch !== splitEpoch)
+              continue;
+            applyRemote(doc, Object.assign({}, doc, {review_status: 'pending',
+              pages: doc.pages.map(x => x.id === item.pageId ? result.page : x)}));
+            applyRemote(doc, (await api.getDocument(doc.id)).document);
+          }
+          catch(error) {
+            if(item.epoch === splitEpoch)
+              ui.toast(error.message);
+          }
+          finally {
+            splitPending.delete(item.key);
+            if(item.epoch === splitEpoch && current === doc)
+              render();
+          }
+        }
+      }
+      finally {
+        splitRunning = false;
+      }
     }
 
     function dirtyAny() {
@@ -297,8 +396,7 @@
         state === 'done' ? ' good' : '');
       $('review-status').textContent = doc.review_status === 'reviewed' ? '已核对' : '待核对';
       $('favorite-current').textContent = doc.favorite ? '★ 已收藏' : '☆ 收藏';
-      $('page-status').textContent = '第 ' + page.page_no + ' 页 · ' + core
-        .statusNames[page.status];
+      $('page-status').textContent = '第 ' + page.page_no + ' 页 · ' + pageStatus(doc, page);
       $('text-origin').textContent = doc.sample ? '示例，不保存' : !doc.editable ?
         '只读：仅可查看与导出' : page.text !== page.model_text ? '人工修改' : '模型识别结果';
       $('page-model-label').textContent = doc.sample ? '原型样张' : page.model_label || '';
@@ -323,14 +421,17 @@
       $('save-hint').disabled = !['failed', 'conflict'].includes(editor.state(doc, page));
       for(const id of ['edit-toggle', 'reset-text', 'recognize', 'retry', 'confirm-review'])
         $(id).hidden = !doc.editable || (id === 'retry' && !abnormal.length);
+      const splitting = doc.pages.some(x => splitPending.has(splitKey(doc, x)));
+      splitButton.hidden = !doc.editable || doc.sample || page.status !== 'truncated';
+      splitButton.disabled = busy || splitPending.has(splitKey(doc, page)) || !page.image_url || page.image_purged;
       $('text-editor').readOnly = !doc.editable || ['waiting', 'queued', 'recognizing']
-        .includes(page.status);
+        .includes(page.status) || splitPending.has(splitKey(doc, page));
       $('edit-toggle').disabled = $('text-editor').readOnly;
-      $('reset-text').disabled = busy;
-      $('recognize').disabled = busy;
-      $('retry').disabled = busy;
+      $('reset-text').disabled = busy || splitting;
+      $('recognize').disabled = busy || splitting;
+      $('retry').disabled = busy || splitting;
       $('confirm-review').disabled = !ready.allowed || doc.review_status === 'reviewed' ||
-        editor.dirty(doc);
+        editor.dirty(doc) || splitting;
       $('review-message').textContent = !doc.editable ? '只读：不能修改他人材料或确认核对。' : doc
         .review_status === 'reviewed' ? '已完成人工核对；再次修改后需重新确认。' : '请逐页对照原件，核实数字、遗漏及文字顺序。';
       $('prev-page').disabled = pageIndex === 0;
@@ -349,12 +450,13 @@
         const b = button(String(i + 1), ui.guard(() => switchPage(i)), 'thumb' + (
           i === pageIndex ? ' active' : ''));
         b.setAttribute('aria-label', '查看第' + (i + 1) + '页');
-        b.append(el('small', core.statusNames[page.status]));
+        b.append(el('small', pageStatus(current, page)));
         $('page-thumbs').append(b);
       });
       renderMeta();
       renderText();
       renderSource();
+      autoSplit(current);
     }
 
     async function switchPage(index) {
@@ -644,14 +746,15 @@
     $('display-toggle').onclick = () => {
       $('display-options').hidden = !$('display-options').hidden;
     };
-    let font = '18';
+    let font = '15';
     try {
-      font = localStorage.getItem('ocr-font-size') || '18';
+      font = localStorage.getItem('ocr-font-size') || '15';
     }
     catch(error) {
     }
-    if(!['16', '18', '22'].includes(font))
-      font = '18';
+    // 须与 index.html 里 #font-size 的选项一致。
+    if(!['12', '13', '14', '15', '16', '18', '20', '22', '24'].includes(font))
+      font = '15';
     $('font-size').value = font;
 
     function setFont() {
@@ -674,6 +777,7 @@
       pollBusy = true;
       try {
         applyRemote(doc, (await api.getDocument(doc.id)).document);
+        autoSplit(doc);
         if(current === doc) {
           if(mode === 'edit' && document.activeElement === $('text-editor')) {
             renderMeta();
@@ -748,6 +852,9 @@
           await options.onUploadRefresh(id);
       },
       clear: () => {
+        splitEpoch++;
+        splitQueue.length = 0;
+        splitPending.clear();
         current = null;
         list = [];
         listSerial++;

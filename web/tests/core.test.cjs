@@ -116,6 +116,8 @@ test('v2 导出保留页序模型原文和状态，阅读块不生成HTML',()=>{
  const result=JSON.parse(c.resultJSON(d,'2026-01-01T00:00:00Z')); a.equal(result.source,'模型识别结果'); a.equal(result.document_id,4);a.equal(result.review_status,'pending');a.equal(result.exported_at,'2026-01-01T00:00:00Z');a.equal(result.pages[0].original,'原文');
  a.ok(c.combinedText({pages:[]}));a.deepEqual(JSON.parse(c.resultJSON({id:1,pages:[]})).pages,[]);
  a.deepEqual(c.readingBlocks('标题\n正文\n\n普通段落\n\n第一条 要求\n<script>x</script>'),[{type:'h2',text:'标题'},{type:'p',text:'正文'},{type:'p',text:'普通段落'},{type:'h3',text:'第一条 要求'},{type:'p',text:'<script>x</script>'}]);a.deepEqual(c.readingBlocks(' \n\n'),[]);
+a.deepEqual(c.readingBlocks('标题\n\n一、工作范围。2020年以来形成的合同，原则上全部扫描入库。\n\n二、时间安排\n\n## 附件说明'),[{type:'h2',text:'标题'},{type:'p',text:'一、工作范围。2020年以来形成的合同，原则上全部扫描入库。'},{type:'h3',text:'二、时间安排'},{type:'h3',text:'附件说明'}]);
+a.deepEqual(c.readingBlocks('为提高档案管理效率，经研究决定开展数字化工作。\n\n正文'),[{type:'p',text:'为提高档案管理效率，经研究决定开展数字化工作。'},{type:'p',text:'正文'}]);
 });
 test('v2 设置只发送改动，MB转换与布尔保留，错误定位key',()=>{
  const items=[{key:'max_file_bytes',type:'integer',value:1048576,min:1048576,max:5242880,editable:true},{key:'model',type:'string',value:'ocr',editable:true},{key:'api_key',type:'secret',value:null,editable:true},{key:'password_require_mix',type:'boolean',value:true,editable:true},{key:'timeout_seconds',type:'integer',value:10,min:10,max:1800,source:'env',editable:false}];
