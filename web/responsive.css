@@ -414,8 +414,15 @@ html {
   word-break: keep-all;
 }
 
+/* 左侧底栏与右侧核对底栏同高，两条分隔线对齐 */
 .sidebar-foot {
   margin-top: auto;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 58px;
+  padding-top: 0;
+  padding-bottom: 0;
 }
 
 .text-column {
@@ -569,7 +576,7 @@ html {
   }
 
   .sidebar-foot {
-    padding: 4px 12px;
+    display: none;
   }
 
 }
