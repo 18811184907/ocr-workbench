@@ -1,3 +1,4 @@
+from dbfixture import database, configure, sqlite_only, MYSQL
 import json
 import os
 from pathlib import Path
@@ -38,7 +39,7 @@ class Fix2WorkerTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         folder = temp.name
-        with closing(Database(folder)) as db:
+        with closing(database(self, folder)) as db:
             db.execute("INSERT INTO users(id,username,display_name,role,password_hash,created_at) VALUES(1,'sample','Sample','operator','unused',?)", (now(),))
             db.execute("INSERT INTO batches(id,user_id,status) VALUES(1,1,'open')")
             db.execute("INSERT INTO documents(id,batch_id,user_id,name,page_count) VALUES(1,1,1,'sample',1)")

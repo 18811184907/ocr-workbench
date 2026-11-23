@@ -1,4 +1,4 @@
-"""Isolated prototype E2E fixture: local SQLite accounts and mock OCR only."""
+"""Isolated prototype E2E fixture: local accounts (SQLite or local MySQL) and mock OCR only."""
 import copy
 import json
 import sys
@@ -10,6 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from server import app, queue_worker, ocr_client
 from server.db import Database
+from server.config import load_config
 from server.security import hash_password
 
 original = ocr_client.recognize
@@ -81,7 +82,8 @@ if __name__ == '__main__':
         return opener
 
     ocr_client.build_opener = local_build_opener
-    database = Database(config['data_dir'])
+    # 按配置建库：db_backend=mysql 时测试账号也要写进 MySQL
+    database = Database.from_config(load_config(config_path, environ={}))
     for username, role, password in [('protoadmin', 'admin', 'AdminTemp1234'),
                                      ('protooperator', 'operator', 'OperatorTemp1234')]:
         database.execute('INSERT INTO users(username,display_name,role,password_hash,'

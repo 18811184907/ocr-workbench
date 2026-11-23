@@ -4,6 +4,7 @@ class Element{
  constructor(tag){this.tagName=tag;this.children=[];this.attrs={};this.handlers={};this.value='';this.classList={add(){}};this._text='';}
  appendChild(x){x.parent=this;this.children.push(x);return x;}
  setAttribute(k,v){this.attrs[k]=v;}
+ querySelector(selector){const match=selector.match(/^\[aria-label="([^"]+)"\]$/);return match ? flat(this).find(n=>n.attrs['aria-label']===match[1]) : null;}
  addEventListener(k,f){this.handlers[k]=f;}
  get textContent(){return this._text+this.children.map(x=>x.textContent).join('');}
  set textContent(v){this._text=String(v);this.children=[];}
@@ -153,13 +154,23 @@ function harness(role,overrides){
  global.document={getElementById:k=>nodes[k],createElement:t=>new Element(t),body:new Element('body')};
  const removed=[];global.window={confirm:()=>true,addEventListener(){},removeEventListener(name){removed.push(name);}};
  const calls=[];
- const api=Object.assign({listDocuments:async q=>{calls.push(q);return {items:[{id:3,name:'<img onerror=bad>',category:'合同',page_count:1,recognition:'done',review_status:'reviewed'}],total:51};},listUsers:async()=>({items:[]}),getSettings:async()=>({settings:{items:[]}})},overrides);
+ const api=Object.assign({health:async()=>({db:'sqlite'}),listDocuments:async q=>{calls.push(q);return {items:[{id:3,name:'<img onerror=bad>',category:'合同',page_count:1,recognition:'done',review_status:'reviewed'}],total:51};},listUsers:async()=>({items:[]}),getSettings:async()=>({settings:{items:[]}})},overrides);
  const el=(t,s,c)=>{const n=new Element(t);if(s!==undefined)n.textContent=s;if(c)n.className=c;return n;};
  const button=(s,f,c)=>{const n=el('button',s,c);n.type='button';n.addEventListener('click',f);return n;};
  const core=Object.assign({},require('../core.js'));
  const opened=[];const management=require('../management.js').create({api,core,el,button,user:{role},onOpen:id=>opened.push(id),toast(){}});
  return {management,nodes,calls,opened,core,removed};
 }
+
+test('运行状态从健康接口显示数据库类型及读取失败',async()=>{
+ for(const backend of ['sqlite','mysql']){
+  const h=harness('admin',{health:async()=>({db:backend})});await settle();
+  const pane=h.nodes.settings.querySelector('[aria-label="运行状态"]');
+  assert.ok(pane.textContent.includes('数据库：'+(backend==='mysql'?'MySQL':'SQLite')));
+ }
+ const h=harness('admin',{health:async()=>{throw new Error('offline');}});await settle();
+ assert.ok(h.nodes.settings.textContent.includes('数据库：暂时无法获取'));
+});
 test('history defaults to reviewed, paginates and opens text-safe names',async()=>{
  const h=harness('operator');await h.management.showHistory();await settle();
  assert.equal(h.calls[0].review_status,'reviewed');assert.equal(h.calls[0].page,1);

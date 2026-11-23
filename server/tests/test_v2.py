@@ -1,4 +1,5 @@
 """HTTP contract v2 integration tests against isolated, fictional data."""
+from dbfixture import database, configure, sqlite_only, MYSQL
 import base64
 from datetime import datetime, timedelta
 import http.client
@@ -18,13 +19,23 @@ from test_backend import PNG, running
 
 
 class V2Test(unittest.TestCase):
+    def test_mysql_password_is_redacted_from_request_logs(self):
+        secret = 'fictional-db-log-secret'
+        self.server.application.config.base.mysql_password = secret
+        with self.assertLogs('ocr.server', level='INFO') as logs:
+            self.call('GET', '/' + secret)
+            status, health, _ = self.call('GET', '/api/health')
+        self.assertEqual(status, 200)
+        self.assertNotIn(secret, '\n'.join(logs.output))
+        self.assertNotIn(secret, json.dumps(health))
+
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
         self.config = load_config(environ={})
         self.config.data_dir = self.folder.name
         self.config.mock = True
-        self.server = create_server(self.config, port=0, mock=True)
+        self.server = create_server(configure(self, self.config), port=0, mock=True)
         self.runner = running(self.server)
         self.runner.__enter__()
         self.addCleanup(self.runner.__exit__, None, None, None)
@@ -116,7 +127,8 @@ class V2Test(unittest.TestCase):
     def test_health_csrf_unknown_route_and_headers(self):
         status, health, headers = self.request('GET', '/api/health')
         self.assertEqual(status, 200)
-        self.assertEqual(set(health), {'ok', 'version', 'mode'})
+        self.assertEqual(set(health), {'ok', 'version', 'mode', 'db'})
+        self.assertEqual(health['db'], 'mysql' if MYSQL else 'sqlite')
         self.assertEqual(health['mode'], 'mock')
         self.assertEqual(headers['Cache-Control'], 'no-store')
         for name, value in [('X-Content-Type-Options', 'nosniff'), ('X-Frame-Options', 'DENY'),
@@ -403,7 +415,7 @@ class V2Test(unittest.TestCase):
             release.wait(4)
             return 'Recovered result', 'stop', None
         with patch('server.queue_worker.recognize', blocked):
-            self.server = create_server(self.config, port=0, mock=True)
+            self.server = create_server(configure(self, self.config), port=0, mock=True)
             self.runner = running(self.server)
             self.runner.__enter__()
             self.addCleanup(self.runner.__exit__, None, None, None)

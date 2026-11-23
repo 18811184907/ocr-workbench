@@ -1,4 +1,5 @@
 """HTTP and login admission regressions; all peers and accounts are fictional."""
+from dbfixture import database, configure, sqlite_only, MYSQL
 import errno
 import http.client
 import io
@@ -23,7 +24,7 @@ class LoginAdmissionTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.db = Database(self.temp.name)
+        self.db = database(self, self.temp.name)
         self.addCleanup(self.db.close)
         self.security = Security(self.db, load_config(environ={}))
 
@@ -81,7 +82,7 @@ class HTTPBoundsTest(unittest.TestCase):
         self.config = load_config(environ={})
         self.config.data_dir, self.config.mock = self.temp.name, True
         self.config.header_timeout_seconds = 1
-        self.server = app.create_server(self.config, port=0)
+        self.server = app.create_server(configure(self, self.config), port=0)
         self.context = running(self.server)
         self.context.__enter__()
         self.addCleanup(self.context.__exit__, None, None, None)

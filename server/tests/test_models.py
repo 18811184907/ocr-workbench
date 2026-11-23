@@ -1,4 +1,5 @@
 """Revision 9 model profiles: isolated databases and localhost transports only."""
+from dbfixture import database, configure, sqlite_only, MYSQL
 import json
 import logging
 import base64
@@ -65,7 +66,7 @@ class ProfileUnitTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.db = Database(folder.name)
+        self.db = database(self, folder.name)
         self.addCleanup(self.db.close)
         self.base = load_config(environ={})
         self.settings = RuntimeSettings(self.db, self.base)
@@ -200,6 +201,7 @@ class ProfileUnitTest(unittest.TestCase):
 
 
 class MigrationTest(unittest.TestCase):
+    @sqlite_only
     def test_v2_upgrade_preserves_data_and_restart(self):
         with tempfile.TemporaryDirectory() as folder:
             conn = sqlite3.connect(str(Path(folder) / 'ocr.db'))
@@ -211,10 +213,10 @@ class MigrationTest(unittest.TestCase):
             conn.execute("INSERT INTO settings VALUES('model','\"preserved\"')")
             conn.commit()
             conn.close()
-            db = Database(folder)
+            db = database(self, folder)
             try:
                 self.assertEqual(db.one('SELECT version FROM schema_version')['version'], 3)
-                self.assertEqual(db.one("SELECT value FROM settings WHERE key='model'")['value'], '"preserved"')
+                self.assertEqual(db.one("SELECT value FROM settings WHERE `key`='model'")['value'], '"preserved"')
                 self.assertIn('model_label', [r['name'] for r in db.query('PRAGMA table_info(pages)')])
                 self.assertEqual(db.query('SELECT * FROM model_profiles'), [])
                 db.migrate()
@@ -223,12 +225,13 @@ class MigrationTest(unittest.TestCase):
 
     def test_future_schema_rejected(self):
         with tempfile.TemporaryDirectory() as folder:
-            db = Database(folder)
+            db = database(self, folder)
             db.execute('UPDATE schema_version SET version=4')
             db.close()
             with self.assertRaises(ValueError):
-                Database(folder)
+                database(self, folder)
 
+    @sqlite_only
     def test_v2_migration_transaction_rollback(self):
         with tempfile.TemporaryDirectory() as folder:
             conn = sqlite3.connect(str(Path(folder) / 'ocr.db'))
@@ -240,7 +243,7 @@ class MigrationTest(unittest.TestCase):
             conn.commit()
             conn.close()
             with self.assertRaises(sqlite3.OperationalError):
-                Database(folder)
+                database(self, folder)
             conn = sqlite3.connect(str(Path(folder) / 'ocr.db'))
             try:
                 self.assertEqual(conn.execute('SELECT version FROM schema_version').fetchone()[0], 2)

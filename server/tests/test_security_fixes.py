@@ -1,4 +1,5 @@
 """Security regressions using fictional accounts and local sockets only."""
+from dbfixture import database, configure, sqlite_only, MYSQL
 from datetime import datetime, timedelta
 import http.client
 from email.message import Message
@@ -23,7 +24,7 @@ class PasswordFixTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.db = Database(self.temp.name)
+        self.db = database(self, self.temp.name)
         self.addCleanup(self.db.close)
         self.security = Security(self.db, load_config(environ={}))
         self.user, _ = self.security.create_user('fiction', 'Fiction', 'operator', 'Fiction123', False)
@@ -67,7 +68,7 @@ class PasswordFixTest(unittest.TestCase):
                     errors.append(exc)
             def write():
                 with self.db.transaction():
-                    self.db.execute("UPDATE settings SET value='30' WHERE key='session_idle_minutes'")
+                    self.db.execute("UPDATE settings SET value='30' WHERE `key`='session_idle_minutes'")
                 written.set()
             with patch('server.security.verify_password', side_effect=slow_verify):
                 reader = threading.Thread(target=authenticate)
@@ -135,7 +136,7 @@ class TransportFixTest(unittest.TestCase):
         self.config.data_dir, self.config.mock = self.temp.name, True
         self.config.max_connections = 2
         self.config.body_timeout_seconds = 0.3
-        self.server = create_server(self.config, port=0)
+        self.server = create_server(configure(self, self.config), port=0)
         self.context = running(self.server)
         self.context.__enter__()
         self.addCleanup(self.context.__exit__, None, None, None)

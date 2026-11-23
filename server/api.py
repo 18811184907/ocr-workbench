@@ -47,7 +47,7 @@ def route_exists(method, path):
 class Application:
     def __init__(self, config):
         self.config = config
-        self.db = Database(config.data_dir)
+        self.db = Database.from_config(config)
         self.config = config = RuntimeSettings(self.db, config)
         self.storage = Storage(config.data_dir)
         self.security = Security(self.db, config)
@@ -74,7 +74,7 @@ class Application:
         parts = parsed.path.strip('/').split('/')[1:]
         query = {k: v[-1] for k, v in parse_qs(parsed.query, keep_blank_values=True).items()}
         if method in ('GET', 'HEAD') and parts == ['health']:
-            return dict(ok=True, version=read_version(),
+            return dict(ok=True, version=read_version(), db=self.db.backend,
                         mode='mock' if self.config.mock else 'live'), None, None
         if method == 'POST' and parts == ['auth', 'login']:
             if not isinstance(data.get('username'), str) or not isinstance(data.get('password'), str):
@@ -205,7 +205,7 @@ class Application:
                     if type(favorite) is not bool:
                         fail()
                     if favorite:
-                        self.db.execute('INSERT OR IGNORE INTO favorites(user_id,document_id,created_at) VALUES(?,?,?)',
+                        self.db.insert_ignore('favorites', ('user_id', 'document_id', 'created_at'),
                                         (user['id'], doc['id'], now()))
                     else:
                         self.db.execute('DELETE FROM favorites WHERE user_id=? AND document_id=?', (user['id'], doc['id']))
@@ -376,8 +376,8 @@ class Application:
                 clauses.append('d.' + key + '=?')
                 params.append(query[key])
         if query.get('q'):
-            clauses.append("d.name LIKE ? ESCAPE '\\'")
-            escaped = query['q'].replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+            clauses.append("d.name LIKE ? ESCAPE '!'")
+            escaped = query['q'].replace('!', '!!').replace('%', '!%').replace('_', '!_')
             params.append('%' + escaped + '%')
         for key, op in [('from', '>='), ('to', '<=')]:
             if query.get(key):

@@ -213,3 +213,14 @@ PageDetail      = {id,page_no,status,text,model_text,model_text_changed:bool,fin
   - **识别**：队列取当前使用模型的配置调用，`timeout_seconds`、`upstream_retries`、`max_concurrency` 仍为全局运行参数。识别完成或失败时把该页 `model_label` 写成「名称 · 模型」（id=0 名称为「默认模型」）。模拟模式仍不调用模型，`model_label` 写「模拟模式」。
   - **对外字段**：PageDTO 增加 `model_label`。`GET /auth/me` 的 `settings` 增加 `model_label`（当前使用模型的「名称 · 模型」，模拟模式为「模拟模式」；不含地址）。`/admin/stats` 的 `model` 增加 `active_id`、`name`、`protocol`、`external`。
   - **界面**：设置页新增第一个页签「模型配置」：模型列表、新增、编辑、测试连接、设为当前使用、删除；新增时可选常用服务商预设（只是填表，所有字段可改）。外部地址显示提示「材料图片会发送到该外部服务」，设为当前使用前弹窗确认。运行参数页签不再显示 `api_url`、`api_key`、`model`、`prompt`、`max_tokens`（改到「默认模型」中编辑）。首页模型标识与导出的「来源」改用 `model_label`，不再写死。
+- 2026-11-20 修订 10（数据库可切换 MySQL；本修订与前文冲突处以本修订为准）：
+  - **后端选择**：配置项 `db_backend`，取值 `sqlite`（默认）或 `mysql`。表结构、字段含义和全部接口行为两种后端一致；第 3 节的 SQLite 建表语句仍是字段定义的依据，MySQL 版本见 `server/db.py` 的 `MYSQL_SCHEMA`（文本列改 VARCHAR/MEDIUMTEXT，`settings.key` 列名加反引号，「每人一个 open 作业」改用生成列 `open_user_id` 加唯一索引）。MySQL 首次连接直接建到 `schema_version` 3。
+  - **MySQL 连接配置**：`mysql_host`（默认 127.0.0.1）、`mysql_port`（3306）、`mysql_user`、`mysql_password`、`mysql_database`、`mysql_ssl`（默认 true，使用 TLS）、`mysql_ssl_ca`（为空时不校验证书，填写后校验证书与主机名）。`db_backend=mysql` 时 `mysql_user`、`mysql_database` 必填。环境变量 `OCR_MYSQL_*` 覆盖同名项。密码不出现在日志、报错、`/health`、设置接口中。要求 MySQL 8.0.16 及以上，字符集 utf8mb4。
+  - **`GET /health`**：返回 `{ok,version,db:'sqlite'|'mysql',mode}`。设置页「运行状态」显示数据库类型。
+  - **运行参数变更检测**：改为 `settings` 表键 `_rev`（整数字符串），每次写运行参数或切换当前模型时在同一事务内加一；读取方比较 `_rev` 判断是否需要重新加载。`_rev` 不在运行参数列表中出现。
+  - **`manage.py`**：
+    - `init`、`create-user`、`reset-password`、`purge-now` 两种后端均可用。
+    - `check`：MySQL 模式检查连接、`SELECT 1`、表齐全、schema 版本，只读，不自动建表。
+    - `backup`：MySQL 模式打包 `images/`，并用 `mysqldump`（PATH 或配置项 `mysqldump_path`）导出为归档内 `mysql.sql`，密码经环境变量 `MYSQL_PWD` 传递；找不到或导出失败时仍打包图片，以非零退出码结束并提示数据库部分未备份。
+    - `restore`：MySQL 模式只恢复图片；归档含 `mysql.sql` 时提示由 DBA 用 mysql 客户端导入，不自动导入。
+    - 新增 `migrate-to-mysql --from <SQLite 数据目录>`：要求 `db_backend=mysql`、服务已停止、源库 schema 为 3（低版本先自动升级）、目标库业务表为空；按外键顺序逐表复制并保留 id，按 500 行或约 4 MB 分批，完成后逐表核对行数（不一致则非零退出），把各表 AUTO_INCREMENT 调到 `MAX(id)+1`；源与目标数据目录不同时复制图片。

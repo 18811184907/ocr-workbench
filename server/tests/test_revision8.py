@@ -1,4 +1,5 @@
 """Revision 8 regression coverage; temporary databases and no upstream calls."""
+from dbfixture import database, configure, sqlite_only, MYSQL
 import json
 import sqlite3
 import tempfile
@@ -15,6 +16,7 @@ from server.runtime_settings import SPECS
 
 
 class Migration8Test(unittest.TestCase):
+    @sqlite_only
     def test_old_schema_upgrade_and_restart(self):
         with tempfile.TemporaryDirectory() as folder:
             conn = sqlite3.connect(str(Path(folder) / 'ocr.db'))
@@ -26,7 +28,7 @@ class Migration8Test(unittest.TestCase):
             conn.commit()
             conn.close()
             for _ in range(2):
-                db = Database(folder)
+                db = database(self, folder)
                 try:
                     self.assertEqual(db.one('SELECT version FROM schema_version')['version'], 3)
                     self.assertEqual(db.query('SELECT * FROM favorites'), [])
@@ -36,12 +38,13 @@ class Migration8Test(unittest.TestCase):
 
     def test_future_version_rejected(self):
         with tempfile.TemporaryDirectory() as folder:
-            db = Database(folder)
+            db = database(self, folder)
             db.execute('UPDATE schema_version SET version=4')
             db.close()
             with self.assertRaises(ValueError):
-                Database(folder)
+                database(self, folder)
 
+    @sqlite_only
     def test_failed_migration_rolls_back(self):
         with tempfile.TemporaryDirectory() as folder:
             conn = sqlite3.connect(str(Path(folder) / 'ocr.db'))
@@ -54,7 +57,7 @@ class Migration8Test(unittest.TestCase):
             conn.close()
             # Open the fixture without migration so failure and rollback can be inspected.
             with patch.object(Database, 'migrate'):
-                db = Database(folder)
+                db = database(self, folder)
             try:
                 with self.assertRaises(sqlite3.OperationalError):
                     db.migrate()
@@ -73,7 +76,7 @@ class Revision8Test(unittest.TestCase):
         config = load_config(environ={})
         config.data_dir, config.mock = self.temp.name, True
         with patch('server.api.QueueWorker.start'), patch('server.api.Retention.start'):
-            self.app = Application(config)
+            self.app = Application(configure(self, config))
         self.addCleanup(self.app.close)
         self.db = self.app.db
         self.user, _ = self.app.security.create_user('owner', 'Owner', 'operator', 'Example123', False)

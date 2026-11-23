@@ -134,6 +134,54 @@ sudo -u ocr /opt/ocr-workbench/.python /opt/ocr-workbench/server/manage.py check
 
 check 使用当前生效值，逐项输出配置、权限、空间和模型连通性，失败退出码非 0。通过后还需登录上传脱敏样本，核对识别、编辑、导出和权限。
 
+## 改用 MySQL
+
+默认继续使用 SQLite；install.sh、upgrade.sh 不强制切换数据库。MySQL 要求 8.0.16 及以上，建议使用 8.4 LTS。改库前停止服务，保留 SQLite 数据和配置备份。以下步骤会创建数据库和账号、写入目标库并复制图片，应在维护窗口执行。
+
+由数据库管理员（DBA）在目标实例创建库和专用账号，仅授权该库。示例账号来源限定为应用所在主机；若数据库独立部署，将 localhost 换为批准的应用主机地址，密码通过受控渠道设置。
+
+```sql
+CREATE DATABASE ocr DEFAULT CHARACTER SET utf8mb4;
+CREATE USER 'ocr_app'@'localhost' IDENTIFIED BY '替换为受控强密码';
+GRANT ALL PRIVILEGES ON ocr.* TO 'ocr_app'@'localhost';
+```
+
+在原 config.json 对象中加入以下项，其他配置保留，文件权限保持 0640 root:ocr：
+
+```json
+{
+  "db_backend": "mysql",
+  "mysql_host": "127.0.0.1",
+  "mysql_port": 3306,
+  "mysql_user": "ocr_app",
+  "mysql_password": "",
+  "mysql_database": "ocr",
+  "mysql_ssl": true,
+  "mysql_ssl_ca": "",
+  "mysqldump_path": ""
+}
+```
+
+密码可放在受限权限的配置文件，或由 OCR_MYSQL_PASSWORD 注入。环境变量优先；systemd 不继承安装终端的变量，维护命令与服务须使用相同的受控注入方式。mysql_ssl=true 要求 TLS；未提供 mysql_ssl_ca 时不校验证书，提供受信 CA 文件后启用校验。mysqldump_path 留空时从 PATH 查找，也可指定 mysqldump 的绝对路径。
+
+已有 SQLite 数据使用以下命令迁移。目标库的业务表必须全部为空；不要先运行 init 创建管理员。源目录必须含 ocr.db，schema 低于 3 时由工具先升级到 3；高于 3 则拒绝。
+
+```bash
+sudo systemctl stop ocr-workbench
+sudo -u ocr /opt/ocr-workbench/.python /opt/ocr-workbench/server/manage.py migrate-to-mysql \
+  --from /secure/sqlite-data --config /etc/ocr-workbench/config.json
+sudo systemctl start ocr-workbench
+sudo -u ocr /opt/ocr-workbench/.python /opt/ocr-workbench/server/manage.py check --config /etc/ocr-workbench/config.json
+```
+
+迁移按外键顺序逐表复制、保留 id，每批最多 500 行，每表一个事务，最后输出各表行数对照并调整自增值。运行期间持有源、目标数据目录的维护锁；服务端口仍监听时拒绝执行。源目录与配置 data_dir 相同则保留图片；不同时复制 images/，跳过已存在的同名文件，操作前须确认这些文件内容一致。某表失败时该表回滚，已完成的表保留；不要直接重试，应由 DBA 确认后清空目标业务表或换新空库。源数据保留，迁移后应核对登录、历史、收藏、模型配置和审计，再处理旧库。
+
+新装且没有待迁移数据时，可在配置 MySQL 后运行 init 创建管理员。init、create-user、reset-password、purge-now 均使用当前配置后端。MySQL 模式的 check 检查连接、schema 版本、表齐全和 SELECT 1，并继续检查其他部署条件。
+
+MySQL 模式的 backup 打包 images/，若找到 mysqldump，则使用 --single-transaction、--routines=false、--set-gtid-purged=OFF 导出为归档内 mysql.sql。密码仅通过子进程 MYSQL_PWD 环境变量传递，不写入命令行。导出使用与应用相同的 TLS 配置。找不到工具或导出失败时，图片仍归档，退出码非零，并提示「数据库部分未备份，请由 DBA 备份或安装 mysqldump」。--keep 同样生效；升级脚本会在此类备份失败时停止升级。应用账号的单库权限不一定满足实例的 mysqldump 权限要求，应由 DBA 核对导出权限或使用独立备份机制，不扩大应用账号到全实例授权。
+
+MySQL 模式 restore 仅恢复图片，原图片目录改名留存，其他数据文件保留。归档含 mysql.sql 时提示「数据库请由 DBA 用 mysql 客户端导入」，命令不会自动导入数据库，成功退出码为 0。DBA 应在停服窗口核对库名与备份时间，另行导入并协调图片快照。备份含模型密钥及业务数据，须按敏感文件保管。
+
 ## HTTPS 代理
 
 离线安装发行版 nginx 包，复制 deploy/nginx.conf.example 到发行版的 nginx 配置目录，替换域名和行内证书路径，私钥仅授权人员可读。旧版 nginx/OpenSSL 不支持 TLSv1.3 时，仅保留 TLSv1.2。不要关闭证书校验解决客户端证书错误。

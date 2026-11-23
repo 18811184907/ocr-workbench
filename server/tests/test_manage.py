@@ -1,4 +1,5 @@
 """Maintenance CLI behavior, using isolated data and mock configuration."""
+from dbfixture import database, configure, sqlite_only, MYSQL
 import io
 from contextlib import closing
 import json
@@ -32,6 +33,9 @@ class ManageTest(unittest.TestCase):
         self.config = self.root / 'config.json'
         self.config.write_text(json.dumps(dict(data_dir=str(self.data), mock=True,
                                                host='127.0.0.1', port=65419)), encoding='utf-8')
+        config = configure(self, load_config(self.config, environ={}))
+        self.config.write_text(json.dumps({key: value for key, value in vars(config).items()
+                                           if not key.startswith('_')}), encoding='utf-8')
 
     def command(self, *arguments, input_text=None):
         env = {key: value for key, value in os.environ.items() if not key.startswith('OCR_')}
@@ -47,9 +51,8 @@ class ManageTest(unittest.TestCase):
         return result
 
     def query(self, sql, args=()):
-        with closing(sqlite3.connect(str(self.data / 'ocr.db'))) as conn:
-            conn.row_factory = sqlite3.Row
-            return [dict(row) for row in conn.execute(sql, args)]
+        with closing(Database.from_config(load_config(self.config, environ={}))) as db:
+            return db.query(sql, args)
 
     def test_init_idempotent_and_password_not_echoed(self):
         result = self.init()
@@ -71,9 +74,9 @@ class ManageTest(unittest.TestCase):
         self.assertEqual(len(password), 12)
         user = self.query('SELECT * FROM users WHERE username=?', ('worker',))[0]
         self.assertEqual(user['must_change_password'], 1)
-        with closing(sqlite3.connect(str(self.data / 'ocr.db'))) as conn:
-            with conn:
-                conn.execute("UPDATE users SET failed_count=5, locked_until='2099-01-01T00:00:00+00:00' WHERE id=?", (user['id'],))
+        with closing(Database.from_config(load_config(self.config, environ={}))) as db:
+            with db.transaction():
+                db.execute("UPDATE users SET failed_count=5, locked_until='2099-01-01T00:00:00+00:00' WHERE id=?", (user['id'],))
         reset = self.command('reset-password', '--username', 'worker')
         self.assertEqual(reset.returncode, 0, reset.stderr)
         new_user = self.query('SELECT * FROM users WHERE id=?', (user['id'],))[0]
@@ -82,6 +85,7 @@ class ManageTest(unittest.TestCase):
         self.assertIsNone(new_user['locked_until'])
         self.assertEqual(self.command('reset-password', '--username', 'absent').returncode, 1)
 
+    @sqlite_only
     def test_backup_purge_check_and_restore(self):
         self.init()
         image = self.data / 'images/2026/01/example.png'
@@ -108,6 +112,7 @@ class ManageTest(unittest.TestCase):
         self.assertEqual(len(self.query('SELECT * FROM users')), 1)
         self.assertTrue(list(self.root.glob('data.before-restore-*')))
 
+    @sqlite_only
     def test_restore_rejects_unsafe_archive_and_running_service(self):
         self.init()
         archive_path = self.root / 'unsafe.tar.gz'
@@ -133,6 +138,7 @@ class ManageTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('失败', result.stdout + result.stderr)
 
+    @sqlite_only
     def test_backup_retention_and_invalid_keep(self):
         self.init()
         self.assertEqual(self.command('backup', '--keep', '0').returncode, 1)
@@ -142,6 +148,7 @@ class ManageTest(unittest.TestCase):
         self.assertEqual(len(list((self.data / 'backups').glob('ocr-backup-*.tar.gz'))), 1)
         self.assertEqual(len(self.query("SELECT id FROM audit_log WHERE action='backup'")), 2)
 
+    @sqlite_only
     def test_restore_rejects_listening_port_without_pid_file(self):
         self.init()
         with socket.socket() as listener:
@@ -188,10 +195,11 @@ class ManageTest(unittest.TestCase):
             server.server_close()
             thread.join()
 
+    @sqlite_only
     def test_backup_keeps_snapshot_images_when_original_is_deleted(self):
         self.init()
         config = load_config(str(self.config), {})
-        db = Database(str(self.data))
+        db = database(self, str(self.data))
         self.addCleanup(db.close)
         relative = 'images/2026/01/snapshot.png'
         image = self.data / relative
@@ -226,6 +234,7 @@ class ManageTest(unittest.TestCase):
         with closing(sqlite3.connect(str(snapshot))) as conn:
             self.assertEqual(conn.execute('SELECT image_path FROM pages WHERE id=?', (page,)).fetchone()[0], relative)
 
+    @sqlite_only
     def test_restore_rejects_future_schema_without_moving_current_data(self):
         self.init()
         future = self.root / 'future.db'

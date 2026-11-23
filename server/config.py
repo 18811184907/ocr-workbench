@@ -20,6 +20,9 @@ DEFAULTS = dict(api_url='', api_key='', model='PaddleOCR-VL-1.6', prompt='OCR:',
                 service_user='ocr')
 DEFAULTS.update(pdf_long_edge=2000, image_long_edge=2560, image_retention_days=90,
                 session_idle_minutes=30, password_min_length=8, password_require_mix=True)
+DEFAULTS.update(db_backend='sqlite', mysql_host='127.0.0.1', mysql_port=3306,
+                mysql_user='', mysql_password='', mysql_database='', mysql_ssl=True,
+                mysql_ssl_ca='', mysqldump_path='')
 ENV = dict(api_url='OCR_API_URL', api_key='OCR_API_KEY', model='OCR_MODEL',
            prompt='OCR_PROMPT', max_tokens='OCR_MAX_TOKENS', timeout_seconds='OCR_TIMEOUT',
            max_concurrency='OCR_MAX_CONCURRENCY', queue_wait_seconds='OCR_QUEUE_WAIT',
@@ -87,6 +90,13 @@ def load_config(path=None, environ=None):
             raise ValueError(key + ' 必须为有效的非负数（容量及超时必须大于零，计数必须为整数）') from exc
     if not 1 <= values['port'] <= 65535:
         raise ValueError('port 必须为 1–65535')
+    if values['db_backend'] not in ('sqlite', 'mysql'):
+        raise ValueError('db_backend 必须为 sqlite 或 mysql')
+    if not 1 <= values['mysql_port'] <= 65535:
+        raise ValueError('mysql_port 必须为 1–65535')
+    if values['db_backend'] == 'mysql' and not all(
+            values[key].strip() for key in ('mysql_user', 'mysql_database')):
+        raise ValueError('MySQL user 和 database 不能为空')
     if not values['data_dir'] or not values['host']:
         raise ValueError('data_dir 和 host 不能为空')
     if values['api_url']:

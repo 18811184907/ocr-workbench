@@ -30,5 +30,14 @@
   "image_retention_days": 90,
   "session_idle_minutes": 30,
   "password_min_length": 8,
-  "password_require_mix": true
+  "password_require_mix": true,
+  "db_backend": "sqlite",
+  "mysql_host": "127.0.0.1",
+  "mysql_port": 3306,
+  "mysql_user": "",
+  "mysql_password": "",
+  "mysql_database": "",
+  "mysql_ssl": true,
+  "mysql_ssl_ca": "",
+  "mysqldump_path": ""
 }

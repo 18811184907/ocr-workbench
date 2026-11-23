@@ -189,6 +189,13 @@
       return load();
     });
     var admin = mount(settings, options);
+    if(isAdmin) {
+      var databaseStatus = make('p', '数据库：—');
+      settings.querySelector('[aria-label="运行状态"]').appendChild(databaseStatus);
+      api.health().then(function(health) {
+        databaseStatus.textContent = '数据库：' + (health.db === 'mysql' ? 'MySQL' : 'SQLite');
+      }).catch(function() { databaseStatus.textContent = '数据库：暂时无法获取'; });
+    }
 
     function hide() {
       active = false;

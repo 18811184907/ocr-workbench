@@ -307,9 +307,12 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
             except Exception:
                 self.send_json(500, ServiceError('INTERNAL', '服务内部错误', 500).response())
             finally:
-                safe_path = path.replace('\r', '').replace('\n', '')[:256]
-                if config.api_key:
-                    safe_path = safe_path.replace(config.api_key, '***')
+                safe_path = path.replace('\r', '').replace('\n', '')
+                for secret in (config.api_key, getattr(config, 'mysql_password', '')):
+                    if secret:
+                        safe_path = safe_path.replace(secret, '***')
+                        username = username.replace(secret, '***')
+                safe_path = safe_path[:256]
                 LOG.info('method=%s path=%s status=%s latency_ms=%s username=%s', self.command,
                          safe_path, self.status_code, int((time.monotonic() - started) * 1000), username)
 

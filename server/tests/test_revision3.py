@@ -1,4 +1,5 @@
 """Regression checks for review revision 3; isolated data, no upstream."""
+from dbfixture import database, configure, sqlite_only, MYSQL
 import json
 import sqlite3
 import tempfile
@@ -23,7 +24,7 @@ class Revision3Test(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.config = load_config(environ={})
         self.config.data_dir, self.config.mock = self.temp.name, True
-        self.app = Application(self.config)
+        self.app = Application(configure(self, self.config))
         self.addCleanup(self.temp.cleanup)
         self.addCleanup(self.app.close)
         self.user, _ = self.app.security.create_user('sample', 'Sample', 'operator', 'Example123', False)

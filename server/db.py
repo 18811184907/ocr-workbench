@@ -4,6 +4,140 @@ from datetime import datetime
 from pathlib import Path
 import sqlite3
 import threading
+import re
+import ssl
+import sys
+
+# SQLite aliases preserve existing callers while both dialects expose one API.
+IntegrityError = sqlite3.IntegrityError
+OperationalError = sqlite3.OperationalError
+Error = sqlite3.Error
+
+
+def is_busy(exc):
+    return isinstance(exc, OperationalError) and (
+        bool(exc.args) and exc.args[0] in (1205, 1213) or
+        any(word in str(exc).lower() for word in ('locked', 'busy')))
+
+
+def mysql_sql(sql):
+    """Translate parameter markers, preserving quoted strings and SQL comments."""
+    result, quote, i = [], None, 0
+    while i < len(sql):
+        char = sql[i]
+        if quote:
+            result.append('%%' if char == '%' else char)
+            if char == '\\' and i + 1 < len(sql):
+                i += 1
+                result.append('%%' if sql[i] == '%' else sql[i])
+            elif char == quote:
+                if i + 1 < len(sql) and sql[i + 1] == quote:
+                    result.append(quote)
+                    i += 1
+                else:
+                    quote = None
+        elif char in ("'", '"', '`'):
+            quote = char
+            result.append(char)
+        elif sql.startswith('/*', i) or sql.startswith('--', i) or char == '#':
+            end = sql.find('*/', i + 2) + 2 if sql.startswith('/*', i) else sql.find('\n', i)
+            if end < i:
+                end = len(sql)
+            result.append(sql[i:end].replace('%', '%%'))
+            i = end
+            continue
+        else:
+            result.append('%s' if char == '?' else '%%' if char == '%' else char)
+        i += 1
+    return ''.join(result)
+
+
+def identifier(value):
+    if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', value):
+        raise ValueError('Invalid SQL identifier')
+    return '`' + value + '`'
+
+
+class SqliteDialect:
+    backend = 'sqlite'
+
+    def connect(self, path):
+        conn = sqlite3.connect(str(path), timeout=5, check_same_thread=False, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        conn.execute('PRAGMA journal_mode=WAL')
+        conn.execute('PRAGMA foreign_keys=ON')
+        conn.execute('PRAGMA busy_timeout=5000')
+        return conn
+
+    def execute(self, conn, sql, args):
+        return conn.execute(sql, args)
+
+
+class MysqlDialect:
+    backend = 'mysql'
+
+    def __init__(self, config):
+        vendor = str(Path(__file__).resolve().parent / '_vendor')
+        if vendor not in sys.path:
+            sys.path.insert(0, vendor)
+        import pymysql
+        self.driver = pymysql
+        context = None
+        if config.mysql_ssl:
+            context = ssl.create_default_context(cafile=config.mysql_ssl_ca or None)
+            if not config.mysql_ssl_ca:
+                context.check_hostname = False
+                context.verify_mode = ssl.CERT_NONE
+        self.options = dict(host=config.mysql_host, port=config.mysql_port,
+                            user=config.mysql_user, password=config.mysql_password,
+                            database=config.mysql_database, charset='utf8mb4', autocommit=True,
+                            cursorclass=pymysql.cursors.DictCursor, connect_timeout=5,
+                            ssl=context, ssl_disabled=not config.mysql_ssl,
+                            init_command='SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED')
+
+    def connect(self, path):
+        try:
+            return self.driver.connect(**self.options)
+        except Exception as exc:
+            # 保留错误码与服务端原文便于排错（如 1045 账号或密码错误），原文中若含密码则替换掉。
+            code = exc.args[0] if exc.args and isinstance(exc.args[0], int) else 0
+            detail = exc.args[1] if len(exc.args) > 1 else str(exc) or type(exc).__name__
+            detail = str(detail)
+            if self.options['password']:
+                detail = detail.replace(self.options['password'], '***')
+            if 'cryptography' in detail:
+                detail = '服务端用 caching_sha2_password 认证，需开启 mysql_ssl 或改用 mysql_native_password 账号'
+            raise OperationalError('MySQL 连接失败（{}）：{}'.format(code, detail)) from None
+
+    def execute(self, conn, sql, args):
+        cursor = conn.cursor()
+        try:
+            cursor.execute(mysql_sql(sql), tuple(args))
+            return cursor
+        except BaseException:
+            cursor.close()
+            raise
+
+
+class Result:
+    """Buffered cursor result, so MySQL cursors are closed before releasing the lock."""
+    def __init__(self, cursor):
+        self.lastrowid, self.rowcount = cursor.lastrowid, cursor.rowcount
+        self.rows = list(cursor.fetchall()) if cursor.description else []
+        self.offset = 0
+        cursor.close()
+
+    def fetchone(self):
+        if self.offset == len(self.rows):
+            return None
+        row = self.rows[self.offset]
+        self.offset += 1
+        return row
+
+    def fetchall(self):
+        rows = self.rows[self.offset:]
+        self.offset = len(self.rows)
+        return rows
 
 
 def now():
@@ -36,7 +170,7 @@ SCHEMA = [
     """CREATE TABLE audit_log(id INTEGER PRIMARY KEY, time TEXT NOT NULL, user_id INTEGER,
     username TEXT, ip TEXT, action TEXT NOT NULL, batch_id INTEGER, document_id INTEGER,
     page_no INTEGER, detail_json TEXT NOT NULL DEFAULT '{}')""",
-    'CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)',
+    'CREATE TABLE settings(`key` TEXT PRIMARY KEY, value TEXT NOT NULL)',
     'CREATE INDEX documents_owner ON documents(user_id,created_at)',
     'CREATE INDEX pages_status ON pages(status)',
     'CREATE INDEX sessions_user ON sessions(user_id)',
@@ -45,20 +179,69 @@ SCHEMA = [
 ]
 
 
+MYSQL_SCHEMA = [
+    """CREATE TABLE users(id INTEGER PRIMARY KEY AUTO_INCREMENT, username VARCHAR(255) UNIQUE NOT NULL,
+    display_name MEDIUMTEXT NOT NULL, role VARCHAR(16) NOT NULL CHECK(role IN('operator','admin')),
+    password_hash MEDIUMTEXT NOT NULL, must_change_password INTEGER NOT NULL DEFAULT 1,
+    disabled INTEGER NOT NULL DEFAULT 0, failed_count INTEGER NOT NULL DEFAULT 0,
+    locked_until VARCHAR(40), created_at VARCHAR(40) NOT NULL, last_login_at VARCHAR(40))""",
+    """CREATE TABLE sessions(token_hash VARCHAR(64) PRIMARY KEY, user_id INTEGER NOT NULL,
+    created_at VARCHAR(40), last_seen VARCHAR(40), ip MEDIUMTEXT, user_agent MEDIUMTEXT,
+    FOREIGN KEY(user_id) REFERENCES users(id), INDEX sessions_user(user_id))""",
+    """CREATE TABLE batches(id INTEGER PRIMARY KEY AUTO_INCREMENT, user_id INTEGER NOT NULL,
+    status VARCHAR(16) NOT NULL CHECK(status IN('open','closed')), created_at VARCHAR(40), closed_at VARCHAR(40),
+    open_user_id INTEGER GENERATED ALWAYS AS (IF(status='open',user_id,NULL)) STORED,
+    UNIQUE KEY batches_one_open(open_user_id), FOREIGN KEY(user_id) REFERENCES users(id))""",
+    """CREATE TABLE documents(id INTEGER PRIMARY KEY AUTO_INCREMENT, batch_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL, name MEDIUMTEXT NOT NULL, category MEDIUMTEXT NOT NULL DEFAULT ('未分类'),
+    page_count INTEGER NOT NULL, review_status VARCHAR(16) NOT NULL DEFAULT 'pending'
+    CHECK(review_status IN('pending','reviewed')), reviewed_at VARCHAR(40),
+    fields_json MEDIUMTEXT NOT NULL DEFAULT ('[]'), checklist_json MEDIUMTEXT NOT NULL DEFAULT ('[]'),
+    export_count INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 1,
+    created_at VARCHAR(40), updated_at VARCHAR(40), deleted_at VARCHAR(40),
+    FOREIGN KEY(batch_id) REFERENCES batches(id), FOREIGN KEY(user_id) REFERENCES users(id),
+    INDEX documents_owner(user_id,created_at))""",
+    """CREATE TABLE pages(id INTEGER PRIMARY KEY AUTO_INCREMENT, document_id INTEGER NOT NULL,
+    page_no INTEGER NOT NULL, image_path MEDIUMTEXT, image_mime MEDIUMTEXT, image_bytes INTEGER,
+    image_sha256 MEDIUMTEXT, image_purged_at VARCHAR(40), status VARCHAR(16) NOT NULL CHECK(status IN
+    ('waiting','queued','recognizing','done','empty','truncated','failed','cancelled')),
+    model_text MEDIUMTEXT, text MEDIUMTEXT, finish_reason MEDIUMTEXT, latency_ms INTEGER,
+    error_code MEDIUMTEXT, error_message MEDIUMTEXT, attempts INTEGER NOT NULL DEFAULT 0,
+    version INTEGER NOT NULL DEFAULT 1, updated_at VARCHAR(40), model_label MEDIUMTEXT,
+    UNIQUE(document_id,page_no), FOREIGN KEY(document_id) REFERENCES documents(id), INDEX pages_status(status))""",
+    """CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTO_INCREMENT, time VARCHAR(40) NOT NULL, user_id INTEGER,
+    username VARCHAR(255), ip MEDIUMTEXT, action VARCHAR(100) NOT NULL, batch_id INTEGER, document_id INTEGER,
+    page_no INTEGER, detail_json MEDIUMTEXT NOT NULL DEFAULT ('{}'), INDEX audit_time(time))""",
+    'CREATE TABLE settings(`key` VARCHAR(255) PRIMARY KEY, value MEDIUMTEXT NOT NULL)',
+    """CREATE TABLE favorites(user_id INTEGER NOT NULL, document_id INTEGER NOT NULL, created_at VARCHAR(40),
+    PRIMARY KEY(user_id,document_id), FOREIGN KEY(user_id) REFERENCES users(id),
+    FOREIGN KEY(document_id) REFERENCES documents(id))""",
+    """CREATE TABLE model_profiles(id INTEGER PRIMARY KEY AUTO_INCREMENT, name VARCHAR(255) UNIQUE NOT NULL,
+    protocol VARCHAR(16) NOT NULL CHECK(protocol IN('openai','anthropic')), base_url MEDIUMTEXT NOT NULL,
+    api_key MEDIUMTEXT NOT NULL DEFAULT (''), model MEDIUMTEXT NOT NULL, prompt MEDIUMTEXT NOT NULL,
+    max_tokens INTEGER NOT NULL, temperature DOUBLE, extra_headers_json MEDIUMTEXT NOT NULL DEFAULT ('{}'),
+    extra_body_json MEDIUMTEXT NOT NULL DEFAULT ('{}'), created_at VARCHAR(40), updated_at VARCHAR(40))""",
+]
+MYSQL_SCHEMA = [sql + ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci'
+                for sql in MYSQL_SCHEMA]
+
+
 class Database:
-    def __init__(self, data_dir):
+    @classmethod
+    def from_config(cls, config):
+        return cls(config.data_dir, MysqlDialect(config) if getattr(config, 'db_backend', 'sqlite') == 'mysql'
+                   else SqliteDialect())
+
+    def __init__(self, data_dir, dialect=None):
         self.data_dir = Path(data_dir).resolve()
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.path = self.data_dir / 'ocr.db'
         self.lock = threading.RLock()
         self._depth = 0
         self._closed = False
-        self.conn = sqlite3.connect(str(self.path), timeout=5, check_same_thread=False,
-                                    isolation_level=None)
-        self.conn.row_factory = sqlite3.Row
-        self.conn.execute('PRAGMA journal_mode=WAL')
-        self.conn.execute('PRAGMA foreign_keys=ON')
-        self.conn.execute('PRAGMA busy_timeout=5000')
+        self.dialect = dialect or SqliteDialect()
+        self.backend = self.dialect.backend
+        self.conn = self.dialect.connect(self.path)
         try:
             self.migrate()
         except BaseException:
@@ -67,6 +250,19 @@ class Database:
             raise
 
     def migrate(self):
+        if self.backend == 'mysql':
+            self.execute('CREATE TABLE IF NOT EXISTS schema_version(version INTEGER NOT NULL) ENGINE=InnoDB')
+            row = self.one('SELECT MAX(version) AS version FROM schema_version')
+            version = row['version'] or 0
+            if version > 3:
+                raise ValueError('数据库版本高于当前程序支持的版本')
+            if version == 0:
+                for statement in MYSQL_SCHEMA:
+                    self.execute(statement)
+                self.execute('INSERT INTO schema_version VALUES(3)')
+            elif version != 3:
+                raise ValueError('Unsupported MySQL schema version')
+            return
         with self.transaction():
             self.conn.execute('CREATE TABLE IF NOT EXISTS schema_version(version INTEGER NOT NULL)')
             row = self.conn.execute('SELECT MAX(version) FROM schema_version').fetchone()
@@ -98,40 +294,90 @@ class Database:
         with self.lock:
             outer = self._depth == 0
             if outer:
-                self.conn.execute('BEGIN IMMEDIATE')
+                self.execute('START TRANSACTION' if self.backend == 'mysql' else 'BEGIN IMMEDIATE')
             else:
-                self.conn.execute('SAVEPOINT nested_{}'.format(self._depth))
+                self.execute('SAVEPOINT nested_{}'.format(self._depth))
             depth = self._depth
             self._depth += 1
             try:
-                yield self.conn
+                yield self
             except BaseException:
                 if outer:
-                    self.conn.rollback()
+                    self.execute('ROLLBACK')
                 else:
-                    self.conn.execute('ROLLBACK TO nested_{}'.format(depth))
-                    self.conn.execute('RELEASE nested_{}'.format(depth))
+                    self.execute('ROLLBACK TO SAVEPOINT nested_{}'.format(depth))
+                    self.execute('RELEASE SAVEPOINT nested_{}'.format(depth))
                 raise
             else:
                 if outer:
-                    self.conn.commit()
+                    self.execute('COMMIT')
                 else:
-                    self.conn.execute('RELEASE nested_{}'.format(depth))
+                    self.execute('RELEASE SAVEPOINT nested_{}'.format(depth))
             finally:
                 self._depth -= 1
 
     def execute(self, sql, args=()):
         with self.lock:
-            return self.conn.execute(sql, args)
+            if self.backend == 'sqlite':
+                return self.dialect.execute(self.conn, sql, args)
+            for attempt in range(2):
+                try:
+                    if self._closed:
+                        raise OperationalError('Database is closed')
+                    if not self._depth:
+                        self.conn.ping(reconnect=True)
+                    return Result(self.dialect.execute(self.conn, sql, args))
+                except self.dialect.driver.Error as exc:
+                    code = exc.args[0] if exc.args and isinstance(exc.args[0], int) else 0
+                    if not self._depth and not attempt and code in (0, 2006, 2013):
+                        continue
+                    kind = (IntegrityError if isinstance(exc, self.dialect.driver.IntegrityError)
+                            or code in (3819, 4025) else OperationalError)
+                    raise kind(code, 'MySQL operation failed') from None
 
     def query(self, sql, args=()):
         with self.lock:
-            return [dict(row) for row in self.conn.execute(sql, args).fetchall()]
+            return [dict(row) for row in self.execute(sql, args).fetchall()]
 
     def one(self, sql, args=()):
         with self.lock:
-            row = self.conn.execute(sql, args).fetchone()
+            row = self.execute(sql, args).fetchone()
             return dict(row) if row is not None else None
+
+    def insert_ignore(self, table, cols, values):
+        # MySQL INSERT IGNORE also suppresses invalid data and FK errors; a
+        # no-op duplicate update suppresses duplicate keys only.
+        # 部署脚本只要求 SQLite ≥3.8，ON CONFLICT 需 3.24；老版本退回 OR IGNORE（也会忽略 CHECK 冲突）。
+        quoted = [identifier(col) for col in cols]
+        legacy = self.backend == 'sqlite' and sqlite3.sqlite_version_info < (3, 24)
+        head = 'INSERT OR IGNORE INTO' if legacy else 'INSERT INTO'
+        sql = '{} {}({}) VALUES({})'.format(head, identifier(table), ','.join(quoted), ','.join('?' for _ in cols))
+        if self.backend == 'mysql':
+            sql += ' ON DUPLICATE KEY UPDATE {0}={0}'.format(quoted[0])
+        elif not legacy:
+            sql += ' ON CONFLICT DO NOTHING'
+        return self.execute(sql, values)
+
+    def upsert(self, table, cols, values, key_cols):
+        quoted = [identifier(col) for col in cols]
+        updates = [identifier(col) for col in cols if col not in key_cols]
+        if not updates:
+            return self.insert_ignore(table, cols, values)
+        # SQLite 的 OR REPLACE 会整行替换，调用方须给出全部列（现有调用只有 settings 两列）。
+        head = 'INSERT INTO' if self.backend == 'mysql' else 'INSERT OR REPLACE INTO'
+        sql = '{} {}({}) VALUES({})'.format(head, identifier(table), ','.join(quoted), ','.join('?' for _ in cols))
+        if self.backend == 'mysql':
+            sql += ' ON DUPLICATE KEY UPDATE ' + ','.join(c + '=VALUES(' + c + ')' for c in updates)
+        return self.execute(sql, values)
+
+    def bump_settings_revision(self):
+        self.insert_ignore('settings', ['key', 'value'], ['_rev', '0'])
+        self.execute("UPDATE settings SET value=CAST(value AS " +
+                     ('UNSIGNED' if self.backend == 'mysql' else 'INTEGER') + ")+1 WHERE `key`='_rev'")
+
+    def size_bytes(self):
+        # MySQL storage lives at the database service, not in the application directory.
+        return self.path.stat().st_size if self.backend == 'sqlite' else 0
 
     def close(self):
         with self.lock:

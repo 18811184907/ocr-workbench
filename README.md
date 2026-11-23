@@ -53,6 +53,29 @@ sudo ./deploy/install.sh                 # 经 nginx HTTPS 反向代理时加 --
 
 监听地址、端口、数据目录、Cookie 与反向代理等启动项只在配置文件中设置。
 
+### 数据库
+
+默认使用 SQLite，数据库文件为数据目录下的 `ocr.db`，无需另装数据库。服务器部署可改用 MySQL（8.0.16 及以上，建议 8.4 LTS），在配置文件中设置：
+
+```json
+{
+  "db_backend": "mysql",
+  "mysql_host": "数据库地址",
+  "mysql_port": 3306,
+  "mysql_user": "ocr_app",
+  "mysql_database": "ocr",
+  "mysql_ssl": true,
+  "mysql_ssl_ca": ""
+}
+```
+
+- 密码写在配置文件的 `mysql_password` 或环境变量 `OCR_MYSQL_PASSWORD` 中，不写入日志，也不在接口返回中出现。
+- 默认用 TLS 连接。MySQL 8.4 默认的 caching_sha2_password 认证在非 TLS 连接下依赖 cryptography 库，程序未附带；确需关闭 TLS 时，由 DBA 为该账号改用 mysql_native_password。`mysql_ssl_ca` 填 CA 证书路径后会校验服务端证书。
+- 已有 SQLite 数据迁到 MySQL：停服务后执行 `python3 server/manage.py --config <配置> migrate-to-mysql --from <原数据目录>`，命令逐表核对行数并保留原 id。
+- MySQL 模式下 `manage.py backup` 只负责打包原件图片，数据库部分调用 `mysqldump` 导出（找不到时以非零退出提示），建议由 DBA 按行内规范备份数据库。
+- 原件图片仍存放在数据目录 `images/` 下，两种数据库都一样。
+- 建库、授权和迁移的完整步骤见 `deploy/README.md`「改用 MySQL」。
+
 ## 安全说明
 
 - 密码采用 PBKDF2-SHA256 加盐存储；连续 5 次输错锁定 15 分钟；30 分钟无操作自动退出；首次登录强制修改临时密码。
@@ -64,12 +87,14 @@ sudo ./deploy/install.sh                 # 经 nginx HTTPS 反向代理时加 --
 
 ```text
 python -m unittest discover -s server/tests      # 后端单元与接口测试
+# MySQL 下再跑一遍：设 OCR_TEST_DB=mysql 与 OCR_TEST_MYSQL_HOST/PORT/USER/PASSWORD（账号需能建删 ocr_ 开头的库）
 node web/tests/verify.cjs                        # 前端单元测试与静态检查
 node web/tests/e2e-prototype.cjs                 # 无头 Edge 全流程走查（启动临时模拟服务），截图在 web/tests/screenshots/proto
+# MySQL 下走查：E2E_EXTRA_CONFIG='{"db_backend":"mysql","mysql_database":"ocr_e2e",...}'（需空库）
 python deploy/test_deploy.py                     # 部署脚本检查
 ```
 
-接口约定以 `docs/CONTRACT-v2.md` 为准（最新为修订 8），界面以 `design/prototype/` 为准，实施计划见 `docs/plans/2026-11-18-prototype-system.md`。
+接口约定以 `docs/CONTRACT-v2.md` 为准（最新为修订 10），界面以 `design/prototype/` 为准，实施计划见 `docs/plans/2026-11-18-prototype-system.md`。
 
 ## 尚未完成
 

@@ -5,17 +5,16 @@ import hmac
 import ipaddress
 import math
 import secrets
-import sqlite3
 import string
 import threading
 import time
 from collections import deque
 if __package__:
-    from .db import now
+    from .db import now, IntegrityError
     from .ocr_client import ServiceError
     from . import audit
 else:
-    from db import now
+    from db import now, IntegrityError
     from ocr_client import ServiceError
     import audit
 
@@ -98,7 +97,7 @@ class Security:
                     (username, display_name, role, encoded, int(must_change), now()))
                 user = self.db.one('SELECT * FROM users WHERE id=?', (cursor.lastrowid,))
                 audit.write(self.db, 'user_create', actor, ip, detail={'user_id': user['id']})
-        except sqlite3.IntegrityError as exc:
+        except IntegrityError as exc:
             raise ServiceError('CONFLICT', '用户名已存在', 409) from exc
         return public_user(user), password
 

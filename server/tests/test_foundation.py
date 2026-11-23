@@ -1,3 +1,4 @@
+from dbfixture import database, configure, sqlite_only, MYSQL
 import hashlib
 import json
 import re
@@ -14,7 +15,7 @@ class FoundationTest(unittest.TestCase):
         from server.db import Database
         from server.security import Security
         self.temp = tempfile.TemporaryDirectory()
-        self.db = Database(self.temp.name)
+        self.db = database(self, self.temp.name)
         self.security = Security(self.db, SimpleNamespace(session_idle_minutes=30))
 
     def tearDown(self):
@@ -25,13 +26,14 @@ class FoundationTest(unittest.TestCase):
         self.db.migrate()
         self.db.migrate()
         self.assertEqual(self.db.one('SELECT COUNT(*) AS n FROM schema_version')['n'], 1)
-        self.assertEqual(self.db.one('PRAGMA journal_mode')['journal_mode'], 'wal')
+        if not MYSQL:
+            self.assertEqual(self.db.one('PRAGMA journal_mode')['journal_mode'], 'wal')
         errors = []
         def write(i):
             try:
                 for j in range(20):
                     with self.db.transaction():
-                        self.db.execute('INSERT INTO settings(key,value) VALUES (?,?)',
+                        self.db.execute('INSERT INTO settings(`key`,value) VALUES (?,?)',
                                         ('test-{}-{}'.format(i, j), '1'))
             except Exception as exc:
                 errors.append(exc)
@@ -39,7 +41,7 @@ class FoundationTest(unittest.TestCase):
         for thread in threads: thread.start()
         for thread in threads: thread.join()
         self.assertFalse(errors)
-        self.assertEqual(self.db.one("SELECT COUNT(*) AS n FROM settings WHERE key LIKE 'test-%'")['n'], 80)
+        self.assertEqual(self.db.one("SELECT COUNT(*) AS n FROM settings WHERE `key` LIKE 'test-%'")['n'], 80)
 
     def test_password_policy_hash_lock_reset(self):
         from server.security import hash_password, verify_password, validate_password
@@ -187,24 +189,24 @@ class FoundationTest(unittest.TestCase):
         import time
         from server.db import Database
         with self.db.transaction():
-            self.db.execute("INSERT INTO settings(key,value) VALUES ('outer','yes')")
+            self.db.execute("INSERT INTO settings(`key`,value) VALUES ('outer','yes')")
             try:
                 with self.db.transaction():
-                    self.db.execute("INSERT INTO settings(key,value) VALUES ('inner','no')")
+                    self.db.execute("INSERT INTO settings(`key`,value) VALUES ('inner','no')")
                     raise ValueError('rollback')
             except ValueError:
                 pass
-        self.assertIsNotNone(self.db.one("SELECT * FROM settings WHERE key='outer'"))
-        self.assertIsNone(self.db.one("SELECT * FROM settings WHERE key='inner'"))
+        self.assertIsNotNone(self.db.one("SELECT * FROM settings WHERE `key`='outer'"))
+        self.assertIsNone(self.db.one("SELECT * FROM settings WHERE `key`='inner'"))
         entered, release, closed = threading.Event(), threading.Event(), threading.Event()
-        db = Database(Path(self.temp.name) / 'close-test')
+        db = database(self, Path(self.temp.name) / 'close-test')
         errors = []
         def writer():
             try:
                 with db.transaction():
                     entered.set()
                     release.wait(2)
-                    db.execute("INSERT INTO settings(key,value) VALUES ('last','yes')")
+                    db.execute("INSERT INTO settings(`key`,value) VALUES ('last','yes')")
             except Exception as exc:
                 errors.append(exc)
         def closer():
@@ -222,6 +224,6 @@ class FoundationTest(unittest.TestCase):
         self.assertTrue(closed.is_set())
         self.assertFalse(errors)
         db.close()
-        reopened = Database(Path(self.temp.name) / 'close-test')
-        self.assertEqual(reopened.one("SELECT * FROM settings WHERE key='last'")['value'], 'yes')
+        reopened = database(self, Path(self.temp.name) / 'close-test')
+        self.assertEqual(reopened.one("SELECT * FROM settings WHERE `key`='last'")['value'], 'yes')
         reopened.close()

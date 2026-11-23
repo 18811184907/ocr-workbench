@@ -82,11 +82,12 @@ class RuntimeSettings:
         self._stamp, self._saved = None, {}
 
     def _read(self):
-        # Detect legacy writes and writes from a separate maintenance process.
-        stamp = (self.db.conn.total_changes, self.db.conn.execute('PRAGMA data_version').fetchone()[0])
+        # Detect committed settings writes, including separate maintenance processes.
+        row = self.db.one("SELECT value FROM settings WHERE `key`='_rev'")
+        stamp = int(row['value']) if row else 0
         if stamp != self._stamp or self.db._depth:
             saved = {}
-            for row in self.db.query('SELECT key,value FROM settings'):
+            for row in self.db.query('SELECT `key`,value FROM settings'):
                 key = row['key']
                 if key not in SPECS:
                     continue
@@ -167,10 +168,11 @@ class RuntimeSettings:
                 changes.append(dict(key=key, old='***' if key == 'api_key' else old,
                                     new='***' if key == 'api_key' else new))
             for key, value in values.items():
-                self.db.execute('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
-                                (key, json.dumps(value, ensure_ascii=False)))
+                self.db.upsert('settings', ('key', 'value'),
+                                (key, json.dumps(value, ensure_ascii=False)), ('key',))
             for key in reset:
-                self.db.execute('DELETE FROM settings WHERE key=?', (key,))
+                self.db.execute('DELETE FROM settings WHERE `key`=?', (key,))
+            self.db.bump_settings_revision()
             audit.write(self.db, 'settings_update', actor, ip,
                         detail={'changes': changes, 'reset': list(reset)})
             self._stamp = None

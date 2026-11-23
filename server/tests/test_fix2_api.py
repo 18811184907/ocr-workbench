@@ -1,4 +1,5 @@
 """Upload transaction boundaries and bounded history queries."""
+from dbfixture import database, configure, sqlite_only, MYSQL
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -17,7 +18,7 @@ class APIRegressionTest(unittest.TestCase):
         config = load_config(environ={})
         config.data_dir, config.mock = self.temp.name, True
         with patch('server.api.QueueWorker.start'), patch('server.api.Retention.start'):
-            self.app = Application(config)
+            self.app = Application(configure(self, config))
         self.addCleanup(self.app.close)
         self.user, _ = self.app.security.create_user('sample', 'Sample', 'operator', 'Example1234', must_change=False)
         self.doc = self.app.documents.create({'name': 'sample', 'page_count': 1}, self.user, '', config)
@@ -70,8 +71,12 @@ class APIRegressionTest(unittest.TestCase):
 
     def test_history_aggregation_is_filtered_before_grouping(self):
         statements = []
-        self.app.db.conn.set_trace_callback(statements.append)
-        result = self.app.history({'q': 'sample', 'recognition': 'waiting'}, self.user)
+        execute = self.app.db.execute
+        def trace(sql, args=()):
+            statements.append(sql)
+            return execute(sql, args)
+        with patch.object(self.app.db, 'execute', side_effect=trace):
+            result = self.app.history({'q': 'sample', 'recognition': 'waiting'}, self.user)
         self.assertEqual(result['total'], 1)
         aggregate = next(sql for sql in statements if 'GROUP BY' in sql)
         self.assertIn('filtered', aggregate)

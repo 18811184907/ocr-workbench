@@ -1,5 +1,6 @@
 """Dependency-free administration and backup commands (Python 3.8+)."""
 import argparse
+from contextlib import ExitStack, closing
 from datetime import datetime
 import getpass
 import json
@@ -10,6 +11,7 @@ from pathlib import Path, PurePosixPath
 import shutil
 import socket
 import sqlite3
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -22,7 +24,7 @@ if not __package__:
         sys.path.insert(0, _HERE)
     from audit import write
     from config import DEFAULT_PATH, load_config
-    from db import Database
+    from db import Database, MysqlDialect
     from ocr_client import ServiceError, recognize
     from retention import purge
     from runtime_settings import RuntimeSettings
@@ -33,7 +35,7 @@ if not __package__:
 else:
     from .audit import write
     from .config import DEFAULT_PATH, load_config
-    from .db import Database
+    from .db import Database, MysqlDialect
     from .ocr_client import ServiceError, recognize
     from .retention import purge
     from .runtime_settings import RuntimeSettings
@@ -43,11 +45,15 @@ else:
     from .maintenance import maintenance_lock
 
 
+TABLES = ('users', 'sessions', 'batches', 'documents', 'pages', 'favorites',
+          'audit_log', 'settings', 'model_profiles')
+
+
 def parser():
     result = argparse.ArgumentParser(description='OCR 系统维护')
     result.add_argument('--config', default=None)
     children = result.add_subparsers(dest='command', required=True)
-    for name in ('init', 'create-user', 'reset-password', 'backup', 'restore', 'purge-now', 'check'):
+    for name in ('init', 'create-user', 'reset-password', 'backup', 'restore', 'purge-now', 'check', 'migrate-to-mysql'):
         child = children.add_parser(name)
         child.add_argument('--config', default=argparse.SUPPRESS)
         if name == 'init':
@@ -65,6 +71,8 @@ def parser():
         elif name == 'restore':
             child.add_argument('archive')
             child.add_argument('--owner', help='数据目录不存在时使用的服务账号（默认 ocr）')
+        elif name == 'migrate-to-mysql':
+            child.add_argument('--from', dest='source', required=True, help='含 ocr.db 的 SQLite 数据目录')
     return result
 
 
@@ -134,7 +142,11 @@ def backup(db, config, output=None, keep=None):
     # Pin links on the data volume even when --out points at another filesystem.
     with tempfile.TemporaryDirectory(prefix='.ocr-backup-', dir=str(data)) as temp:
         staging = Path(temp)
-        snapshot_data(db, data, staging)
+        complete = True
+        if db.backend == 'mysql':
+            complete = snapshot_mysql(config, data, staging)
+        else:
+            snapshot_data(db, data, staging)
         archive_path = target / ('ocr-backup-' + datetime.now().strftime('%Y%m%d-%H%M%S') + '.tar.gz')
         while archive_path.exists():
             time.sleep(0.05)
@@ -145,7 +157,9 @@ def backup(db, config, output=None, keep=None):
         os.close(descriptor)
         try:
             with tarfile.open(str(temporary), 'w:gz', dereference=False) as archive:
-                archive.add(str(staging / 'ocr.db'), arcname='ocr.db')
+                for name in ('ocr.db', 'mysql.sql'):
+                    if (staging / name).exists():
+                        archive.add(str(staging / name), arcname=name)
                 if (staging / 'images').exists():
                     archive.add(str(staging / 'images'), arcname='images')
             os.replace(str(temporary), str(archive_path))
@@ -157,8 +171,52 @@ def backup(db, config, output=None, keep=None):
         archives = sorted(target.glob('ocr-backup-*.tar.gz'), key=lambda p: p.name, reverse=True)
         for old in archives[keep:]:
             old.unlink()
-    print('通过：备份完成 ' + str(archive_path))
+    print(('通过：备份完成 ' if complete else '图片已归档：') + str(archive_path))
+    if not complete:
+        raise ValueError('数据库部分未备份，请由 DBA 备份或安装 mysqldump')
     return archive_path
+
+
+def image_files(images):
+    if not images.exists():
+        return []
+    paths = [images] + list(images.rglob('*'))
+    for path in paths:
+        if path.is_symlink() or getattr(path.lstat(), 'st_file_attributes', 0) & 0x400:
+            raise ValueError('图片目录含链接，操作已停止')
+        if not path.is_file() and not path.is_dir():
+            raise ValueError('图片目录含不支持的文件类型')
+    return paths
+
+
+def snapshot_mysql(config, data, staging):
+    with maintenance_lock(data, blocking=True) as acquired:
+        if not acquired:
+            raise ValueError('无法取得维护锁')
+        image_files(data / 'images')
+        if (data / 'images').exists():
+            shutil.copytree(str(data / 'images'), str(staging / 'images'))
+        executable = config.mysqldump_path or shutil.which('mysqldump')
+        if not executable:
+            return False
+        command = [executable, '--no-defaults', '--single-transaction', '--routines=false',
+                   '--set-gtid-purged=OFF', '--no-tablespaces', '--protocol=TCP', '--host=' + config.mysql_host,
+                   '--port=' + str(config.mysql_port), '--user=' + config.mysql_user]
+        command.append('--ssl-mode=' + ('VERIFY_CA' if config.mysql_ssl_ca else
+                                       'REQUIRED' if config.mysql_ssl else 'DISABLED'))
+        if config.mysql_ssl_ca:
+            command.append('--ssl-ca=' + config.mysql_ssl_ca)
+        command.extend(['--databases', config.mysql_database])
+        try:
+            with (staging / 'mysql.sql').open('wb') as destination:
+                result = subprocess.run(command, stdout=destination, stderr=subprocess.PIPE,
+                                        env=dict(os.environ, MYSQL_PWD=config.mysql_password))
+            complete = result.returncode == 0
+        except OSError:
+            complete = False
+        if not complete:
+            (staging / 'mysql.sql').unlink(missing_ok=True)
+        return complete
 
 
 def process_exists(pid):
@@ -216,7 +274,7 @@ def require_stopped(config):
             raise ValueError('无法检查服务端口') from exc
 
 
-def safe_members(archive):
+def safe_members(archive, mysql=False):
     names = set()
     aliases = set()
     reserved = {'con', 'prn', 'aux', 'nul'}
@@ -232,15 +290,18 @@ def safe_members(archive):
         if any(part.rstrip(' .') != part or part.split('.')[0].casefold() in reserved
                or any(ord(char) < 32 or char in '<>"|?*' for char in part) for part in parts):
             raise ValueError('备份包包含不安全文件名')
-        if parts[0] not in ('ocr.db', 'images') or (parts[0] == 'ocr.db' and name != 'ocr.db'):
+        allowed = ('mysql.sql', 'images') if mysql else ('ocr.db', 'images')
+        if parts[0] not in allowed or (parts[0] != 'images' and (name != parts[0] or not member.isfile())):
             raise ValueError('备份包包含非数据文件')
+        if name == 'images' and not member.isdir():
+            raise ValueError('备份包的 images 必须是目录')
         alias = '/'.join(parts).casefold()
         if name in names or alias in aliases:
             raise ValueError('备份包包含重复路径')
         names.add(name)
         aliases.add(alias)
         yield member
-    if 'ocr.db' not in names:
+    if not mysql and 'ocr.db' not in names:
         raise ValueError('备份包缺少数据库')
 
 
@@ -273,7 +334,8 @@ def restore(config, archive_path, owner_name=None):
         staging = Path(temporary) / 'data'
         staging.mkdir()
         with tarfile.open(str(archive_path), 'r:gz') as archive:
-            members = list(safe_members(archive))
+            mysql = config.db_backend == 'mysql'
+            members = list(safe_members(archive, mysql=mysql))
             for member in members:
                 target = staging.joinpath(*PurePosixPath(member.name).parts)
                 if member.isdir():
@@ -285,6 +347,9 @@ def restore(config, archive_path, owner_name=None):
                         raise ValueError('备份文件无法读取')
                     with source, target.open('xb') as destination:
                         shutil.copyfileobj(source, destination)
+        if mysql:
+            restore_mysql_images(config, staging, owner)
+            return
         # Validate before moving any existing data.
         restored = sqlite3.connect(str(staging / 'ocr.db'))
         try:
@@ -315,6 +380,147 @@ def restore(config, archive_path, owner_name=None):
                 os.replace(str(preserved), str(data))
             raise
     print('通过：恢复完成，原数据已留存' if moved else '通过：恢复完成')
+
+
+def restore_mysql_images(config, staging, owner):
+    data = Path(config.data_dir).resolve()
+    created = not data.exists()
+    data.mkdir(parents=True, exist_ok=True)
+    if created:
+        os.chmod(str(data), 0o750)
+        if owner is not None:
+            os.chown(str(data), *owner)
+    with maintenance_lock(data) as acquired:
+        if not acquired:
+            raise ValueError('维护任务正在运行')
+        require_stopped(config)
+        images = staging / 'images'
+        if not images.exists():
+            images.mkdir()
+        for path in [images] + list(images.rglob('*')):
+            os.chmod(str(path), 0o750 if path.is_dir() else 0o640)
+            if owner is not None:
+                os.chown(str(path), *owner)
+        target = data / 'images'
+        preserved = data / ('images.before-restore-' + datetime.now().strftime('%Y%m%d-%H%M%S-%f'))
+        moved = target.exists()
+        if moved:
+            os.replace(str(target), str(preserved))
+        try:
+            os.replace(str(images), str(target))
+        except OSError:
+            if moved:
+                os.replace(str(preserved), str(target))
+            raise
+    print('通过：图片恢复完成，原图片已留存' if moved else '通过：图片恢复完成')
+    if (staging / 'mysql.sql').exists():
+        print('数据库请由 DBA 用 mysql 客户端导入（归档内 mysql.sql），本命令未导入数据库')
+
+
+def migrate_to_mysql(config, source_dir):
+    if config.db_backend != 'mysql':
+        raise ValueError('migrate-to-mysql 要求 db_backend=mysql')
+    source = Path(source_dir).resolve()
+    target = Path(config.data_dir).resolve()
+    if not (source / 'ocr.db').is_file():
+        raise ValueError('源数据目录缺少 ocr.db')
+    require_stopped(config)
+    target.mkdir(parents=True, exist_ok=True)
+    with ExitStack() as stack:
+        # Lock both image trees in stable order, including an in-place migration.
+        for directory in sorted({source, target}, key=str):
+            if not stack.enter_context(maintenance_lock(directory)):
+                raise ValueError('维护任务正在运行')
+        require_stopped(config)
+        source_config = type('SourceConfig', (), dict(data_dir=str(source), host=config.host,
+                                                     port=config.port))()
+        require_stopped(source_config)
+        with closing(sqlite3.connect(str(source / 'ocr.db'))) as probe:
+            versions = probe.execute('SELECT version FROM schema_version').fetchall()
+        if not versions or any(type(row[0]) is not int or row[0] < 1 or row[0] > 3 for row in versions):
+            raise ValueError('源数据库 schema 版本不受支持，必须升级到 3')
+        sqlite = stack.enter_context(closing(Database(str(source))))
+        if sqlite.one('SELECT MIN(version) AS v FROM schema_version')['v'] != 3:
+            raise ValueError('源数据库 schema 版本必须为 3')
+        db = stack.enter_context(closing(Database.from_config(config)))
+        nonempty = [table for table in TABLES if db.one('SELECT COUNT(*) AS n FROM `' + table + '`')['n']]
+        if nonempty:
+            raise ValueError('目标数据库存在非空表：' + ', '.join(nonempty))
+        # Explicit zero ids from SQLite must not trigger MySQL id generation.
+        db.execute("SET SESSION sql_mode=CONCAT(@@sql_mode, ',NO_AUTO_VALUE_ON_ZERO')")
+        source_images = source / 'images'
+        paths = image_files(source_images)
+        if source != target:
+            image_files(target / 'images')
+        # Keep one consistent source snapshot while committing each destination table.
+        with sqlite.transaction():
+            for table in TABLES:
+                columns = [row['name'] for row in sqlite.query('PRAGMA table_info(`' + table + '`)')
+                           if row['name'] != 'open_user_id']
+                quoted = ','.join('`' + col + '`' for col in columns)
+                cursor = sqlite.execute('SELECT ' + quoted + ' FROM `' + table + '`')
+                def flush(rows):
+                    sql = 'INSERT INTO `{}` ({}) VALUES '.format(table, quoted)
+                    sql += ','.join('(' + ','.join('?' for _ in columns) + ')' for _ in rows)
+                    db.execute(sql, [row[col] for row in rows for col in columns])
+
+                with db.transaction():
+                    # 按 500 行或约 4MB 分批：行内 DBA 可能调小 max_allowed_packet，长识别文本易超限。
+                    batch, size = [], 0
+                    for row in iter(cursor.fetchone, None):
+                        batch.append(row)
+                        size += sum(len(v.encode('utf-8')) if isinstance(v, str) else 8 for v in row)
+                        if len(batch) >= 500 or size >= 4 * 1024 * 1024:
+                            flush(batch)
+                            batch, size = [], 0
+                    if batch:
+                        flush(batch)
+            mismatch = False
+            for table in TABLES:
+                sql = 'SELECT COUNT(*) AS n FROM `' + table + '`'
+                before, after = sqlite.one(sql)['n'], db.one(sql)['n']
+                print('{}: SQLite={} MySQL={}'.format(table, before, after))
+                mismatch = mismatch or before != after
+            if mismatch:
+                raise ValueError('迁移行数核对失败')
+            for table in TABLES:
+                if any(row['name'] == 'id' for row in sqlite.query('PRAGMA table_info(`' + table + '`)')):
+                    next_id = (db.one('SELECT MAX(id) AS n FROM `' + table + '`')['n'] or 0) + 1
+                    db.execute('ALTER TABLE `{}` AUTO_INCREMENT={}'.format(table, next_id))
+            if source != target:
+                for path in paths:
+                    destination = target / 'images' / path.relative_to(source_images)
+                    if path.is_dir():
+                        destination.mkdir(parents=True, exist_ok=True)
+                    elif not destination.exists():
+                        with path.open('rb') as src, destination.open('xb') as dst:
+                            shutil.copyfileobj(src, dst)
+    print('通过：迁移完成，行数已核对，原 id 保留')
+
+
+def mysql_checks(config):
+    """Read-only preflight: checking an empty or damaged schema must not create it."""
+    dialect = MysqlDialect(config)
+    try:
+        return mysql_schema_checks(dialect)
+    except dialect.driver.Error as exc:
+        code = exc.args[0] if exc.args and isinstance(exc.args[0], int) else 0
+        raise ValueError('MySQL 数据库检查失败（{}）'.format(code)) from None
+
+
+def mysql_schema_checks(dialect):
+    with closing(dialect.connect(None)) as conn, conn.cursor() as cursor:
+        cursor.execute('SELECT 1 AS n')
+        results = [(cursor.fetchone()['n'] == 1, 'MySQL 连接与 SELECT 1')]
+        cursor.execute('SELECT TABLE_NAME AS name FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()')
+        present = {row['name'] for row in cursor.fetchall()}
+        missing = set(TABLES + ('schema_version',)) - present
+        results.append((not missing, 'MySQL 表齐全' if not missing else 'MySQL 缺少表：' + ', '.join(sorted(missing))))
+        if 'schema_version' in present:
+            cursor.execute('SELECT version FROM schema_version')
+            versions = cursor.fetchall()
+            results.append((bool(versions) and all(row['version'] == 3 for row in versions), '数据库 schema 版本 3'))
+        return results
 
 
 def check(config, path=None):
@@ -352,9 +558,22 @@ def check(config, path=None):
         results.append((False, '无法读取磁盘空间'))
     owned_db = None
     try:
+        if config.db_backend == 'mysql':
+            results.extend(mysql_checks(config))
+            if not all(passed for passed, reason in results):
+                for passed, reason in results:
+                    print(('通过：' if passed else '失败：') + reason)
+                return 1
         if not hasattr(config, 'snapshot'):
-            owned_db = Database(config.data_dir)
+            owned_db = Database.from_config(config)
             config = RuntimeSettings(owned_db, config)
+        active_db = owned_db or config.db
+        if active_db.backend == 'sqlite':
+            versions = active_db.query('SELECT version FROM schema_version')
+            results.append((bool(versions) and all(row['version'] == 3 for row in versions), '数据库 schema 版本 3'))
+            rows = active_db.query('PRAGMA integrity_check')
+            results.append((all(list(row.values()) == ['ok'] for row in rows), 'SQLite integrity_check'))
+            results.append((not active_db.query('PRAGMA foreign_key_check'), 'SQLite foreign_key_check'))
         config = config.snapshot()
         result = dict(passed=True) if config.mock else probe_model(config, transport=recognize)
         reason = ('模拟模式，跳过模型连通性' if config.mock else
@@ -381,7 +600,10 @@ def main(argv=None):
         if args.command == 'restore':
             restore(config, args.archive, args.owner)
             return 0
-        db = Database(config.data_dir)
+        if args.command == 'migrate-to-mysql':
+            migrate_to_mysql(config, args.source)
+            return 0
+        db = Database.from_config(config)
         db.migrate()
         config = RuntimeSettings(db, config)
         security = Security(db, config)
@@ -405,6 +627,9 @@ def main(argv=None):
     except (ValueError, OSError, sqlite3.Error, tarfile.TarError, ServiceError) as exc:
         # Never expose arbitrary upstream responses, credentials or tracebacks.
         message = exc.message if isinstance(exc, ServiceError) else str(exc)
+        password = getattr(locals().get('config'), 'mysql_password', '')
+        if password:
+            message = message.replace(password, '***')
         print('失败：' + message, file=sys.stderr)
         return 1
     finally:

@@ -164,7 +164,7 @@ class AdminAPI:
                         queue_depth=count("SELECT COUNT(*) n FROM pages WHERE status='queued'"),
                         recognizing=count("SELECT COUNT(*) n FROM pages WHERE status='recognizing'"),
                         failed_today=count("SELECT COUNT(*) n FROM pages WHERE status='failed' AND updated_at LIKE ?", (today + '%',)),
-                        disk=dict(db_bytes=(root / 'ocr.db').stat().st_size,
+                        disk=dict(db_bytes=self.db.size_bytes(),
                                   images_bytes=sum(p.stat().st_size for p in images.rglob('*') if p.is_file()),
                                   free_bytes=shutil.disk_usage(str(root)).free),
                         model=dict(mode='mock' if self.config.mock else 'live', model=active.model,

@@ -4,11 +4,10 @@ import queue
 import threading
 import time
 import logging
-import sqlite3
 from contextlib import nullcontext
 
 from . import audit
-from .db import now
+from .db import now, OperationalError, is_busy
 from .ocr_client import ServiceError, recognize
 
 
@@ -147,8 +146,7 @@ class QueueWorker:
                 # Never log exception messages: upstream/database details may contain data.
                 logging.getLogger('ocr.worker').error('worker_failure page_id=%s type=%s', page_id, type(exc).__name__)
                 self.last_error = dict(code='INTERNAL', time=now())
-                retry = isinstance(exc, sqlite3.OperationalError) and any(
-                    word in str(exc).lower() for word in ('locked', 'busy'))
+                retry = is_busy(exc)
                 count = self.lock_failures.get(page_id, 0) + 1
                 if retry:
                     self.lock_failures[page_id] = count
@@ -166,7 +164,7 @@ class QueueWorker:
                     else:
                         self._fail_internal(page_id)
                         self.lock_failures.pop(page_id, None)
-                except sqlite3.OperationalError:
+                except OperationalError:
                     # Claim may have succeeded before a transient database lock.
                     # Queue recovery handles recognizing on the next pass as well.
                     with self.activity:

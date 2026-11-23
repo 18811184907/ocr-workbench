@@ -3,15 +3,14 @@ import ipaddress
 import json
 import math
 import re
-import sqlite3
 from urllib.parse import urlsplit
 
 if __package__:
-    from .db import now
+    from .db import now, IntegrityError
     from .ocr_client import ServiceError
     from . import audit
 else:
-    from db import now
+    from db import now, IntegrityError
     from ocr_client import ServiceError
     import audit
 
@@ -105,7 +104,7 @@ class ModelProfiles:
         self.settings, self.db = settings, settings.db
 
     def active_id(self):
-        row = self.db.one("SELECT value FROM settings WHERE key='active_model_id'")
+        row = self.db.one("SELECT value FROM settings WHERE `key`='active_model_id'")
         return int(row['value']) if row else 0
 
     def get(self, model_id):
@@ -180,7 +179,7 @@ class ModelProfiles:
                     else:
                         self.db.execute('UPDATE model_profiles SET ' + ','.join(k + '=?' for k in fields)
                                         + ' WHERE id=?', args + [model_id])
-                except sqlite3.IntegrityError:
+                except IntegrityError:
                     raise ServiceError('DUPLICATE_NAME', '模型名称已存在', 409)
             audit.write(self.db, 'model_create' if model_id is None else 'model_update', actor, ip,
                         detail=dict(id=row['id'], name=row['name'], fields=sorted(values)))
@@ -189,7 +188,8 @@ class ModelProfiles:
     def activate(self, model_id, actor=None, ip=''):
         with self.db.transaction():
             row = self.get(model_id)
-            self.db.execute("INSERT OR REPLACE INTO settings VALUES('active_model_id',?)", (str(model_id),))
+            self.db.upsert('settings', ('key', 'value'), ('active_model_id', str(model_id)), ('key',))
+            self.db.bump_settings_revision()
             audit.write(self.db, 'model_activate', actor, ip, detail=dict(id=model_id, name=row['name']))
         return dict(ok=True, active_id=model_id)
 

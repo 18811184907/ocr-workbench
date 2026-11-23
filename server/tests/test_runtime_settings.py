@@ -1,4 +1,5 @@
 """Runtime settings contract, using fictional secrets and isolated storage."""
+from dbfixture import database, configure, sqlite_only, MYSQL
 import json
 import tempfile
 import unittest
@@ -27,7 +28,7 @@ class RuntimeSettingsTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name) / 'config.json'
         self.path.write_text(json.dumps({'max_tokens': 1024}), encoding='utf-8')
-        self.db = Database(self.temp.name)
+        self.db = database(self, self.temp.name)
         self.addCleanup(self.db.close)
 
     def settings(self, env=None):
@@ -57,7 +58,7 @@ class RuntimeSettingsTest(unittest.TestCase):
                 settings.update(values)
             self.assertIn('key', caught.exception.response()['error']['details'])
             self.assertEqual(settings.max_tokens, 1024)
-        self.assertIsNone(self.db.one("SELECT * FROM settings WHERE key='max_tokens'"))
+        self.assertIsNone(self.db.one("SELECT * FROM settings WHERE `key`='max_tokens'"))
 
     def test_metadata_sources_and_numeric_boundaries(self):
         settings = self.settings()
@@ -199,6 +200,7 @@ class RuntimeSettingsTest(unittest.TestCase):
                          'api_url': 'http://fictional.invalid/model', 'model': 'saved-model'})
         config = load_config(self.path, environ={})
         config.data_dir = self.temp.name
+        configure(self, config)
         with patch.object(manage, 'load_config', return_value=config), \
                 patch.object(manage, 'read_password_stdin', return_value='123456'), \
                 redirect_stdout(io.StringIO()):
@@ -215,8 +217,8 @@ class RuntimeSettingsTest(unittest.TestCase):
         from server.retention import purge
         from datetime import datetime, timedelta
         settings = self.settings({'OCR_IMAGE_RETENTION_DAYS': '365', 'OCR_SESSION_IDLE_MINUTES': '60'})
-        self.db.execute("INSERT OR REPLACE INTO settings VALUES('image_retention_days','1')")
-        self.db.execute("INSERT OR REPLACE INTO settings VALUES('session_idle_minutes','5')")
+        self.db.upsert('settings', ['key', 'value'], ['image_retention_days', '1'], ['key'])
+        self.db.upsert('settings', ['key', 'value'], ['session_idle_minutes', '5'], ['key'])
         security = Security(self.db, settings)
         user, _ = security.create_user('fiction', 'Fiction', 'operator', 'Fiction123', False)
         token, _ = security.login('fiction', 'Fiction123')
