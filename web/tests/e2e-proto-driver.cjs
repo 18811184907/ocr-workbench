@@ -21,6 +21,8 @@ class ProtoPage {
   constructor(browser){this.b=browser;}
   async login(username,password,newPassword){const b=this.b;await wait(()=>b.visible('#login-form'),'login');await b.fill('#login-username',username);await b.fill('#login-password',password);await b.click('#login-submit');if(newPassword){await wait(()=>b.visible('#password-form'),'forced password change');await b.fill('#old-password',password);await b.fill('#new-password',newPassword);await b.fill('#confirm-password',newPassword);await b.click('#password-submit');}await wait(async()=>!await b.visible('#auth-overlay'),'authenticated');}
   async logout(){await this.b.click('#user-menu-btn');await this.b.click('#logout');await wait(()=>this.b.visible('#login-form'),'logout');}
+  // 刷新后要等新文档登录完成：登录遮罩由脚本创建，未创建时「遮罩不可见」不代表已登录。
+  async reload(){const b=this.b;await b.evaluate('window.__beforeReload=true');await b.send('Page.reload');await wait(()=>b.evaluate('!window.__beforeReload&&document.body.classList.contains("authenticated")'),'reloaded and authenticated');}
   async route(name){await this.b.click('[data-route="'+name+'"]');await wait(()=>this.b.visible('#'+name),'route '+name);}
   async importFile(file){const b=this.b,dom=await b.send('DOM.getDocument');const input=await b.send('DOM.querySelector',{nodeId:dom.root.nodeId,selector:'#file-input'});await b.send('DOM.setFileInputFiles',{nodeId:input.nodeId,files:[file]});await wait(async()=>(await b.text('#current-name'))===path.basename(file),'imported file');}
   async detail(name){const docs=await this.b.request('/documents?mine=1&page_size=100');const summary=docs.items.find(d=>d.name===name);return summary&&(await this.b.request('/documents/'+summary.id)).document;}

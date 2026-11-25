@@ -155,7 +155,7 @@ class Application:
             if config.mock:
                 for payload in payloads:
                     payload['filename'] = doc['name'].replace('long', 'strip')
-            self.db.execute("UPDATE pages SET status='recognizing',updated_at=? WHERE id=?", (now(), page['id']))
+            self.db.execute("UPDATE pages SET regions=NULL,status='recognizing',updated_at=? WHERE id=?", (now(), page['id']))
         started = time.monotonic()
         try:
             text, finish, status = self.worker.split(payloads, sizes, config)
@@ -165,7 +165,7 @@ class Application:
                 if self.worker.closed.is_set() or current['status'] != 'recognizing' or current['attempts'] != page['attempts']:
                     fail('BUSY', '页面状态已变化，请刷新后重试', 409)
                 unchanged = current['text'] == current['model_text'] or current['text'] is None
-                self.db.execute('UPDATE pages SET status=?,model_text=?,text=?,finish_reason=?,latency_ms=?, '
+                self.db.execute('UPDATE pages SET regions=NULL,status=?,model_text=?,text=?,finish_reason=?,latency_ms=?, '
                                 'model_label=?,error_code=NULL,error_message=NULL,version=version+1,updated_at=? WHERE id=?',
                                 (status, text, text if unchanged else current['text'], finish,
                                  int((time.monotonic() - started) * 1000), config.model_label, now(), page['id']))

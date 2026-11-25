@@ -22,6 +22,11 @@ const tests=fs.readdirSync(__dirname).filter(x=>x.endsWith('.test.cjs')).sort().
 assert.ok(tests.length,'至少存在一个前端单元测试');
 cp.execFileSync(process.execPath,['--test',...tests],{stdio:'inherit'});
 const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
+assert.ok(!/class="(?:review-bottom|text-foot)"/.test(html),'作业台不应保留底部横栏');
+assert.match(html,/<input id="page-input"[^>]*aria-label="跳转页码"/,'页码输入须可访问');
+assert.match(html,/<span id="page-label"[^>]*aria-live="polite"/,'保留可读的当前页码');
+for(const name of ['workspace.js','workspace.css','responsive.css'])
+  assert.ok(html.includes(name+'?v=2026'),'作业台缓存版本 '+name);
 const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);assert.equal(ids.length,new Set(ids).size,'HTML id 不得重复');
 const declared=new Set(ids);for(const file of files){const source=fs.readFileSync(path.join(root,file),'utf8');for(const m of source.matchAll(/\.id\s*=\s*['"]([^'"]+)['"]/g))declared.add(m[1]);for(const m of source.matchAll(/\bfield\(\s*[^,]+,\s*['"]([^'"]+)['"]/g))declared.add(m[1]);}
 for(const file of files){const s=fs.readFileSync(path.join(root,file),'utf8');for(const m of s.matchAll(/(?:\$\(|getElementById\()\s*['"]([^'"]+)['"]/g))assert.ok(declared.has(m[1]),file+' 引用了不存在的 id '+m[1]);assert.ok(!/\.innerHTML\s*=/.test(s),file+' 不允许 innerHTML');}
@@ -42,4 +47,12 @@ for(const file of ['index.html',...styles,...files,...fs.readdirSync(__dirname).
   const source=fs.readFileSync(path.join(root,file),'utf8');assert.ok(!source.includes('\u003f'.repeat(3))&&!source.includes('\ufffd'),file+' UTF-8 或中文文本损坏');
 }
 for(const m of html.matchAll(/(?:src|href)="([^"?]+)/g))assert.ok(fs.existsSync(path.join(root,m[1])),'资源不可用 '+m[1]);
+// 图标规则摘进 responsive.css，不加载 vendor 整包样式（整包会额外请求不存在的 WOFF/TTF）。
+assert.ok(!html.includes('tabler-icons.min.css'),'不应整包加载图标 CSS');
+const responsive=fs.readFileSync(path.join(root,'responsive.css'),'utf8');
+for(const name of (html+fs.readFileSync(path.join(root,'workspace.js'),'utf8')).match(/ti-[a-z0-9-]+/g)||[])assert.ok(responsive.includes('.'+name+':before'),'缺少图标规则 '+name);
+// Override the vendor's unused WOFF/TTF fallbacks: only WOFF2 is shipped and supported targets can load it.
+assert.match(responsive,/@font-face\s*\{[^}]*font-family:\s*"tabler-icons";[^}]*src:\s*url\("vendor\/tabler-icons\/fonts\/tabler-icons\.woff2"\)/);
+for(const file of styles)for(const m of fs.readFileSync(path.join(root,file),'utf8').matchAll(/url\(["']?([^)'"?]+)["']?\)/g))
+  assert.ok(fs.existsSync(path.resolve(root,m[1])),'CSS 资源不可用 '+m[1]);
 console.log('通过：完整单元测试、自有 JS/CSS/HTML 行长、JS/CJS 语法、DOM id、资源、外网引用与 innerHTML 检查');

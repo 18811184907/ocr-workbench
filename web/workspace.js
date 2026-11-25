@@ -13,6 +13,122 @@
     const splitQueue = [], splitPending = new Set(), splitSeen = new Set();
     let splitRunning = false, splitEpoch = 0;
     let searchTimer, deleteTarget = null;
+    let sourceImage = null, sourceFrame = null, sourceHighlight = null, resultCards = [];
+    let sourceKey = '', sourceFrames = [], sourceObserver, lazyObserver, sourceResize;
+    let scrollTimer, navigationTimer, navigationTarget = null, switchSerial = 0;
+
+    function bindSource() {
+      sourceFrame = sourceFrames[pageIndex] || null;
+      sourceImage = sourceFrame && sourceFrame.sourceImage || null;
+    }
+
+    function reserveSourceSpace() {
+      const stage = $('original-stage'), last = sourceFrames[sourceFrames.length - 1];
+      if(last && stage.clientHeight)
+        stage.style.paddingBottom = Math.max(88, stage.clientHeight - last.offsetHeight) + 'px';
+    }
+
+    function scrollSource(index, behavior) {
+      const frame = sourceFrames[index], stage = $('original-stage');
+      if(!frame || !stage.getBoundingClientRect)
+        return;
+      const area = stage.getBoundingClientRect(), box = frame.getBoundingClientRect();
+      const scale = stage.offsetWidth ? area.width / stage.offsetWidth : 1;
+      stage.scrollTo({top: stage.scrollTop + (box.top - area.top) / scale, behavior: behavior || 'smooth'});
+    }
+
+    function observePage() {
+      if(!active || !current || navigationTarget !== null || !$('original-stage').getBoundingClientRect)
+        return;
+      const area = $('original-stage').getBoundingClientRect();
+      if(!area.height)
+        return;
+      let best = pageIndex, maximum = 0;
+      sourceFrames.forEach((frame, index) => {
+        const box = frame.getBoundingClientRect();
+        const visible = Math.max(0, Math.min(box.bottom, area.bottom) - Math.max(box.top, area.top)) *
+          Math.max(0, Math.min(box.right, area.right) - Math.max(box.left, area.left));
+        if(visible > maximum) {
+          maximum = visible;
+          best = index;
+        }
+      });
+      if(maximum && best !== pageIndex)
+        ui.guard(() => switchPage(best, true))();
+    }
+
+    $('original-stage').onscroll = () => {
+      clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(observePage, 60);
+    };
+    $('original-stage').onwheel = () => {
+      navigationTarget = null;
+      clearTimeout(navigationTimer);
+    };
+
+    function clearLocation() {
+      if(sourceHighlight)
+        sourceHighlight.remove();
+      sourceHighlight = null;
+      for(const card of resultCards) {
+        card.classList.toggle('source-selected', false);
+        card.setAttribute('aria-current', 'false');
+      }
+    }
+
+    function pageRegions() {
+      const page = p();
+      if(mode !== 'parsed' || !page || !page.text || current.sample || page.image_purged ||
+        !sourceImage || (page.model_text !== undefined && page.text !== page.model_text))
+        return [];
+      // API offsets count Unicode characters; editor offsets use UTF-16 code units.
+      const blocks = core.resultBlocks(page.text, marked.lexer).map(block => ({
+        start: Array.from(page.text.slice(0, block.start)).length,
+        end: Array.from(page.text.slice(0, block.end)).length
+      }));
+      return core.blockRegions(blocks, page.regions) || [];
+    }
+
+    function revealIn(container, target, fraction) {
+      const area = container.getBoundingClientRect(), box = target.getBoundingClientRect();
+      const scale = container.clientWidth ? area.width / container.clientWidth : 1;
+      container.scrollTo({top: container.scrollTop + (box.top - area.top) / scale -
+        container.clientHeight * fraction, behavior: 'smooth'});
+    }
+
+    function selectBlock(index, fromSource) {
+      const regions = pageRegions(), region = regions[index];
+      if(!region || !resultCards[index] || !sourceImage.complete || !sourceImage.naturalWidth)
+        return;
+      clearLocation();
+      const card = resultCards[index];
+      card.classList.toggle('source-selected', true);
+      card.setAttribute('aria-current', 'true');
+      sourceHighlight = el('div', undefined, 'source-highlight exact');
+      sourceHighlight.style.left = (region.left * 100) + '%';
+      sourceHighlight.style.top = (region.top * 100) + '%';
+      sourceHighlight.style.width = ((region.right - region.left) * 100) + '%';
+      sourceHighlight.style.height = ((region.bottom - region.top) * 100) + '%';
+      sourceFrame.append(sourceHighlight);
+      if(typeof matchMedia === 'function' && matchMedia('(max-width:760px)').matches)
+        $(fromSource ? 'mobile-text' : 'mobile-original').click();
+      if(fromSource)
+        revealIn($('parsed-text'), card, .25);
+      else
+        revealIn($('original-stage'), sourceHighlight, .25);
+    }
+
+    function locateSource(event) {
+      const regions = pageRegions();
+      if(!regions.length)
+        return;
+      const box = sourceImage.getBoundingClientRect();
+      const x = (event.clientX - box.left) / box.width, y = (event.clientY - box.top) / box.height;
+      const index = regions.findIndex(r => r && x >= r.left && x <= r.right &&
+        y >= r.top && y <= r.bottom);
+      if(index >= 0)
+        selectBlock(index, true);
+    }
     $('mobile-pane-switch').onclick = event => {
       const target = event.target.closest('button[data-mobile-pane]');
       if(!target)
@@ -271,6 +387,9 @@
         cache.set(id, doc);
       }
       current = doc;
+      sourceKey = '';
+      navigationTarget = null;
+      clearTimeout(navigationTimer);
       pageIndex = 0;
       zoom = 1;
       mode = 'parsed';
@@ -316,53 +435,201 @@
     }
 
     function renderSource() {
-      const page = p(), stage = $('original-stage');
-      stage.textContent = '';
-      if(!page)
+      const stage = $('original-stage');
+      const key = current.id + ':' + JSON.stringify(current.pages.map(page =>
+        [page.page_no, page.image_url, page.image_purged, page.source]));
+      if(sourceKey === key) {
+        bindSource();
         return;
-      if(current.sample) {
-        const paper = el('article', undefined, 'document-paper');
-        paper.append(el('div', '虚构样张 / DEMONSTRATION', 'sample-mark'), el('h2', current
-          .title), el('pre', page.source), el('div', '第 ' + page.page_no + ' 页 / 共 ' +
-            current.pages
-              .length + ' 页', 'paper-page'));
-        stage.append(paper);
       }
-      else if(page.image_purged) {
-        stage.append(el('p', '原件已按保留期清理', 'muted'));
+      sourceKey = key;
+      if(sourceObserver)
+        sourceObserver.disconnect();
+      if(lazyObserver)
+        lazyObserver.disconnect();
+      if(sourceResize)
+        sourceResize.disconnect();
+      clearLocation();
+      sourceImage = sourceFrame = null;
+      sourceFrames = [];
+      stage.textContent = '';
+      stage.scrollTop = 0;
+      const loadImage = frame => {
+        const image = frame.sourceImage;
+        if(image && !image.src)
+          image.src = image.dataset.src;
+      };
+      if(typeof IntersectionObserver === 'function') {
+        lazyObserver = new IntersectionObserver(entries => {
+          entries.forEach(entry => {
+            if(entry.isIntersecting) {
+              loadImage(entry.target);
+              lazyObserver.unobserve(entry.target);
+            }
+          });
+        }, {root: stage, rootMargin: '800px 0px'});
+        sourceObserver = new IntersectionObserver(observePage,
+          {root: stage, threshold: [0, .1, .25, .5, .75, 1]});
       }
-      else if(page.image_url) {
-        const image = el('img');
-        image.alt = current.name + ' 第 ' + page.page_no + ' 页';
-        image.src = page.image_url;
-        image.onerror = () => {
-          stage.textContent = '';
-          stage.append(el('p', '原件暂时无法显示，请刷新材料后重试', 'muted'));
-        };
-        stage.append(image);
+      current.pages.forEach((page, index) => {
+        const frame = el('div', undefined, 'source-image-frame');
+        frame.dataset.pageNo = String(page.page_no);
+        frame.setAttribute('aria-label', '原件第 ' + page.page_no + ' 页');
+        sourceFrames.push(frame);
+        stage.append(frame);
+        if(current.sample) {
+          const paper = el('article', undefined, 'document-paper');
+          paper.append(el('div', '虚构样张 / DEMONSTRATION', 'sample-mark'), el('h2', current
+            .title), el('pre', page.source), el('div', '第 ' + page.page_no + ' 页 / 共 ' +
+              current.pages
+                .length + ' 页', 'paper-page'));
+          frame.append(paper);
+        }
+        else if(page.image_purged) {
+          frame.append(el('p', '原件已按保留期清理', 'muted source-placeholder'));
+        }
+        else if(page.image_url) {
+          const image = el('img');
+          frame.sourceImage = image;
+          image.alt = current.name + ' 第 ' + page.page_no + ' 页';
+          image.loading = 'lazy';
+          image.dataset.src = page.image_url;
+          image.width = 1000;
+          image.height = 1414;
+          image.onload = () => {
+            if(sourceKey !== key || !image.naturalWidth)
+              return;
+            image.width = image.naturalWidth;
+            image.height = image.naturalHeight;
+            let previousRatio = 1.414;
+            sourceFrames.forEach(other => {
+              const pending = other.sourceImage;
+              if(pending) {
+                if(pending.naturalWidth)
+                  previousRatio = pending.naturalHeight / pending.naturalWidth;
+                else {
+                  pending.width = 1000;
+                  pending.height = Math.round(1000 * previousRatio);
+                }
+              }
+            });
+            reserveSourceSpace();
+          };
+          image.onerror = () => {
+            if(sourceKey !== key)
+              return;
+            if(sourceImage === image) {
+              clearLocation();
+              sourceImage = null;
+            }
+            frame.sourceImage = null;
+            frame.textContent = '';
+            frame.append(el('p', '原件暂时无法显示，请刷新材料后重试', 'muted source-placeholder'));
+            reserveSourceSpace();
+          };
+          image.onclick = ui.guard(async event => {
+            if(index !== pageIndex)
+              await switchPage(index, true);
+            if(p() === page)
+              locateSource(event);
+          });
+          frame.append(image);
+          if(lazyObserver)
+            lazyObserver.observe(frame);
+          else
+            loadImage(frame);
+        }
+        else
+          frame.append(el('p', '页图尚未上传，请等待上传完成或重传失败页', 'muted source-placeholder'));
+        if(sourceObserver)
+          sourceObserver.observe(frame);
+      });
+      bindSource();
+      if(typeof ResizeObserver === 'function') {
+        sourceResize = new ResizeObserver(reserveSourceSpace);
+        sourceResize.observe(stage);
       }
-      else
-        stage.append(el('p', '页图尚未上传，请等待上传完成或重传失败页', 'muted'));
-      updateZoom();
+      updateZoom(false);
+      scrollSource(pageIndex, 'auto');
     }
 
-    function updateZoom() {
-      const item = $('original-stage').firstElementChild;
+    function updateZoom(keepPage) {
       $('zoom-label').textContent = Math.round(zoom * 100) + '%';
-      if(item)
-        item.style.width = (zoom * 100) + '%';
+      sourceFrames.forEach(item => { item.style.width = Math.round(zoom * 100) + '%'; });
+      reserveSourceSpace();
       $('zoom-in').disabled = zoom >= 2;
       $('zoom-out').disabled = zoom <= .6;
+      if(keepPage !== false)
+        scrollSource(pageIndex, 'auto');
     }
 
     function renderText() {
+      clearLocation();
+      resultCards = [];
       if(!p())
         return;
       const page = p();
       $('parsed-text').textContent = '';
-      for(const block of core.readingBlocks(page.text || ''))
-        $('parsed-text').append(el(['h2', 'h3', 'p'].includes(block.type) ? block.type :
-          'p', block.text));
+      const regions = pageRegions();
+      if(sourceFrame)
+        sourceFrame.classList.toggle('source-locatable', regions.some(Boolean));
+      for(const block of core.resultBlocks(page.text || '', marked.lexer)) {
+        const card = el('section', undefined, 'result-block result-' + block.type);
+        const index = resultCards.length;
+        resultCards.push(card);
+        card.dataset.blockIndex = String(index);
+        if(regions[index]) {
+          card.className += ' source-locatable';
+          card.tabIndex = 0;
+          card.onclick = event => {
+            if(!event.target.closest('button, a, input, textarea'))
+              selectBlock(index, false);
+          };
+          card.onkeydown = event => {
+            if(event.key === 'Enter' && event.target === card) {
+              event.preventDefault();
+              selectBlock(index, false);
+            }
+          };
+        }
+        const head = el('div', undefined, 'result-block-head');
+        head.append(el('span', {title: '标题', heading: '标题', table: '表格',
+          text: '文本'}[block.type], 'result-block-type'));
+        const actions = el('div', undefined, 'result-block-actions');
+        actions.append(button('复制', ui.guard(() => ui.copy(core.blockCopyText(block, content))), 'block-copy'));
+        if(current.editable) {
+          const edit = button('编辑', ui.guard(async () => {
+            await flush();
+            if(!current || p() !== page || !current.editable || $('text-editor').readOnly)
+              return;
+            mode = 'edit';
+            renderText();
+            const input = $('text-editor');
+            input.focus();
+            input.setSelectionRange(page.text.slice(0, block.start).replace(/\r\n?/g, '\n').length,
+              page.text.slice(0, block.end).replace(/\r\n?/g, '\n').length);
+            // Mirror the editor's wrapping to locate the selection in long pages.
+            const mirror = el('div', page.text.slice(0, block.start));
+            const style = getComputedStyle(input);
+            mirror.style.cssText = 'position:fixed;visibility:hidden;white-space:pre-wrap;overflow-wrap:break-word;';
+            for(const key of ['font', 'lineHeight', 'letterSpacing', 'padding', 'boxSizing'])
+              mirror.style[key] = style[key];
+            mirror.style.width = input.clientWidth + 'px';
+            const marker = el('span', '\u200b');
+            mirror.append(marker);
+            document.body.append(mirror);
+            input.scrollTop = Math.max(0, marker.offsetTop - input.clientHeight / 3);
+            mirror.remove();
+          }), 'block-edit');
+          edit.disabled = $('text-editor').readOnly;
+          actions.append(edit);
+        }
+        head.append(actions);
+        const content = el('div', undefined, 'result-block-content');
+        content.append(core.resultFragment(block, marked, DOMPurify));
+        card.append(head, content);
+        $('parsed-text').append(card);
+      }
       if(!$('parsed-text').childNodes.length)
         $('parsed-text').append(el('p', '暂无识别结果，请等待识别完成或处理异常页。', 'muted'));
       if(mode !== 'edit' || document.activeElement !== $('text-editor'))
@@ -376,8 +643,12 @@
       for(const t of document.querySelectorAll('[data-mode]'))
         t.classList.toggle('active', t.dataset.mode === (mode === 'json' ? 'json' :
           'parsed'));
-      $('edit-toggle').textContent = mode === 'edit' ? '完成编辑' : '编辑本页';
-      $('original-toggle').textContent = mode === 'original' ? '返回解析' : '模型原文';
+      for(const id of ['edit-toggle', 'original-toggle']) {
+        const pressed = mode === (id === 'edit-toggle' ? 'edit' : 'original');
+        $(id).setAttribute('aria-pressed', String(pressed));
+        $(id).title = id === 'edit-toggle' ? (pressed ? '完成编辑' : '编辑本页') :
+          (pressed ? '返回解析' : '模型原文');
+      }
     }
 
     function renderMeta() {
@@ -433,13 +704,17 @@
       $('confirm-review').disabled = !ready.allowed || doc.review_status === 'reviewed' ||
         editor.dirty(doc) || splitting;
       $('review-message').textContent = !doc.editable ? '只读：不能修改他人材料或确认核对。' : doc
-        .review_status === 'reviewed' ? '已完成人工核对；再次修改后需重新确认。' : '请逐页对照原件，核实数字、遗漏及文字顺序。';
+        .review_status === 'reviewed' ? '已完成人工核对；再次修改后需重新确认。' : '';
       $('prev-page').disabled = pageIndex === 0;
       $('next-page').disabled = pageIndex === doc.pages.length - 1;
       $('page-label').textContent = (pageIndex + 1) + ' / ' + doc.pages.length;
+      $('page-input').value = String(pageIndex + 1);
+      $('page-input').max = String(doc.pages.length);
+      $('page-total').textContent = '/ ' + doc.pages.length;
     }
 
     function render() {
+      clearLocation();
       $('work-empty').hidden = !!current;
       $('work-detail').hidden = !current;
       renderList();
@@ -454,18 +729,33 @@
         $('page-thumbs').append(b);
       });
       renderMeta();
-      renderText();
       renderSource();
+      renderText();
       autoSplit(current);
     }
 
-    async function switchPage(index) {
+    async function switchPage(index, fromScroll) {
       if(!current || index < 0 || index >= current.pages.length)
         return;
+      const doc = current, serial = ++switchSerial;
       await flush();
+      if(current !== doc || serial !== switchSerial)
+        return;
       pageIndex = index;
-      zoom = 1;
-      render();
+      bindSource();
+      renderMeta();
+      renderText();
+      for(const id of ['parsed-text', 'text-editor', 'original-text', 'json-text'])
+        $(id).scrollTop = 0;
+      Array.from($('page-thumbs').children).forEach((thumb, i) => {
+        thumb.classList.toggle('active', i === pageIndex);
+      });
+      if(!fromScroll) {
+        navigationTarget = index;
+        clearTimeout(navigationTimer);
+        scrollSource(index);
+        navigationTimer = setTimeout(() => { navigationTarget = null; observePage(); }, 900);
+      }
     }
 
     async function recognize(scope) {
@@ -731,6 +1021,17 @@
     });
     $('prev-page').onclick = ui.guard(() => switchPage(pageIndex - 1));
     $('next-page').onclick = ui.guard(() => switchPage(pageIndex + 1));
+    $('page-input').onkeydown = ui.guard(async event => {
+      if(event.key !== 'Enter' || !current)
+        return;
+      event.preventDefault();
+      const number = Number($('page-input').value);
+      if(!Number.isFinite(number) || !$('page-input').value.trim()) {
+        renderMeta();
+        return;
+      }
+      await switchPage(Math.max(0, Math.min(current.pages.length - 1, Math.trunc(number) - 1)));
+    });
     $('zoom-in').onclick = () => {
       zoom = Math.min(2, Math.round((zoom + .1) * 10) / 10);
       updateZoom();
@@ -821,6 +1122,7 @@
         await loadList();
       },
       hide: () => {
+        clearLocation();
         active = false;
       },
       flush: flush,
@@ -833,6 +1135,7 @@
       refresh: async () => {
         if(current && !current.sample) {
           applyRemote(current, (await api.getDocument(current.id)).document);
+          sourceKey = '';
           render();
         }
         await loadList();
@@ -852,6 +1155,17 @@
           await options.onUploadRefresh(id);
       },
       clear: () => {
+        if(sourceObserver)
+          sourceObserver.disconnect();
+        if(lazyObserver)
+          lazyObserver.disconnect();
+        if(sourceResize)
+          sourceResize.disconnect();
+        sourceKey = '';
+        sourceFrames = [];
+        navigationTarget = null;
+        clearTimeout(navigationTimer);
+        clearTimeout(scrollTimer);
         splitEpoch++;
         splitQueue.length = 0;
         splitPending.clear();

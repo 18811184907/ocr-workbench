@@ -11,8 +11,9 @@
 - 唯一例外：`server/_vendor/pymysql/`（PyMySQL 1.1.2，MIT），仅在 `db_backend=mysql` 时由 `server/db.py` 导入；不得修改其源码，升级时整体替换并更新 `server/_vendor/README.md`。不得再引入其他第三方包。
 - 数据库两种后端（SQLite、MySQL）共用 `server/db.py` 的接口：业务 SQL 写 `?` 占位符，upsert 用 `db.insert_ignore`/`db.upsert`，异常用 `db.IntegrityError`/`db.OperationalError`/`db.is_busy`，不直接引用 `sqlite3`（`server/db.py`、`server/manage.py` 除外）；`settings` 表的 `key` 列写成 `` `key` ``。SQLite 写法须兼容 3.8（部署脚本的最低要求）。
 - 前端无构建步骤，classic script，Chrome/Edge 80+；第三方库只能用 `web/vendor/` 中已有的（见其 README），不引外网资源。
-- 接口以 `docs/CONTRACT-v2.md`（含修订 12）为准；界面以交互原型 `design/prototype/` 为准（2026-11-18 起，旧 `docs/UI-DESIGN.md`、`docs/VISUAL-SPEC.md` 作废）。原型与契约冲突时以契约为准，原型里的演示说明文字不进正式界面。
+- 接口以 `docs/CONTRACT-v2.md`（含修订 15）为准；界面以交互原型 `design/prototype/` 为准（2026-11-18 起，旧 `docs/UI-DESIGN.md`、`docs/VISUAL-SPEC.md` 作废）。原型与契约冲突时以契约为准，原型里的演示说明文字不进正式界面。
 - 文件名、识别文本等用户数据一律 textContent；Markdown 渲染结果必须经 DOMPurify 净化后才可插入。
+- 原件定位只使用模型返回的 `PageDetail.regions`，按字符偏移匹配；无有效坐标或文字已被人工修改时停用定位，界面不得调用图像估算定位。保留的 core 算法只供后续研究复用。
 
 ## 验证
 

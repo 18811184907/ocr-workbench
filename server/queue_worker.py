@@ -4,6 +4,7 @@ import queue
 import threading
 import time
 import logging
+import json
 from contextlib import nullcontext
 from concurrent.futures import ThreadPoolExecutor
 
@@ -11,6 +12,7 @@ from . import audit
 from .db import now, OperationalError, is_busy
 from .ocr_client import ServiceError, recognize
 from .tidy import tidy, join_strips
+from .grounding import render
 
 
 NEAR_LIMIT_RATIO = 0.85
@@ -126,7 +128,7 @@ class QueueWorker:
         status = 'empty' if not text else ('truncated' if finish != 'split' else 'done')
         return text, finish, status
 
-    def _recognize(self, data, size, slots, admitted=False, config=None):
+    def _recognize(self, data, size, slots, admitted=False, config=None, raw=False):
         deadline = time.monotonic() + self.config.queue_wait_seconds
         while not admitted:
             if self.stopping.is_set():
@@ -144,7 +146,11 @@ class QueueWorker:
         try:
             config = config or (self.config.snapshot() if hasattr(self.config, 'snapshot') else self.config)
             text, finish, usage = recognize(data, size, config, config.mock)
-            return (text if config.mock else tidy(text)), finish, usage
+            if not raw:
+                text, regions = render(text)
+                if regions is None and not config.mock:
+                    text = tidy(text)
+            return text, finish, usage
         except ServiceError as exc:
             self.last_error = dict(code=exc.code, time=now())
             raise ServiceError(exc.code, '识别失败，请重试或联系管理员', exc.status, exc.retryable) from None
@@ -206,7 +212,7 @@ class QueueWorker:
                                'JOIN documents d ON d.id=p.document_id WHERE p.id=?', (page_id,))
             if not page or page['status'] not in ('queued', 'recognizing'):
                 return
-            self.db.execute("UPDATE pages SET status='failed',error_code='INTERNAL',"
+            self.db.execute("UPDATE pages SET regions=NULL,status='failed',error_code='INTERNAL',"
                             "error_message='识别处理失败',version=version+1,updated_at=? WHERE id=?", (now(), page_id))
             owner = self.db.one('SELECT * FROM users WHERE id=?', (page['user_id'],))
             audit.write(self.db, 'recognize_failed', owner, batch_id=page['batch_id'],
@@ -247,7 +253,10 @@ class QueueWorker:
             raw = self.storage.read(page['image_path'])
             data = dict(image='data:{};base64,{}'.format(page['image_mime'], base64.b64encode(raw).decode('ascii')),
                         filename=page['name'], page=page['page_no'], pages=page['page_count'], request_id=str(page_id))
-            text, finish, usage = self._recognize(data, len(raw), self.slots, admitted=True, config=config)
+            text, finish, usage = self._recognize(data, len(raw), self.slots, admitted=True, config=config, raw=True)
+            text, regions = render(text)
+            if regions is None and not config.mock:
+                text = tidy(text)
             status = 'truncated' if finish == 'length' else ('empty' if not text.strip() else 'done')
             completion_tokens = usage.get('completion_tokens') if isinstance(usage, dict) else None
             if (not config.mock and finish != 'length' and status != 'empty' and
@@ -265,9 +274,10 @@ class QueueWorker:
                 # A timed-out shutdown leaves recognizing rows for next-start recovery.
                 return
             self.finish(page_id, page, attempt, started, error, text if not error else None,
-                        finish if not error else None, status if not error else None)
+                        finish if not error else None, status if not error else None,
+                        regions if not error else None)
 
-    def finish(self, page_id, page, attempt, started, error, text, finish, status):
+    def finish(self, page_id, page, attempt, started, error, text, finish, status, regions=None):
         with self.db.transaction():
             current = self.db.one('SELECT * FROM pages WHERE id=?', (page_id,))
             if current['status'] != 'recognizing' or current['attempts'] != attempt:
@@ -275,15 +285,16 @@ class QueueWorker:
             latency = int((time.monotonic() - started) * 1000)
             if error:
                 self.last_error = dict(code=error.code, time=now())
-                self.db.execute("UPDATE pages SET status='failed',error_code=?,error_message=?,latency_ms=?,"
+                self.db.execute("UPDATE pages SET regions=NULL,status='failed',error_code=?,error_message=?,latency_ms=?,"
                                 'version=version+1,updated_at=? WHERE id=?',
                                 (error.code, '识别失败，请重试或联系管理员', latency, now(), page_id))
             else:
                 self.last_ok_at, self.last_error = now(), None
                 unchanged = current['text'] == current['model_text'] or current['text'] is None
-                self.db.execute('UPDATE pages SET status=?,model_text=?,text=?,finish_reason=?,latency_ms=?, '
+                self.db.execute('UPDATE pages SET regions=?,status=?,model_text=?,text=?,finish_reason=?,latency_ms=?, '
                                 'error_code=NULL,error_message=NULL,version=version+1,updated_at=? WHERE id=?',
-                                (status, text, text if unchanged else current['text'], finish, latency, now(), page_id))
+                                (json.dumps(regions, ensure_ascii=False) if regions else None,
+                                 status, text, text if unchanged else current['text'], finish, latency, now(), page_id))
             self.db.execute('UPDATE documents SET updated_at=? WHERE id=?',
                             (now(), page['document_id']))
             owner = self.db.one('SELECT * FROM users WHERE id=?', (page['user_id'],))

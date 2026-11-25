@@ -39,14 +39,15 @@ test('修订9 地址解析、外部判定与预设',()=>{
  for(const host of ['example.com','8.8.8.8','100.64.0.1','[2606:4700::1111]','[::ffff:8.8.8.8]'])
   a.equal(c.isExternalModel('https://'+host),true,host);
  a.equal(c.isExternalModel(''),false);
- a.equal(c.MODEL_PRESETS.length,10);
+ a.equal(c.MODEL_PRESETS.length,11);
  c.MODEL_PRESETS.forEach(p=>{
   for(const key of ['label','protocol','base_url','model','prompt','description'])a.equal(typeof p[key],'string');
   a.ok(['openai','anthropic'].includes(p.protocol));
  });
  a.equal(c.MODEL_PRESETS[0].prompt,'OCR:');
- a.equal(c.MODEL_PRESETS[7].protocol,'anthropic');
- a.ok(c.MODEL_PRESETS.slice(1).every(p=>p.prompt===c.DEFAULT_MODEL_PROMPT));
+ a.equal(c.MODEL_PRESETS.find(p=>p.label==='Anthropic Claude').protocol,'anthropic');
+ a.ok(c.MODEL_PRESETS.slice(1).filter(p=>p.model!=='deepseek-ai/DeepSeek-OCR')
+  .every(p=>p.prompt===c.DEFAULT_MODEL_PROMPT));
 });
 
 test('修订9 表单范围、JSON、请求头和内置字段校验',()=>{
@@ -115,9 +116,7 @@ test('v2 导出保留页序模型原文和状态，阅读块不生成HTML',()=>{
  a.match(c.combinedText(d),/第 3 页 · 识别完成\n<img onerror=x>/); a.match(c.combinedText(d),/第 4 页 · 空结果/);
  const result=JSON.parse(c.resultJSON(d,'2026-01-01T00:00:00Z')); a.equal(result.source,'模型识别结果'); a.equal(result.document_id,4);a.equal(result.review_status,'pending');a.equal(result.exported_at,'2026-01-01T00:00:00Z');a.equal(result.pages[0].original,'原文');
  a.ok(c.combinedText({pages:[]}));a.deepEqual(JSON.parse(c.resultJSON({id:1,pages:[]})).pages,[]);
- a.deepEqual(c.readingBlocks('标题\n正文\n\n普通段落\n\n第一条 要求\n<script>x</script>'),[{type:'h2',text:'标题'},{type:'p',text:'正文'},{type:'p',text:'普通段落'},{type:'h3',text:'第一条 要求'},{type:'p',text:'<script>x</script>'}]);a.deepEqual(c.readingBlocks(' \n\n'),[]);
-a.deepEqual(c.readingBlocks('标题\n\n一、工作范围。2020年以来形成的合同，原则上全部扫描入库。\n\n二、时间安排\n\n## 附件说明'),[{type:'h2',text:'标题'},{type:'p',text:'一、工作范围。2020年以来形成的合同，原则上全部扫描入库。'},{type:'h3',text:'二、时间安排'},{type:'h3',text:'附件说明'}]);
-a.deepEqual(c.readingBlocks('为提高档案管理效率，经研究决定开展数字化工作。\n\n正文'),[{type:'p',text:'为提高档案管理效率，经研究决定开展数字化工作。'},{type:'p',text:'正文'}]);
+
 });
 test('v2 设置只发送改动，MB转换与布尔保留，错误定位key',()=>{
  const items=[{key:'max_file_bytes',type:'integer',value:1048576,min:1048576,max:5242880,editable:true},{key:'model',type:'string',value:'ocr',editable:true},{key:'api_key',type:'secret',value:null,editable:true},{key:'password_require_mix',type:'boolean',value:true,editable:true},{key:'timeout_seconds',type:'integer',value:10,min:10,max:1800,source:'env',editable:false}];

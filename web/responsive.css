@@ -6,6 +6,19 @@
   --z: 1;
 }
 
+.ti-edit:before { content: "\ea98"; }
+.ti-restore:before { content: "\fafd"; }
+
+/* T23: keep source navigation above the continuously scrolling pages. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+
 @media(min-width:1700px) {
   :root {
     --z: 1.125;
@@ -132,10 +145,6 @@ html {
 
   .original-stage {
     padding: 18px 12px;
-  }
-
-  .text-foot #save-hint {
-    font-size: 8px;
   }
 
 }
@@ -311,17 +320,6 @@ html {
     height: 470px;
   }
 
-  .review-bottom {
-    height: auto;
-    min-height: 70px;
-    padding: 12px 15px;
-    flex-wrap: wrap;
-  }
-
-  .review-bottom>span {
-    font-size: 9px;
-  }
-
   .content-view {
     padding: 24px 16px;
   }
@@ -451,6 +449,197 @@ html {
   padding: 6px;
 }
 
+/* T19: scoped result cards and offline outline icons. */
+@font-face {
+  font-family: "tabler-icons";
+  font-style: normal;
+  font-weight: 400;
+  src: url("vendor/tabler-icons/fonts/tabler-icons.woff2") format("woff2");
+}
+
+/* 只摘用到的图标（码位取自 vendor/tabler-icons 3.49.0），不整包引入其 213KB 样式。 */
+.ti {
+  font-family: "tabler-icons" !important;
+  font-style: normal;
+  font-weight: normal;
+  line-height: 1;
+  text-transform: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+.ti-adjustments-horizontal:before { content: "\ec38"; }
+.ti-chevron-left:before { content: "\ea60"; }
+.ti-chevron-right:before { content: "\ea61"; }
+.ti-code:before { content: "\ea77"; }
+.ti-copy:before { content: "\ea7a"; }
+.ti-download:before { content: "\ea96"; }
+.ti-file-text:before { content: "\eaa2"; }
+.ti-refresh:before { content: "\eb13"; }
+
+#workspace .result-tools button,
+#prev-page,
+#next-page {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 5px;
+  color: #838ba2;
+  flex-shrink: 0;
+}
+
+#workspace .result-tools button:hover,
+#prev-page:hover,
+#next-page:hover {
+  background: #f0f2f7;
+}
+
+#workspace .result-tools .ti,
+#workspace .text-tab .ti,
+.page-controls .ti {
+  font-size: 18px;
+  vertical-align: middle;
+}
+
+#parsed-text .result-block {
+  position: relative;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  margin-bottom: 4px;
+  padding: 8px 12px;
+  white-space: normal;
+  min-width: 0;
+}
+
+#parsed-text .result-block:hover,
+#parsed-text .result-block:focus-within {
+  border-color: #cdd2ee;
+}
+
+/* 类型标签与操作平时不占位，悬停时浮在区块上边框处，避免区块之间留大空白。 */
+#parsed-text .result-block-head {
+  position: absolute;
+  top: -10px;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  pointer-events: none;
+  font: 11px/1.6 "Microsoft YaHei",sans-serif;
+  color: #929ab4;
+}
+
+#parsed-text .result-block-actions {
+  display: flex;
+  gap: 10px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+#parsed-text .result-block:hover .result-block-actions,
+#parsed-text .result-block:focus-within .result-block-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+#parsed-text .result-block-type,
+#parsed-text .result-block-actions {
+  background: #fff;
+  padding: 0 6px;
+}
+
+#parsed-text .result-block-actions button {
+  font-size: 11px;
+  color: var(--blue);
+  min-height: 24px;
+}
+
+#parsed-text .result-block-content {
+  margin: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+#parsed-text .result-table .result-block-content {
+  overflow-x: auto;
+  white-space: normal;
+}
+
+#parsed-text table {
+  font-size: 1em;
+  line-height: 1.7;
+  width: 100%;
+  border-collapse: collapse;
+}
+
+#parsed-text th,
+#parsed-text td {
+  padding: .5em .75em;
+  border: 1px solid #e2e6ef;
+  color: inherit;
+  min-width: 5em;
+  text-align: left;
+}
+
+#parsed-text th {
+  font-weight: 600;
+  background: #f6f7fb;
+}
+
+#parsed-text .result-block-head {
+  visibility: hidden;
+}
+
+#parsed-text .result-block:hover .result-block-head,
+#parsed-text .result-block:focus-within .result-block-head {
+  visibility: visible;
+}
+
+#parsed-text .result-title .result-block-content {
+  font-size: 1.4em;
+  font-weight: 600;
+}
+
+#parsed-text .result-heading .result-block-content {
+  font-weight: 600;
+}
+
+#parsed-text .result-block-content > :first-child {
+  margin-top: 0;
+}
+
+#parsed-text .result-block-content > :last-child {
+  margin-bottom: 0;
+}
+
+#parsed-text .result-heading h1,
+#parsed-text .result-heading h2,
+#parsed-text .result-heading h3,
+#parsed-text .result-heading h4,
+#parsed-text .result-heading h5,
+#parsed-text .result-heading h6 {
+  font-size: 1.1em;
+}
+
+#parsed-text pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (hover: none) {
+  #parsed-text .result-block-head {
+    position: static;
+    margin-bottom: 6px;
+    visibility: visible;
+  }
+  #parsed-text .result-block-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
 .reading,
 #json-text {
   margin: 0;
@@ -538,11 +727,6 @@ html {
   bottom: auto;
   left: auto;
   margin: 0;
-}
-
-.text-foot {
-  flex-wrap: wrap;
-  gap: 4px;
 }
 
 .edit-actions button {
@@ -711,17 +895,6 @@ html {
   font-size: 13px;
 }
 
-.text-foot #save-hint {
-  font-size: 9px;
-  padding: 0;
-  color: #7882a4;
-}
-
-.text-foot #save-hint:disabled {
-  opacity: 1;
-  cursor: default;
-}
-
 .page-thumbs small {
   margin-top: 6px;
   font-size: 8px;
@@ -756,12 +929,6 @@ html {
   right: 24px;
   left: auto;
   bottom: auto;
-}
-
-.text-foot {
-  height: auto;
-  min-height: 37px;
-  padding: 6px 14px;
 }
 
 .text-column textarea {
@@ -1015,34 +1182,6 @@ html {
     gap: 4px;
   }
 
-  .text-foot {
-    flex-shrink: 0;
-  }
-
-  .review-bottom {
-    position: sticky;
-    bottom: 0;
-    z-index: 10;
-    flex-shrink: 0;
-    flex-wrap: nowrap;
-    min-height: 64px;
-    padding: 8px 12px;
-  }
-
-  .review-bottom>span {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .review-bottom>div {
-    flex-shrink: 0;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    max-width: 190px;
-  }
-
   .work-warning {
     max-height: 64px;
     overflow: auto;
@@ -1081,4 +1220,88 @@ html {
     max-height: calc(100vh - 150px);
     overflow: auto;
   }
+}
+
+/* T23 workspace layout overrides, after desktop and mobile rules. */
+.work-title {
+  height: auto;
+  min-height: 56px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+.work-title .toolbar {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+.original-stage {
+  padding-bottom: 88px;
+  overflow-anchor: none;
+}
+.page-controls {
+  position: absolute;
+  z-index: 4;
+  bottom: 16px;
+  left: calc(50% + 29px);
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 76px);
+  min-height: 40px;
+  height: auto;
+  padding: 4px 8px;
+  gap: 5px;
+  flex-wrap: nowrap;
+  background: rgba(255,255,255,.96);
+  border: 1px solid #e1e5ef;
+  border-radius: 24px;
+  box-shadow: 0 3px 16px #30375222;
+}
+.page-controls button {
+  flex-shrink: 0;
+  min-width: 26px;
+  min-height: 30px;
+  font-size: 14px;
+}
+.page-controls #zoom-reset { font-size: 10px; white-space: nowrap; }
+#page-input {
+  width: 38px;
+  min-width: 0;
+  padding: 3px 0;
+  text-align: center;
+  border: 1px solid #dfe3ee;
+  border-radius: 5px;
+  font-size: 12px;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+#page-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+#page-total, #zoom-label { white-space: nowrap; }
+.control-divider { width: 1px; height: 18px; background: #e1e5ef; margin: 0 3px; }
+.source-title-tools { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.page-status-line {
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 4px 8px;
+}
+.page-status-line>span:not(:empty)+span:not(:empty)::before { content: "\00b7 "; }
+.page-status-line #save-hint { font-size: inherit; padding: 0; color: inherit; }
+.page-status-line #save-hint:disabled { opacity: 1; cursor: default; }
+#workspace .result-tools [aria-pressed=true] { color: var(--blue); background: #eeefff; }
+@media(max-width:760px) {
+  .work-title { height: auto; min-height: 0; }
+  .work-title h1 { padding-right: 0; }
+  .work-title .toolbar { position: static; margin-top: 8px; justify-content: flex-start; }
+  .page-controls {
+    left: 50%;
+    max-width: calc(100% - 16px);
+    gap: 3px;
+    padding: 4px 6px;
+    flex-wrap: wrap;
+  }
+  .page-controls button { min-width: 26px; }
+  #page-input { font-size: 16px; width: 36px; }
+  .result-head { flex-wrap: wrap; }
+  .result-tools { flex-wrap: wrap; max-width: 100%; }
 }

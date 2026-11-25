@@ -254,20 +254,26 @@ class Database:
             self.execute('CREATE TABLE IF NOT EXISTS schema_version(version INTEGER NOT NULL) ENGINE=InnoDB')
             row = self.one('SELECT MAX(version) AS version FROM schema_version')
             version = row['version'] or 0
-            if version > 3:
+            if version > 4:
                 raise ValueError('数据库版本高于当前程序支持的版本')
             if version == 0:
                 for statement in MYSQL_SCHEMA:
                     self.execute(statement)
                 self.execute('INSERT INTO schema_version VALUES(3)')
-            elif version != 3:
+                version = 3
+            elif version not in (3, 4):
                 raise ValueError('Unsupported MySQL schema version')
+            if version < 4:
+                # MySQL DDL commits implicitly: tolerate a restart after ADD COLUMN.
+                if not self.one("SHOW COLUMNS FROM pages LIKE 'regions'"):
+                    self.execute('ALTER TABLE pages ADD COLUMN regions TEXT NULL')
+                self.execute('UPDATE schema_version SET version=4')
             return
         with self.transaction():
             self.conn.execute('CREATE TABLE IF NOT EXISTS schema_version(version INTEGER NOT NULL)')
             row = self.conn.execute('SELECT MAX(version) FROM schema_version').fetchone()
             version = row[0] or 0
-            if version > 3:
+            if version > 4:
                 raise ValueError('数据库版本高于当前程序支持的版本')
             if version < 1:
                 for statement in SCHEMA:
@@ -288,6 +294,9 @@ class Database:
                     extra_body_json TEXT NOT NULL DEFAULT '{}', created_at TEXT, updated_at TEXT)""")
                 self.conn.execute('ALTER TABLE pages ADD COLUMN model_label TEXT')
                 self.conn.execute('UPDATE schema_version SET version=3')
+            if version < 4:
+                self.execute('ALTER TABLE pages ADD COLUMN regions TEXT')
+                self.execute('UPDATE schema_version SET version=4')
 
     @contextmanager
     def transaction(self):

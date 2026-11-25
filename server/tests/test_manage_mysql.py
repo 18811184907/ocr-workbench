@@ -171,6 +171,8 @@ class MysqlManageTest(unittest.TestCase):
 
     def test_migration_preserves_all_rows_ids_and_next_insert(self):
         source, sqlite = self.source()
+        sqlite.execute('UPDATE pages SET regions=?',
+                       (json.dumps([dict(bbox=[0, 0, 1, 1], start=0, end=4)]),))
         sqlite.execute("INSERT INTO users(id,username,display_name,role,password_hash,created_at) VALUES(0,'zero','Zero','operator','hash','now')")
         existing = self.image()
         self.assertEqual(self.cli('migrate-to-mysql', '--from', str(source)), 0)
@@ -217,7 +219,7 @@ class MysqlManageTest(unittest.TestCase):
         self.assertEqual(self.cli('migrate-to-mysql', '--from', str(source)), 0)
         self.assertEqual(self.db.one('SELECT COUNT(*) AS n FROM users')['n'], 1)
         self.assertEqual((source / 'images/example.png').read_bytes(), b'source')
-        self.assertEqual(sqlite.one('SELECT version FROM schema_version')['version'], 3)
+        self.assertEqual(sqlite.one('SELECT version FROM schema_version')['version'], 4)
 
     def test_migration_rejects_future_source_and_maintenance_lock(self):
         source, sqlite = self.source()

@@ -7,10 +7,116 @@ function harness(doc,overrides,environment){
  const api={getDocument:async()=>{calls.push('get');return {document:doc};},listDocuments:async()=>{calls.push('list');return {items:[],total:0};},registerExport:async()=>calls.push('export')};
  Object.assign(api,overrides);
  const context={window:{},document:{querySelectorAll:()=>[],activeElement:null,createElementNS:(ns,tag)=>el(tag)},OCRCore:require('../core.js'),OCREditor:require('../editor.js'),OCRSamples:[{name:'示例.pdf',title:'样张',category:'合同',pages:['全文']}],OCRUI:{$,el,button,guard:f=>f,time:()=>'',toast(){},download(){},copy:async()=>{},confirm:async()=>false},Blob,Map,Set,setTimeout,clearTimeout,setInterval(){}};
+ context.marked=require('../vendor/marked/marked.umd.js');
+ context.DOMPurify={sanitize:()=>el('div')};
  Object.assign(context,environment);
  vm.runInNewContext(fs.readFileSync(require.resolve('../workspace.js'),'utf8'),context);let work;work=context.window.OCRWorkspace.create({api,user:()=>({id:1,role:'operator'}),route:async()=>work.show()});return {work,nodes,calls};
 }
 function action(h,index,label){return h.nodes['document-list'].children[index].children[1].children.find(n=>n.attributes['aria-label']===label);}
+
+test('continuous source keeps every page, jumps clamp to bounds and flush before switching',async()=>{
+ const doc={id:23,name:'pages.pdf',editable:true,pages:[1,2,3].map(n=>({page_no:n,
+  status:'done',version:1,text:'page '+n,model_text:'page '+n,image_url:'/page/'+n}))};
+ let fail=true;
+ const h=harness(doc,{saveText:async()=>{if(fail)throw new Error('save failed');return {page:{version:2}};}});
+ await h.work.open(23);
+ const frames=h.nodes['original-stage'].children;
+ assert.equal(frames.length,3);
+ assert.equal(frames[2].dataset.pageNo,'3');
+ h.nodes['text-editor'].oninput({target:{value:'changed'}});
+ h.nodes['page-input'].value='3';
+ await assert.rejects(h.nodes['page-input'].onkeydown({key:'Enter',preventDefault(){}}),/save failed/);
+ assert.match(h.nodes['page-status'].textContent,/第 1 页/);
+ fail=false;h.nodes['page-input'].value='3';
+ await h.nodes['page-input'].onkeydown({key:'Enter',preventDefault(){}});
+ assert.match(h.nodes['page-status'].textContent,/第 3 页/);
+ assert.equal(h.nodes['original-stage'].children[0],frames[0]);
+ h.nodes['page-input'].value='-5';await h.nodes['page-input'].onkeydown({key:'Enter',preventDefault(){}});
+ assert.match(h.nodes['page-status'].textContent,/第 1 页/);
+ h.nodes['page-input'].value='999';await h.nodes['page-input'].onkeydown({key:'Enter',preventDefault(){}});
+ assert.equal(h.nodes['page-input'].value,'3');
+ h.nodes['zoom-in'].onclick();
+ assert.ok(frames.every(frame=>frame.style.width==='110%'));
+ h.nodes['zoom-reset'].onclick();assert.ok(frames.every(frame=>frame.style.width==='100%'));
+ await h.nodes['original-toggle'].onclick();
+ assert.equal(h.nodes['original-toggle'].attributes['aria-pressed'],'true');
+ assert.equal(h.nodes['original-toggle'].title,'返回解析');
+ await h.nodes['edit-toggle'].onclick();
+ assert.equal(h.nodes['edit-toggle'].attributes['aria-pressed'],'true');
+ h.nodes['page-input'].value='bad';await h.nodes['page-input'].onkeydown({key:'Enter',preventDefault(){}});
+ assert.equal(h.nodes['page-input'].value,'3');
+});
+
+test('source observer selects most visible page, lazy loads nearby images and isolates image errors',async()=>{
+ const observers=[];
+ class Observer {
+  constructor(callback,options){this.callback=callback;this.options=options;this.targets=[];observers.push(this);}
+  observe(target){this.targets.push(target);}unobserve(){}disconnect(){this.disconnected=true;}
+ }
+ const doc={id:24,name:'lazy.pdf',editable:true,pages:[1,2,3].map(n=>({page_no:n,status:'done',
+  text:'page '+n,model_text:'page '+n,image_url:'/page/'+n}))};
+ const h=harness(doc,null,{IntersectionObserver:Observer});await h.work.open(24);
+ const stage=h.nodes['original-stage'],frames=stage.children;
+ const lazy=observers[0],selection=observers[1];
+ assert.equal(lazy.options.root,stage);assert.equal(selection.targets.length,3);
+ assert.equal(frames[0].sourceImage.src,undefined);assert.equal(frames[2].sourceImage.src,undefined);
+ lazy.callback([{isIntersecting:true,target:frames[0]}]);
+ assert.equal(frames[0].sourceImage.src,'/page/1');assert.equal(frames[2].sourceImage.src,undefined);
+ Object.assign(frames[0].sourceImage,{naturalWidth:1000,naturalHeight:2000});frames[0].sourceImage.onload();
+ assert.equal(frames[2].sourceImage.height,2000);
+ stage.getBoundingClientRect=()=>({top:0,bottom:600,left:0,right:500,height:600});
+ frames.forEach((frame,index)=>{frame.getBoundingClientRect=()=>({top:index*700-1400,bottom:index*700-700,left:0,right:500});});
+ selection.callback();await settled(()=>h.nodes['page-input'].value==='3');
+ assert.equal(h.nodes['text-editor'].value,'page 3');
+ lazy.callback([{isIntersecting:true,target:frames[2]}]);assert.equal(frames[2].sourceImage.src,'/page/3');
+ frames[2].sourceImage.onerror();assert.equal(stage.children.length,3);
+ assert.match(frames[2].children[0].textContent,/暂时无法显示/);
+ assert.ok(frames[0].sourceImage);
+ delete stage.getBoundingClientRect;
+ await h.work.open(24);assert.equal(selection.disconnected,true);
+ assert.equal(h.nodes['page-input'].value,'1');
+});
+
+test('sample, purged and pending pages retain their place in a continuous list',async()=>{
+ const h=harness({id:25,name:'mixed.pdf',editable:false,pages:[
+  {page_no:1,status:'done',text:'one',image_purged:true},
+  {page_no:2,status:'waiting',text:''},
+  {page_no:3,status:'done',text:'three',image_url:'/page/3'}]});
+ await h.work.open(25);const frames=h.nodes['original-stage'].children;
+ assert.equal(frames.length,3);
+ assert.match(frames[0].children[0].textContent,/保留期清理/);
+ assert.match(frames[1].children[0].textContent,/尚未上传/);
+ assert.equal(frames[2].sourceImage.src,'/page/3');
+ await h.work.addSample(0);
+ assert.equal(h.nodes['original-stage'].children[0].children[0].className,'document-paper');
+});
+
+test('jump aligns page top despite scrollbar width and reserves room after a short last page',async()=>{
+ const h=harness({id:26,name:'short.pdf',editable:false,pages:[1,2].map(n=>({page_no:n,status:'done',text:'page '+n}))});
+ await h.work.open(26);
+ const stage=h.nodes['original-stage'],last=stage.children[1];let top;
+ Object.assign(stage,{offsetWidth:500,clientWidth:485,clientHeight:600,scrollTop:0,
+  getBoundingClientRect:()=>({top:100,width:500}),scrollTo:value=>{top=value.top;}});
+ Object.assign(last,{offsetHeight:300,getBoundingClientRect:()=>({top:900})});
+ h.nodes['page-input'].value='2';await h.nodes['page-input'].onkeydown({key:'Enter',preventDefault(){}});
+ assert.equal(top,800);
+ h.nodes['zoom-reset'].onclick();assert.equal(stage.style.paddingBottom,'300px');
+});
+test('result cards expose copy and hide block editing on read-only material',async()=>{
+ for(const editable of [true,false]){
+  const h=harness({id:19,name:'result.png',editable,pages:[{page_no:1,status:'done',text:'标题\n\n正文。'}]});
+  await h.work.open(19);
+  const cards=h.nodes['parsed-text'].children;
+  assert.equal(cards.length,2);
+  assert.equal(cards[0].tabIndex,undefined);
+  assert.equal(cards[0].onclick,undefined);
+  assert.ok(!cards[0].className.includes('source-locatable'));
+  const actions=cards[0].children[0].children[1].children;
+  assert.equal(actions[0].textContent,'复制');
+  assert.equal(actions.length,editable?2:1);
+  if(editable)assert.equal(actions[1].textContent,'编辑');
+ }
+});
 test('材料行使用独立打开按钮及两个操作按钮，收藏不打开材料并同步标题',async()=>{
  const doc={id:1,name:'测试.png',editable:true,category:'图片',pages:[{page_no:1,status:'done',text:'内容',model_text:'内容'}]};
  const h=harness(doc,{listDocuments:async()=>({items:[doc],total:1}),request:async(route,options)=>{assert.equal(route,'/documents/1/favorite');assert.equal(options.method,'PUT');return {favorite:options.body.favorite};}});
@@ -92,7 +198,7 @@ test('列表请求失败不能显示为空结果，重试后可以恢复',async(
  fail=false;await h.work.show();
  assert.equal(h.nodes['document-list'].children[0].textContent,'未找到匹配材料');
 });
-test('只读材料保留原文查看和导出，隐藏所有修改入口',async()=>{const h=harness({id:1,name:'他人材料.png',category:'图片',version:1,editable:false,review_status:'pending',pages:[{page_no:1,status:'done',text:'内容',model_text:'内容',version:1,image_purged:true}]});await h.work.open(1);for(const id of ['edit-toggle','reset-text','recognize','retry','confirm-review'])assert.equal(h.nodes[id].hidden,true,id);assert.match(h.nodes['text-origin'].textContent,/只读/);assert.match(h.nodes['original-stage'].children[0].textContent,/原件已按保留期清理/);});
+test('只读材料保留原文查看和导出，隐藏所有修改入口',async()=>{const h=harness({id:1,name:'他人材料.png',category:'图片',version:1,editable:false,review_status:'pending',pages:[{page_no:1,status:'done',text:'内容',model_text:'内容',version:1,image_purged:true}]});await h.work.open(1);for(const id of ['edit-toggle','reset-text','recognize','retry','confirm-review'])assert.equal(h.nodes[id].hidden,true,id);assert.match(h.nodes['text-origin'].textContent,/只读/);assert.match(h.nodes['original-stage'].children[0].children[0].textContent,/原件已按保留期清理/);});
 
 async function settled(check) {
  for(let i=0;i<100;i++) { if(check()) return; await new Promise(r=>setTimeout(r,5)); }

@@ -10,6 +10,8 @@
     ['阿里云百炼（通义千问 VL）', 'openai', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-vl-ocr-latest'],
     ['智谱开放平台', 'openai', 'https://open.bigmodel.cn/api/paas/v4', 'glm-4v-flash'],
     ['硅基流动', 'openai', 'https://api.siliconflow.cn/v1', 'Qwen/Qwen2.5-VL-72B-Instruct'],
+    ['硅基流动 DeepSeek-OCR（带坐标）', 'openai', 'https://api.siliconflow.cn/v1', 'deepseek-ai/DeepSeek-OCR',
+      '返回每块坐标，可点击解析定位原文', '<|grounding|>Convert the document to markdown.'],
     ['火山方舟（豆包）', 'openai', 'https://ark.cn-beijing.volces.com/api/v3', '', '填推理接入点 ID'],
     ['OpenAI', 'openai', 'https://api.openai.com/v1', 'gpt-4o-mini'],
     ['Google Gemini（OpenAI 兼容）', 'openai', 'https://generativelanguage.googleapis.com/v1beta/openai', 'gemini-2.5-flash'],
@@ -326,31 +328,80 @@
       }))
     }, null, 2);
   }
-  // These objects contain text only; callers create the fixed element types and use textContent.
-
-  function readingBlocks(text) {
-    const output = [];
-    String(text || '').split(/\n\s*\n/).filter(block => block.trim()).forEach((block,
-      index) => {
-      const lines = block.split('\n');
-      const first = lines[0].trim().replace(/^#{1,6}\s+/, '');
-      // 只把短句当标题；「一、工作范围。2020年……」这类整段正文含句号或过长，仍按段落显示。
-      const short = first.length <= 30 && !/[。；！？;!?]/.test(first);
-      const numbered = /^(第[一二三四五六七八九十]+条|[一二三四五六七八九十]+、)/.test(first);
-      if(short && (index === 0 || numbered || /^#{1,6}\s+/.test(lines[0].trim()))) {
-        lines.shift();
-        output.push({
-          type: index === 0 ? 'h2' : 'h3',
-          text: first
-        });
+  function resultBlocks(value, lexer) {
+    const source = String(value || ''), offsets = [0];
+    let text = '';
+    // marked normalizes CRLF; keep a map back to the textarea's original offsets.
+    for(let i = 0; i < source.length; i++) {
+      if(source[i] === '\r' && source[i + 1] === '\n')
+        i++;
+      text += source[i] === '\r' ? '\n' : source[i];
+      offsets.push(i + 1);
+    }
+    const blocks = [];
+    function add(type, start, end) {
+      while(end > start && /\s/.test(text[end - 1]))
+        end--;
+      if(!text.slice(start, end).trim())
+        return;
+      blocks.push({type, start: offsets[start], end: offsets[end],
+        source: source.slice(offsets[start], offsets[end])});
+    }
+    let cursor = 0;
+    for(const token of lexer(text, {gfm: true})) {
+      // Locate each token in order, including repeated content and reference definitions.
+      const start = text.indexOf(token.raw, cursor);
+      cursor = start + token.raw.length;
+      if(token.type === 'space')
+        continue;
+      if(token.type === 'table' || token.type === 'heading') {
+        add(token.type === 'table' ? 'table' : 'heading', start, cursor);
+        continue;
       }
-      if(lines.length)
-        output.push({
-          type: 'p',
-          text: lines.join('\n')
-        });
+      const first = token.raw.split('\n')[0].trim();
+      const short = first.length <= 30 && !/[。；！？;!?]/.test(first);
+      const numbered = /^(第[零〇一二三四五六七八九十百千万两\d]+条|[一二三四五六七八九十]+、)/.test(first);
+      if(token.type === 'paragraph' && short && (numbered || blocks.length === 0)) {
+        const end = start + token.raw.split('\n')[0].length;
+        add(numbered ? 'heading' : 'title', start, end);
+        add('text', end + 1, cursor);
+      }
+      else
+        add('text', start, cursor);
+    }
+    // 模型常把表格末行（如「合计」）用空行隔开，单独成段后不再按表格渲染；紧跟表格且每行都像表格行的段并回表格。
+    for(let i = blocks.length - 1; i > 0; i--) {
+      const table = blocks[i - 1], row = blocks[i];
+      const lines = row.source.split(/\r\n?|\n/).filter(line => line.trim());
+      if(table.type !== 'table' || row.type === 'table' || !lines.length ||
+        !lines.every(line => (line.match(/\|/g) || []).length >= 2))
+        continue;
+      table.end = row.end;
+      table.source = table.source + '\n' + lines.join('\n');
+      blocks.splice(i, 1);
+    }
+    return blocks;
+  }
+
+  function resultFragment(block, marked, purifier) {
+    // Return a sanitized fragment, so no caller can insert untrusted HTML directly.
+    return purifier.sanitize(marked.parser(marked.lexer(block.source, {gfm: true})), {
+      ALLOWED_TAGS: ['table', 'thead', 'tbody', 'tr', 'th', 'td', 'br', 'strong', 'em', 'code',
+        'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'blockquote', 'pre', 'hr', 'del', 'a'],
+      ALLOWED_ATTR: [],
+      FORBID_TAGS: ['script', 'style', 'img', 'iframe', 'form', 'input', 'object', 'embed', 'svg', 'math'],
+      FORBID_ATTR: ['style', 'href', 'src', 'srcset', 'onerror', 'onclick'],
+      ALLOW_DATA_ATTR: false,
+      ALLOW_ARIA_ATTR: false,
+      RETURN_DOM_FRAGMENT: true
     });
-    return output;
+  }
+
+  function blockCopyText(block, content) {
+    if(block.type === 'table')
+      return Array.from(content.querySelectorAll('tr'), row => Array.from(row.children,
+        cell => cell.textContent.replace(/[\t\r\n]+/g, ' ').trim()).join('\t')).join('\n');
+    return content.innerText === undefined ? content.textContent : content.innerText;
   }
 
   function validateSettings(items, raw, reset) {
@@ -573,7 +624,394 @@
     return {from: localDate(start), to: localDate(end)};
   }
 
+  // 图像估算会错位，当前不接入界面；保留算法供后续漏识别提示使用。
+  function inkBands(rowInk, height) {
+    if(!rowInk || !Number.isFinite(height) || height <= 0)
+      return [];
+    const bands = [], gap = Math.max(1, height * .004);
+    const threshold = Math.max(1, (rowInk.width || 0) * .002);
+    let band = null;
+    for(let y = 0; y < Math.min(height, rowInk.length); y++) {
+      if(rowInk[y] <= threshold)
+        continue;
+      if(!band || y - band.bottom >= gap) {
+        band = {top: y, bottom: y + 1, ink: rowInk[y]};
+        bands.push(band);
+      }
+      else {
+        band.bottom = y + 1;
+        band.ink += rowInk[y];
+      }
+    }
+    const kept = bands.filter(b => b.bottom - b.top >= Math.max(2, height * .001));
+    // 有逐行左右边界时记下行宽：字数与行宽成正比，比墨迹量（受笔画繁简影响）更稳。
+    if(rowInk.left && rowInk.right)
+      for(const b of kept) {
+        let left = Infinity, right = -1;
+        for(let y = b.top; y < b.bottom; y++)
+          if(rowInk.left[y] >= 0) {
+            left = Math.min(left, rowInk.left[y]);
+            right = Math.max(right, rowInk.right[y]);
+          }
+        if(right >= left) {
+          b.left = left;
+          b.width = right - left + 1;
+        }
+      }
+    return kept;
+  }
+
+  function locateBlocks(blocks, bands, height) {
+    if(!blocks.length || !bands.length || !Number.isFinite(height) || height <= 0)
+      return [];
+    const weights = blocks.map(b => Math.max(1, String(b.source || b.text || '')
+      .replace(/^\s*\|?\s*:?-{3,}.*$/gm, '')
+      .replace(/<[^>]*>/g, '').replace(/!?(\[([^\]]*)\])\([^)]*\)/g, '$2')
+      .replace(/^\s*(?:[-+]|\d+[.)])\s+/gm, '').replace(/[|#*_`~>\s]/g, '').length));
+    const total = weights.reduce((a, b) => a + b, 0);
+    // 表格等多行合成的高带按「几行高」放大，免得整张表只算一行宽。
+    const heights = bands.map(b => b.bottom - b.top).sort((a, b) => a - b);
+    const line = heights[Math.floor(heights.length / 2)];
+    const mass = bands.map(b => b.width ? b.width * Math.max(1, (b.bottom - b.top) / line) : b.ink);
+    const ink = mass.reduce((a, b) => a + b, 0);
+    const lefts = bands.filter(b => b.width).map(b => b.left).sort((a, b) => a - b);
+    const margin = lefts[Math.floor(lefts.length * .2)];
+    const gaps = bands.slice(1).map((b, i) => b.top - bands[i].bottom).sort((a, b) => a - b);
+    const gap = gaps[Math.floor(gaps.length / 2)];
+    const starts = bands.map((b, i) => i > 0 && (b.width && b.left > margin + line * .8 ||
+      b.top - bands[i - 1].bottom > gap * 1.4));
+    const edges = [0], spare = bands.length >= blocks.length;
+    let consumed = 0, cumulative = 0, edge = 0;
+    for(let i = 0; i < blocks.length - 1; i++) {
+      consumed += weights[i];
+      const target = consumed / total * ink;
+      while(edge < bands.length && cumulative + mass[edge] / 2 <= target) {
+        cumulative += mass[edge];
+        edge++;
+      }
+      // 行带够用时每块至少一带，且给后面的块留足，避免相邻小块叠在同一行。
+      if(spare) {
+        const low = edges[i] + 1, high = bands.length - (blocks.length - 1 - i);
+        let fixed = Math.min(Math.max(edge, low), high);
+        // 两带以内有段首（首行缩进或上方空隙偏大）时吸附过去，抵消大字号标题等带来的比例误差。
+        for(const step of [0, 1, -1, 2, -2]) {
+          const at = fixed + step;
+          if(at >= low && at <= high && starts[at]) {
+            fixed = at;
+            break;
+          }
+        }
+        for(; edge < fixed; edge++)
+          cumulative += mass[edge];
+        for(; edge > fixed; edge--)
+          cumulative -= mass[edge - 1];
+      }
+      edges.push(edge);
+    }
+    edges.push(bands.length);
+    return blocks.map((b, i) => {
+      const start = Math.min(edges[i], bands.length - 1);
+      const end = Math.max(start, edges[i + 1] - 1);
+      return {top: bands[start].top / height, bottom: bands[end].bottom / height, exact: false};
+    });
+  }
+
+  // XY-cut operates on ink rather than OCR text. No document coordinates or identities are used.
+  function locateLayout(blocks, ink) {
+    if(!Array.isArray(blocks))
+      return null;
+    if(!blocks.length)
+      return [];
+    if(!ink || !Number.isInteger(ink.width) || !Number.isInteger(ink.height) ||
+      ink.width <= 0 || ink.height <= 0 || !ink.mask || ink.mask.length !== ink.width * ink.height)
+      return null;
+    const width = ink.width, height = ink.height, mask = ink.mask;
+    const median = values => {
+      values.sort((a, b) => a - b);
+      return values.length ? values[Math.floor(values.length / 2)] : 1;
+    };
+    // Connected glyph heights give a line scale even when a table spans the page projection.
+    // Run-length components avoid a per-pixel queue and eight neighbour visits per dark pixel.
+    const glyphs = [], components = [], labels = [];
+    let previous = [];
+    function root(id) {
+      while(labels[id].parent !== id) {
+        labels[id].parent = labels[labels[id].parent].parent;
+        id = labels[id].parent;
+      }
+      return id;
+    }
+    for(let y = 0; y < height; y++) {
+      const current = [];
+      let cursor = 0;
+      for(let x = 0; x < width;) {
+        if(!mask[y * width + x]) { x++; continue; }
+        const left = x;
+        while(x < width && mask[y * width + x]) x++;
+        const id = labels.length;
+        labels.push({left, right:x, top:y, bottom:y + 1, area:x - left, parent:id});
+        current.push(id);
+        while(cursor < previous.length && labels[previous[cursor]].right < left) cursor++;
+        for(let p = cursor; p < previous.length && labels[previous[p]].left <= x; p++) {
+          const a = root(id), b = root(previous[p]);
+          if(a !== b) labels[a].parent = b;
+        }
+      }
+      previous = current;
+    }
+    const merged = new Map();
+    labels.forEach((part, id) => {
+      const key = root(id), c = merged.get(key);
+      if(c) {
+        c.left = Math.min(c.left, part.left); c.right = Math.max(c.right, part.right);
+        c.top = Math.min(c.top, part.top); c.bottom = Math.max(c.bottom, part.bottom); c.area += part.area;
+      }
+      else merged.set(key, {left:part.left,right:part.right,top:part.top,bottom:part.bottom,area:part.area});
+    });
+    merged.forEach(c => {
+      if(c.area >= 4 && c.bottom - c.top >= 3 && c.bottom - c.top < height * .06 && c.right - c.left < width * .15) {
+        glyphs.push(c.bottom - c.top);
+        components.push(c);
+      }
+    });
+    const line = Math.max(3, median(glyphs));
+    function runs(values, threshold) {
+      const result = [];
+      let start = -1;
+      for(let i = 0; i <= values.length; i++) {
+        if(i < values.length && values[i] > threshold) {
+          if(start < 0) start = i;
+        }
+        else if(start >= 0) {
+          result.push([start, i]);
+          start = -1;
+        }
+      }
+      return result;
+    }
+    let leafCount = 0;
+    function cut(l, t, r, b, depth) {
+      const rows = new Uint32Array(b - t), cols = new Uint32Array(r - l);
+      for(let y = t; y < b; y++) for(let x = l; x < r; x++) if(mask[y * width + x]) {
+        rows[y - t]++; cols[x - l]++;
+      }
+      const ys = runs(rows, 0), xs = runs(cols, 0);
+      if(!ys.length || !xs.length) return null;
+      const left = l + xs[0][0], right = l + xs[xs.length - 1][1];
+      const top = t + ys[0][0], bottom = t + ys[ys.length - 1][1];
+      function parts(spans, gap) {
+        const out = [], first = spans[0][0];
+        let begin = first;
+        for(let i = 1; i < spans.length; i++) if(spans[i][0] - spans[i - 1][1] >= gap) {
+          out.push([begin, spans[i - 1][1]]); begin = spans[i][0];
+        }
+        out.push([begin, spans[spans.length - 1][1]]);
+        return out;
+      }
+      const horizontal = parts(ys, line * .9), vertical = parts(xs, Math.max(line * 3, width * .035));
+      if(depth < 12 && leafCount < 120 && (horizontal.length > 1 || vertical.length > 1)) {
+        const axis = horizontal.length > 1 ? 'y' : 'x', spans = axis === 'y' ? horizontal : vertical;
+        return {axis, children: spans.map(s => axis === 'y' ? cut(left, t + s[0], right, t + s[1], depth + 1) :
+          cut(l + s[0], top, l + s[1], bottom, depth + 1)).filter(Boolean)};
+      }
+      const local = new Uint32Array(height);
+      local.width = right - left;
+      local.left = new Int32Array(height).fill(-1); local.right = new Int32Array(height).fill(-1);
+      for(let y = top; y < bottom; y++) for(let x = left; x < right; x++) if(mask[y * width + x]) {
+        local[y]++;
+        if(local.left[y] < 0) local.left[y] = x;
+        local.right[y] = x;
+      }
+      const bands = inkBands(local, height);
+      if(!bands.length) return null;
+      const rowLines = new Uint32Array(bottom - top), colLines = new Uint32Array(right - left);
+      const verticalRun = new Uint32Array(right - left);
+      for(let y = top; y < bottom; y++) {
+        let horizontalRun = 0;
+        for(let x = left; x < right; x++) {
+          if(mask[y * width + x]) {
+            horizontalRun++;
+            verticalRun[x - left]++;
+            rowLines[y - top] = Math.max(rowLines[y - top], horizontalRun);
+            colLines[x - left] = Math.max(colLines[x - left], verticalRun[x - left]);
+          }
+          else { horizontalRun = 0; verticalRun[x - left] = 0; }
+        }
+      }
+      const horizontalLines = runs(rowLines, (right - left) * .7).length;
+      const verticalLines = runs(colLines, (bottom - top) * .7).length;
+      const table = horizontalLines >= 3 && verticalLines >= 3;
+      const graphic = !table && bottom - top > line * 3 &&
+        (horizontalLines >= 1 || verticalLines >= 1);
+      const capacity = table ? Math.max(horizontalLines * verticalLines, components.filter(c => c.left >= left && c.right <= right &&
+        c.top >= top && c.bottom <= bottom).reduce((n, c) => n + (c.right - c.left) / Math.max(line * .7, c.bottom - c.top), 0)) :
+        bands.reduce((n, band) => n + (band.bottom - band.top > line * 2 ?
+          components.filter(c => c.left >= left && c.right <= right && c.top >= band.top && c.bottom <= band.bottom)
+            .reduce((sum, c) => sum + (c.right - c.left) / Math.max(line * .7, c.bottom - c.top), 0) :
+          band.width / Math.max(line, band.bottom - band.top)), 0);
+      leafCount++;
+      return {left, top, right, bottom, bands, capacity, type: table ? 'table' : graphic ? 'graphic' : 'text'};
+    }
+    const tree = cut(0, 0, width, height, 0);
+    if(!tree) return null;
+    function orders(node) {
+      if(!node.children) return [[node]];
+      const childOrders = node.children.map(orders);
+      let permutations = [node.children.map((_, i) => i)];
+      if(node.axis === 'x' && node.children.length <= 3) {
+        function permute(prefix, rest) {
+          if(!rest.length) { permutations.push(prefix); return; }
+          rest.forEach(i => permute(prefix.concat(i), rest.filter(j => j !== i)));
+        }
+        permutations = []; permute([], node.children.map((_, i) => i));
+      }
+      const result = [];
+      for(const permutation of permutations) {
+        let combined = [[]];
+        for(const i of permutation) {
+          const next = [];
+          for(const a of combined) for(const b of childOrders[i]) {
+            if(next.length < 24) next.push(a.concat(b));
+          }
+          combined = next;
+        }
+        for(const sequence of combined) if(result.length < 24) result.push(sequence);
+      }
+      return result;
+    }
+    const weights = blocks.map(block => {
+      const text = String(block.source || block.text || '').replace(/^\s*\|?\s*:?-{3,}.*$/gm, '')
+        .replace(/<[^>]*>/g, '').replace(/!?(\[([^\]]*)\])\([^)]*\)/g, '$2')
+        .replace(/^\s*(?:[-+]|\d+[.)])\s+/gm, '').replace(/[|#*_`~>\s]/g, '');
+      return Math.max(1, Array.from(text).reduce((n, c) => n + (c.charCodeAt(0) < 256 ? .55 : 1), 0));
+    });
+    function align(leaves) {
+      const n = blocks.length, m = leaves.length, stride = m + 1;
+      const cost = new Float64Array((n + 1) * stride).fill(Infinity), back = [];
+      const weightSum = [0], blockTables = [0];
+      weights.forEach((w, i) => {
+        weightSum.push(weightSum[i] + w);
+        blockTables.push(blockTables[i] + (blocks[i].type === 'table' ? 1 : 0));
+      });
+      const groups = Array.from({length:m}, () => []);
+      const fonts = leaves.map(v => median(v.bands.map(b => b.bottom - b.top)));
+      for(let j = 0; j < m; j++) {
+        let capacity = 0, tables = 0, graphics = 0, spatial = 0, font = 0;
+        for(let end = j; end < m; end++) {
+          const leaf = leaves[end];
+          capacity += leaf.capacity;
+          tables += leaf.type === 'table' ? 1 : 0;
+          graphics += leaf.type === 'graphic' ? 1 : 0;
+          font = Math.max(font, fonts[end]);
+          if(end > j) {
+            const a = leaves[end - 1], b = leaf;
+            const xgap = Math.max(a.left - b.right, b.left - a.right, 0);
+            const ygap = Math.max(a.top - b.bottom, b.top - a.bottom, 0);
+            spatial += Math.max(0, xgap / width - .15) * 5 + (xgap > 0 && ygap > 0 ? 2 : 0);
+          }
+          groups[j].push({capacity, tables, graphics, spatial, font});
+        }
+      }
+      cost[0] = 0;
+      function update(i, j, ni, nj, extra, assignment) {
+        const end = ni * stride + nj, value = cost[i * stride + j] + extra;
+        if(value < cost[end] - 1e-9) {
+          cost[end] = value; back[end] = {i, j, assignment};
+        }
+      }
+      for(let i = 0; i <= n; i++) for(let j = 0; j < m; j++) {
+        if(!Number.isFinite(cost[i * stride + j])) continue;
+        const leaf = leaves[j];
+        update(i, j, i, j + 1, leaf.type === 'graphic' ? .03 : .5 + Math.log1p(leaf.capacity) * .25, false);
+        if(i === n) continue;
+        // One leaf can hold consecutive blocks; one block can cover consecutive leaves.
+        for(let nb = 1; nb <= n - i; nb++) for(let nl = 1; nl <= (nb === 1 ? m - j : 1); nl++) {
+          const group = groups[j][nl - 1], weight = weightSum[i + nb] - weightSum[i];
+          const capacity = group.capacity, isTable = blockTables[i + nb] > blockTables[i];
+          const tables = group.tables, graphics = group.graphics;
+          let extra = Math.abs(Math.log((weight + 3) / (capacity + 3)));
+          extra += graphics * 3 + (isTable ? (tables ? 0 : 1.1) : tables * 2.5);
+          if(blocks[i].type === 'title')
+            extra += Math.max(0, Math.log(line * 1.7 / group.font)) * 3;
+          extra += group.spatial + (nb - 1) * .15 + (nl - 1) * .12;
+          update(i, j, i + nb, j + nl, extra, true);
+        }
+      }
+      let i = n, j = m;
+      const regions = new Array(n);
+      while(i || j) {
+        const prev = back[i * stride + j];
+        if(!prev) return null;
+        if(prev.assignment) {
+          const selected = leaves.slice(prev.j, j);
+          const bands = selected.reduce((all, leaf) => all.concat(leaf.bands), []).sort((a, b) => a.top - b.top);
+          const ranges = i - prev.i === 1 ? [{top: Math.min(...selected.map(v => v.top)) / height,
+            bottom: Math.max(...selected.map(v => v.bottom)) / height}] :
+            locateBlocks(weights.slice(prev.i, i).map(w => ({text:'x'.repeat(Math.max(1, Math.round(w)))})), bands, height);
+          // OCR may split one printed line across two blocks: include the boundary line in both.
+          if(i - prev.i > 1 && bands.length > 1) {
+            const mass = bands.map(b => b.width), totalMass = mass.reduce((a, b) => a + b, 0);
+            const groupWeights = weights.slice(prev.i, i), totalWeight = groupWeights.reduce((a, b) => a + b, 0);
+            let consumed = 0;
+            for(let k = 0; k < ranges.length - 1; k++) {
+              consumed += groupWeights[k];
+              const target = consumed / totalWeight * totalMass;
+              let cumulative = 0, at = 0;
+              while(at < bands.length - 1 && cumulative + mass[at] < target) cumulative += mass[at++];
+              ranges[k].bottom = Math.max(ranges[k].bottom, bands[at].bottom / height);
+              ranges[k + 1].top = Math.min(ranges[k + 1].top, bands[at].top / height);
+            }
+          }
+          for(let k = prev.i; k < i; k++) {
+            const range = ranges[k - prev.i];
+            const used = bands.filter(b => b.top / height < range.bottom && b.bottom / height > range.top);
+            regions[k] = {left: Math.max(0, Math.min(...used.map(b => b.left)) / width - .004),
+              top: Math.max(0, range.top - .004),
+              right: Math.min(1, Math.max(...used.map(b => b.left + b.width)) / width + .004),
+              bottom: Math.min(1, range.bottom + .004), exact: false};
+          }
+        }
+        i = prev.i; j = prev.j;
+      }
+      return {cost: cost[n * stride + m], regions};
+    }
+    let best = null;
+    for(const sequence of orders(tree)) {
+      const result = align(sequence);
+      if(result && (!best || result.cost < best.cost - 1e-9)) best = result;
+    }
+    return best ? best.regions : null;
+  }
+
+  function blockRegions(blocks, regions) {
+    if(!Array.isArray(regions) || !regions.length || !regions.every(r =>
+      r && Array.isArray(r.bbox) && r.bbox.length === 4 &&
+      r.bbox.every(n => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1) &&
+      r.bbox[0] < r.bbox[2] && r.bbox[1] < r.bbox[3] &&
+      Number.isInteger(r.start) && Number.isInteger(r.end) && r.start >= 0 && r.end > r.start))
+      return null;
+    return blocks.map(block => {
+      let region = regions.find(r => r.start <= block.start && block.start < r.end);
+      if(!region) {
+        let most = 0;
+        for(const r of regions) {
+          const overlap = Math.min(block.end, r.end) - Math.max(block.start, r.start);
+          if(overlap > most) {
+            most = overlap;
+            region = r;
+          }
+        }
+      }
+      return region ? {left: region.bbox[0], top: region.bbox[1], right: region.bbox[2],
+        bottom: region.bbox[3], exact: true} : null;
+    });
+  }
+
   const api = {
+    inkBands,
+    locateBlocks,
+    locateLayout,
+    blockRegions,
     splitPoints,
     historyDateRange,
     shortTime,
@@ -593,7 +1031,9 @@
     scaleToFit,
     combinedText,
     resultJSON,
-    readingBlocks,
+    resultBlocks,
+    blockCopyText,
+    resultFragment,
     validateSettings,
     listQuery,
 

@@ -106,8 +106,8 @@ test('内置模型只显示五项，锁定项只读且不提交，新增有预�
  assert.deepEqual(h.saved[0],{id:0,body:{prompt:'新提示词'}});
  await findTest(h.host,'model-add').click();
  const preset=findTest(h.host,'model-preset');
- assert.equal(preset.children.length,10);
- preset.value='7';preset.handlers.change();
+ assert.equal(preset.children.length,11);
+ preset.value=String(require('../core.js').MODEL_PRESETS.findIndex(p=>p.protocol==='anthropic'));preset.handlers.change();
  assert.equal(findTest(h.host,'model-field-protocol').value,'anthropic');
  assert.match(findTest(h.host,'model-endpoint').textContent,/\/v1\/messages$/);
  assert.match(findTest(h.host,'model-external-warning').textContent,/材料图片会发送到该外部服务/);

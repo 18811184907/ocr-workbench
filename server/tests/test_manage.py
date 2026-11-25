@@ -88,6 +88,12 @@ class ManageTest(unittest.TestCase):
     @sqlite_only
     def test_backup_purge_check_and_restore(self):
         self.init()
+        regions = json.dumps([dict(bbox=[0, 0, 1, 1], start=0, end=4)])
+        with closing(Database(str(self.data))) as db:
+            db.execute("INSERT INTO batches(id,user_id,status) VALUES(1,1,'open')")
+            db.execute("INSERT INTO documents(id,batch_id,user_id,name,page_count) VALUES(1,1,1,'ground',1)")
+            db.execute("INSERT INTO pages(document_id,page_no,status,text,model_text,regions) "
+                       "VALUES(1,1,'done','text','text',?)", (regions,))
         image = self.data / 'images/2026/01/example.png'
         image.parent.mkdir(parents=True, exist_ok=True)
         image.write_bytes(b'\x89PNG\r\n\x1a\nexample')
@@ -110,6 +116,8 @@ class ManageTest(unittest.TestCase):
         restored = self.command('restore', str(archive_path))
         self.assertEqual(restored.returncode, 0, restored.stderr)
         self.assertEqual(len(self.query('SELECT * FROM users')), 1)
+        self.assertEqual(self.query('SELECT version FROM schema_version')[0]['version'], 4)
+        self.assertEqual(self.query('SELECT regions FROM pages')[0]['regions'], regions)
         self.assertTrue(list(self.root.glob('data.before-restore-*')))
 
     @sqlite_only

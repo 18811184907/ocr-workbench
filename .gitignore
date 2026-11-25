@@ -23,3 +23,7 @@ web/tests/*-portable-report.txt
 # 使用者本人的需求文档（含行内标识，仅留本地）
 docs/需求分析说明书-*.docx
 qa/bench/results/
+
+# 原件定位验收样本（含使用者真实材料）与输出图，只留本地
+qa/locate/fixtures/
+qa/locate/out/

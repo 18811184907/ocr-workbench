@@ -1,14 +1,18 @@
 (function() {
   'use strict';
   const ui = OCRUI, $ = ui.$, api = OCRApi;
-  let session, work, uploads, management, authenticated = false, routeName = 'home';
+  let session, work, uploads, management, authenticated = false, routeName = 'home', routeSerial = 0;
 
   async function route(name) {
     if(!authenticated)
       return;
     if(name === 'settings' && session.user().role !== 'admin')
       return;
+    // 以最后一次导航为准：登录后自动进首页要先等保存完成，期间用户点了别的页面，迟到的这次不得把页面切回去。
+    const token = ++routeSerial;
     await work.flush();
+    if(token !== routeSerial)
+      return;
     if(management && management.canLeave && !management.canLeave())
       return;
     routeName = name;
@@ -142,7 +146,8 @@
       $('user-menu').hidden = true;
     if(!$('list-filter').contains(e.target) && e.target !== $('filter-doc'))
       $('list-filter').hidden = true;
-    if(!$('display-options').contains(e.target) && e.target !== $('display-toggle'))
+    // 按钮内是图标元素，点中图标时 target 不是按钮本身，须用 contains 判断。
+    if(!$('display-options').contains(e.target) && !$('display-toggle').contains(e.target))
       $('display-options').hidden = true;
   });
   window.addEventListener('beforeunload', event => {

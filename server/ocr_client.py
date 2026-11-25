@@ -72,6 +72,18 @@ def recognize(data, size, config, mock=False):
             raise ServiceError('UPSTREAM_TIMEOUT', '模拟模型超时', 504, True)
         text = '【模拟识别结果，非模型输出】\n文件：{}\n页码：{}/{}\n图片字节数：{}'.format(
             name, data['page'], data['pages'], size)
+        if 'table' in name:
+            text = ('| 项目 | 金额（元） |\n| --- | ---: |\n'
+                    '| 测试项目甲 | 100.00 |\n| 测试项目乙 | 200.00 |\n\n'
+                    '说明：以上为虚构模拟数据，仅用于表格显示走查。')
+        if 'ground' in name:
+            text = ('<|ref|>title<|/ref|><|det|>[[75,40,900,90]]<|/det|>\n# 模拟材料标题\n\n'
+                    '<|ref|>text<|/ref|><|det|>[[75,140,900,320]]<|/det|>\n'
+                    '这是一段虚构的模拟正文，用于验证按模型坐标定位。\n\n'
+                    '<|ref|>table<|/ref|><|det|>[[75,380,900,650]]<|/det|>\n'
+                    '| 项目 | 金额（元） |\n| --- | ---: |\n'
+                    '| 测试项目甲 | 100.00 |\n| 测试项目乙 | 200.00 |\n\n'
+                    '<|ref|>image<|/ref|><|det|>[[75,750,900,900]]<|/det|>\n')
         return ('' if 'blank' in name else text, 'length' if 'long' in name else 'stop', None)
     if not config.api_url:
         raise ServiceError('NOT_CONFIGURED', '尚未配置模型接口地址', 503)

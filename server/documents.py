@@ -65,7 +65,16 @@ class Documents:
     def page_detail(page):
         keys = ('id', 'page_no', 'status', 'finish_reason', 'latency_ms', 'error_code', 'error_message', 'attempts', 'version', 'model_label')
         result = {key: page[key] for key in keys}
+        regions = None
+        if page['text'] == page['model_text'] and page.get('regions'):
+            try:
+                stored = json.loads(page['regions'])
+            except (ValueError, TypeError):
+                stored = None
+            if isinstance(stored, list) and stored:
+                regions = stored
         result.update(text=page['text'] or '', model_text=page['model_text'] or '',
+                      regions=regions,
                       model_text_changed=(page['text'] or '') != (page['model_text'] or ''),
                       image_url='/api/pages/{}/image'.format(page['id']) if page['image_path'] else None,
                       image_purged=bool(page['image_purged_at']))

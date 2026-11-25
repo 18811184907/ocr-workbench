@@ -215,7 +215,7 @@ class MigrationTest(unittest.TestCase):
             conn.close()
             db = database(self, folder)
             try:
-                self.assertEqual(db.one('SELECT version FROM schema_version')['version'], 3)
+                self.assertEqual(db.one('SELECT version FROM schema_version')['version'], 4)
                 self.assertEqual(db.one("SELECT value FROM settings WHERE `key`='model'")['value'], '"preserved"')
                 self.assertIn('model_label', [r['name'] for r in db.query('PRAGMA table_info(pages)')])
                 self.assertEqual(db.query('SELECT * FROM model_profiles'), [])
@@ -226,7 +226,7 @@ class MigrationTest(unittest.TestCase):
     def test_future_schema_rejected(self):
         with tempfile.TemporaryDirectory() as folder:
             db = database(self, folder)
-            db.execute('UPDATE schema_version SET version=4')
+            db.execute('UPDATE schema_version SET version=5')
             db.close()
             with self.assertRaises(ValueError):
                 database(self, folder)

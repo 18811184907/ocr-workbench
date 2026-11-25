@@ -94,7 +94,7 @@ node web/tests/e2e-prototype.cjs                 # 无头 Edge 全流程走查�
 python deploy/test_deploy.py                     # 部署脚本检查
 ```
 
-接口约定以 `docs/CONTRACT-v2.md` 为准（最新为修订 12），界面以 `design/prototype/` 为准，实施计划见 `docs/plans/2026-11-18-prototype-system.md`。
+接口约定以 `docs/CONTRACT-v2.md` 为准（最新为修订 15），界面以 `design/prototype/` 为准，实施计划见 `docs/plans/2026-11-18-prototype-system.md`。
 
 ## 尚未完成
 

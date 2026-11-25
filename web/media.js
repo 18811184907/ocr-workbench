@@ -203,6 +203,36 @@
     });
   }
 
+  function rowInk(pixels, width, height) {
+    const histogram = new Uint32Array(256);
+    function gray(i) {
+      return Math.round(pixels[i] * .299 + pixels[i + 1] * .587 + pixels[i + 2] * .114);
+    }
+    for(let i = 0; i < pixels.length; i += 4)
+      histogram[gray(i)]++;
+    let background = 0, accumulated = 0;
+    const middle = Math.ceil(width * height / 2);
+    for(; background < 255; background++) {
+      accumulated += histogram[background];
+      if(accumulated >= middle)
+        break;
+    }
+    const rowInk = new Uint32Array(height);
+    rowInk.width = width;
+    // 每行墨迹的最左、最右列，供定位按文字行宽分配权重；切片只用 rowInk 本身。
+    rowInk.left = new Int32Array(height).fill(-1);
+    rowInk.right = new Int32Array(height).fill(-1);
+    for(let y = 0; y < height; y++)
+      for(let x = 0; x < width; x++)
+        if(gray((y * width + x) * 4) <= background - 60) {
+          rowInk[y]++;
+          if(rowInk.left[y] < 0)
+            rowInk.left[y] = x;
+          rowInk.right[y] = x;
+        }
+    return rowInk;
+  }
+
   async function split(imageURL, parts, limits) {
     const address = new URL(imageURL, location.href);
     if(address.origin !== location.origin || !/^\/api\/pages\/\d+\/image$/.test(address.pathname))
@@ -218,27 +248,8 @@
       ctx.fillStyle = '#fff';
       ctx.fillRect(0, 0, c.width, c.height);
       ctx.drawImage(im, 0, 0);
-      const pixels = ctx.getImageData(0, 0, c.width, c.height).data;
-      const histogram = new Uint32Array(256);
-      function gray(i) {
-        return Math.round(pixels[i] * .299 + pixels[i + 1] * .587 + pixels[i + 2] * .114);
-      }
-      for(let i = 0; i < pixels.length; i += 4)
-        histogram[gray(i)]++;
-      let background = 0, accumulated = 0;
-      const middle = Math.ceil(c.width * c.height / 2);
-      for(; background < 255; background++) {
-        accumulated += histogram[background];
-        if(accumulated >= middle)
-          break;
-      }
-      const rowInk = new Uint32Array(c.height);
-      rowInk.width = c.width;
-      for(let y = 0; y < c.height; y++)
-        for(let x = 0; x < c.width; x++)
-          if(gray((y * c.width + x) * 4) <= background - 60)
-            rowInk[y]++;
-      const points = [0].concat(OCRCore.splitPoints(rowInk, c.height, parts), [c.height]), strips = [];
+      const rows = rowInk(ctx.getImageData(0, 0, c.width, c.height).data, c.width, c.height);
+      const points = [0].concat(OCRCore.splitPoints(rows, c.height, parts), [c.height]), strips = [];
       for(let n = 1; n < points.length; n++) {
         const height = points[n] - points[n - 1], strip = canvas(c.width, height);
         try {
@@ -259,6 +270,7 @@
     }
   }
   window.OCRMedia = {
+    rowInk,
     split,
     convert,
     stream,

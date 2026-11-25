@@ -4,6 +4,93 @@ const {start,wait}=require('./e2e-proto-driver.cjs');
 const {modelsFlow}=require('./e2e-models.cjs');
 const {mobileFlow,mobileLoginFlow}=require('./e2e-mobile.cjs');
 const {desktopHistory}=require('./e2e-history.cjs');
+async function sourceLocateFlow(b,p,temp){
+  const name='proto-ground-source-locate.png';
+  const data=await b.evaluate(`(()=>{const c=document.createElement('canvas');c.width=800;c.height=1600;
+    const x=c.getContext('2d');x.fillStyle='white';x.fillRect(0,0,800,1600);x.fillStyle='black';
+    x.font='26px sans-serif';for(let n=0;n<8;n++)x.fillText('Paragraph '+n+' example source text',60,100+n*180);
+    return c.toDataURL('image/png').split(',')[1]})()`);
+  const file=path.join(temp,name);fs.writeFileSync(file,Buffer.from(data,'base64'));
+  await p.importFile(file);await p.finished(name);
+  await wait(()=>b.evaluate(`document.querySelectorAll('#parsed-text .result-block').length>=2&&
+    !!document.querySelector('.source-image-frame img')?.naturalWidth`),'location ready');
+  await b.click('#parsed-text .result-block');
+  await wait(()=>b.visible('.source-highlight'),'first source highlight');
+  assert.equal(await b.evaluate(`document.querySelector('.source-highlight').classList.contains('exact')`),true);
+  assert.equal(await b.evaluate(`document.querySelector('.source-highlight').textContent`),'');
+  const first=await b.evaluate(`parseFloat(document.querySelector('.source-highlight').style.top)`);
+  await b.click('#parsed-text .result-block:nth-child(2)');
+  await wait(()=>b.evaluate(`parseFloat(document.querySelector('.source-highlight')?.style.top)>${first}`),'clicked second block');
+  await b.evaluate(`(()=>{const c=document.querySelectorAll('#parsed-text .result-block')[1];
+    c.focus();c.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))})()`);
+  await wait(()=>b.evaluate(`parseFloat(document.querySelector('.source-highlight')?.style.top)>${first}`),'second source highlight');
+  assert.ok(await b.evaluate(`(()=>{const f=document.querySelector('.source-image-frame').getBoundingClientRect(),
+    r=document.querySelector('.source-highlight').getBoundingClientRect();
+    return r.width>0&&r.height>0&&r.left>=f.left-1&&r.right<=f.right+1&&r.top>=f.top-1&&r.bottom<=f.bottom+1})()`));
+  // 框按块的实际宽度绘制（不再整宽），缩放后框相对页图的比例应保持不变。
+  const ratio=`(()=>{const f=document.querySelector('.source-image-frame').getBoundingClientRect(),
+    r=document.querySelector('.source-highlight').getBoundingClientRect();return [(r.left-f.left)/f.width,r.width/f.width]})()`;
+  const before=await b.evaluate(ratio);
+  await b.click('#zoom-in');
+  const after=await b.evaluate(ratio);
+  assert.ok(Math.abs(before[0]-after[0])<.01&&Math.abs(before[1]-after[1])<.01,'highlight keeps its relative box after zoom');
+  await b.click('#zoom-reset');
+  await b.evaluate(`(()=>{const i=document.querySelector('.source-image-frame img'),r=i.getBoundingClientRect();
+    i.dispatchEvent(new MouseEvent('click',{clientX:r.left+r.width/2,clientY:r.top+r.height*.5,bubbles:true}))})()`);
+  assert.ok(await b.evaluate(`Number(document.querySelector('.source-selected').dataset.blockIndex)>0`));
+  await wait(()=>b.evaluate(`(()=>{const a=document.querySelector('#original-stage').getBoundingClientRect(),
+    r=document.querySelector('.source-highlight').getBoundingClientRect();return r.top<a.bottom&&r.bottom>a.top})()`),'highlight in source viewport');
+  await p.shot('source-locate',1536,900,name);
+  await b.click('#edit-toggle');assert.equal(await b.visible('.source-highlight'),false);
+  await b.click('#edit-toggle');
+  await b.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
+  await b.click('#mobile-text');await b.click('#parsed-text .result-block');
+  assert.equal(await b.evaluate(`document.querySelector('#work-detail').dataset.mobilePane`),'original');
+  assert.equal(await b.visible('.source-highlight'),true);
+  await b.send('Emulation.setDeviceMetricsOverride',{width:1536,height:900,deviceScaleFactor:1,mobile:false});
+  const ordinary='proto-source-ordinary.png';
+  const ordinaryFile=path.join(temp,ordinary);fs.writeFileSync(ordinaryFile,Buffer.from(data,'base64'));
+  await p.importFile(ordinaryFile);await p.finished(ordinary);
+  await b.click('#parsed-text .result-block');
+  assert.equal(await b.visible('.source-highlight'),false);
+  assert.equal(await b.evaluate(`document.querySelectorAll('#parsed-text .source-locatable').length`),0);
+  await b.evaluate(`(()=>{const i=document.querySelector('.source-image-frame img'),r=i.getBoundingClientRect();
+    i.dispatchEvent(new MouseEvent('click',{clientX:r.left+r.width/2,clientY:r.top+r.height/2,bubbles:true}))})()`);
+  assert.equal(await b.visible('.source-highlight'),false);
+}
+async function resultViewFlow(b,p,temp){
+  const name='proto-table.png';
+  fs.copyFileSync(path.join(__dirname,'fixtures','sample.png'),path.join(temp,name));
+  await p.importFile(path.join(temp,name));await p.finished(name);
+  await wait(()=>b.visible('#parsed-text table'),'table result rendered');
+  assert.equal(await b.evaluate('document.querySelectorAll("#parsed-text table tr").length'),3);
+  const rect=await b.evaluate(`(()=>{const e=document.querySelector('#parsed-text .result-table');
+    e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+15}})()`);
+  await b.send('Input.dispatchMouseEvent',{type:'mouseMoved',...rect});
+  await wait(()=>b.evaluate(`getComputedStyle(document.querySelector('#parsed-text .result-table .result-block-actions')).opacity==='1'`),'block hover');
+  assert.equal(await b.text('#parsed-text .result-table .block-copy'),'复制');
+  await b.evaluate(`window.t19Copy=null;window.t19OriginalCopy=OCRUI.copy;OCRUI.copy=async text=>{window.t19Copy=text}`);
+  await b.click('#parsed-text .result-table .block-copy');
+  assert.equal(await b.evaluate('window.t19Copy'),'项目\t金额（元）\n测试项目甲\t100.00\n测试项目乙\t200.00');
+  await b.evaluate('OCRUI.copy=window.t19OriginalCopy');
+  await b.fill('#font-size','20');
+  assert.equal(await b.evaluate('getComputedStyle(document.querySelector("#parsed-text table")).fontSize'),'20px');
+  await b.fill('#font-size','15');
+  await p.shot('result-table',1536,900,name);
+  await b.click('#parsed-text .result-table .block-edit');
+  assert.equal(await b.evaluate(`(()=>{const e=document.querySelector('#text-editor');
+    return e.value.slice(e.selectionStart,e.selectionEnd).startsWith('| 项目 |')})()`),true);
+  await b.click('#edit-toggle');
+  // Exercise the real vendor parser and sanitizer, including malicious table cells.
+  const attack='<script>window.t19Xss=1</script><img src=x onerror="window.t19Xss=2">'+
+    '<a href="http://example.invalid">链接</a><span style="color:red">正文</span>';
+  const malicious='| 字段 |\n| --- |\n| '+attack+' |\n\n'+attack;
+  await p.edit(malicious);await b.click('#edit-toggle');
+  assert.equal(await b.evaluate(`document.querySelectorAll('#parsed-text script,#parsed-text img,#parsed-text iframe,'+
+    '#parsed-text [style],#parsed-text [href],#parsed-text [onerror]').length`),0);
+  assert.equal(await b.evaluate('window.t19Xss===undefined'),true);
+
+}
 async function listActionsFlow(b,p,temp,mainName){
   const name='proto-delete-only.png',file=path.join(temp,name);
   fs.copyFileSync(path.join(__dirname,'fixtures','sample.png'),file);
@@ -40,6 +127,39 @@ async function listActionsFlow(b,p,temp,mainName){
   assert.ok(!(await b.request('/documents?mine=1')).items.some(d=>d.id===doc.id),'deleted document absent from API');
   await b.clickText('#document-list button b',mainName);await wait(async()=>(await b.text('#current-name'))===mainName,'main restored');
 }
+async function workspaceLayoutFlow(b,p,pdf){
+  assert.equal(await b.evaluate('document.querySelectorAll(".review-bottom,.text-foot").length'),0);
+  assert.equal(await b.evaluate('!!document.querySelector(".work-title #confirm-review")'),true);
+  await wait(()=>b.evaluate('document.querySelectorAll("#original-stage .source-image-frame").length===3'),'all source pages');
+  await b.evaluate(`(()=>{const s=document.querySelector('#original-stage'),f=s.children[2];
+    s.scrollTop+=f.getBoundingClientRect().top-s.getBoundingClientRect().top})()`);
+  await wait(()=>b.evaluate('document.querySelector("#page-input").value==="3"'),'scroll selects page three');
+  assert.equal(await b.text('#page-label'),'3 / 3');
+  assert.equal(await b.evaluate('document.querySelector("#text-editor").value'),pdf.pages[2].text);
+  assert.equal(await b.evaluate('document.querySelectorAll("#page-thumbs .thumb")[2].classList.contains("active")'),true);
+  await b.fill('#page-input','2');
+  await b.evaluate('document.querySelector("#page-input").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}))');
+  await wait(()=>b.evaluate(`(()=>{const s=document.querySelector('#original-stage'),f=s.children[1];
+    return document.querySelector('#page-input').value==='2'&&
+      Math.abs(f.getBoundingClientRect().top-s.getBoundingClientRect().top)<3})()`),'jump aligns page two');
+  assert.equal(await b.evaluate('document.querySelector("#text-editor").value'),pdf.pages[1].text);
+  for(const [width,height] of [[1536,900],[1366,768]]){
+    await b.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
+    assert.ok(await b.evaluate(`['.original-column','.text-column','#original-stage','#parsed-text'].every(selector=>{
+      const r=document.querySelector(selector).getBoundingClientRect();
+      return r.height>0&&Math.abs(innerHeight-r.bottom)<=24})`),'workspace fills viewport '+width);
+    await p.shot('workspace-layout',width,height);
+  }
+  await b.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
+  await b.click('#mobile-original');
+  assert.ok(await b.evaluate(`(()=>{const r=document.querySelector('.page-controls').getBoundingClientRect();
+    return r.left>=0&&r.right<=innerWidth&&document.documentElement.scrollWidth<=innerWidth})()`),'mobile toolbar fits');
+  await p.shot('workspace-layout-mobile',390,844);
+  await b.click('#mobile-text');
+  await b.send('Emulation.setDeviceMetricsOverride',{width:1536,height:900,deviceScaleFactor:1,mobile:false});
+  await b.click('#confirm-review');
+  await wait(async()=>(await p.detail(pdf.name)).review_status==='reviewed','title review confirms PDF');
+}
 async function main(){
   const session=await start(),{browser:b,page:p,temp}=session;
   try{
@@ -63,6 +183,8 @@ async function main(){
     await p.importFile(path.join(temp,names[0]));const first=await p.finished(names[0]);
     await wait(async()=>/完成/.test(await b.text('#doc-status')),'PNG complete UI');
     await listActionsFlow(b,p,temp,names[0]);
+    await resultViewFlow(b,p,temp);
+    await sourceLocateFlow(b,p,temp);
     await p.route('home');
     for(const [w,h] of [[1536,900],[1366,768]])await p.shot('home',w,h);
     await b.click('#sample-grid button');
@@ -77,7 +199,7 @@ async function main(){
     await wait(async()=>(await b.text('#current-name'))===names[0],'reopen uploaded material after sample');
     const edited='虚构测试材料\n人工修改自动保存验证 123.00';await p.edit(edited);
     await wait(async()=>(await p.detail(names[0])).pages[0].text===edited,'saved to server');
-    await b.send('Page.reload');await wait(async()=>!await b.visible('#auth-overlay')&&await b.visible('[data-route="workspace"]'),'refresh authenticated');await p.route('workspace');await wait(async()=>/proto-main/.test(await b.text('#document-list')),'refresh document list');await b.clickText('#document-list button b',names[0]);await wait(async()=>(await b.text('#current-name'))===names[0],'reopen after refresh');
+    await p.reload();await wait(()=>b.visible('#home'),'home after refresh');await p.route('workspace');await wait(async()=>/proto-main/.test(await b.text('#document-list')),'refresh document list');await b.clickText('#document-list button b',names[0]);await wait(async()=>(await b.text('#current-name'))===names[0],'reopen after refresh');
     assert.equal((await p.detail(names[0])).pages[0].text,edited);
     await b.click('#recognize');await wait(async()=>/人工修改/.test(await b.text('#toast')),'manual edit rejection');
     assert.equal((await p.detail(names[0])).pages[0].text,edited,'manual text retained');
@@ -99,9 +221,8 @@ async function main(){
     const splitLong=await p.finished('long-proto.png','done');
     assert.equal(splitLong.pages[0].finish_reason,'split','length page automatically completes through split OCR');
     await wait(async()=>/识别完成/.test(await b.text('#page-status')),'automatic split completion displayed');
-    await b.send('Page.reload');
-    await wait(async()=>!await b.visible('#auth-overlay')&&await b.visible('[data-route="workspace"]'),'workspace reload');
-    await p.route('workspace');await wait(async()=>/long-proto/.test(await b.text('#document-list')),'split document listed');
+    await p.reload();
+    await wait(()=>b.visible('#home'),'home after reload');await p.route('workspace');await wait(async()=>/long-proto/.test(await b.text('#document-list')),'split document listed');
     await b.clickText('#document-list button b','long-proto.png');
     await wait(async()=>(await b.text('#current-name'))==='long-proto.png','split document reopened');
     assert.equal((await p.detail('long-proto.png')).pages[0].finish_reason,'split','reload retains split result');
@@ -109,6 +230,7 @@ async function main(){
     await b.click('#filter-doc');await wait(()=>b.visible('#list-filter'),'filter popover after reload');await b.click('#list-filter [name="kind"][value="image"]');await b.evaluate('document.querySelector("#list-filter").requestSubmit()');
     await p.importFile(path.join(temp,'fail-proto.png'));await p.finished('fail-proto.png','failed');await wait(()=>b.visible('#retry'),'retry visible');await b.click('#retry');await p.finished('fail-proto.png');
     await p.importFile(path.join(temp,'proto-three.pdf'));const pdf=await p.finished('proto-three.pdf');assert.equal(pdf.pages.length,3,'PDF rendered and uploaded all pages');await wait(async()=>/完成/.test(await b.text('#doc-status')),'PDF complete UI');
+    await workspaceLayoutFlow(b,p,pdf);
     await wait(async()=>!/proto-three\.pdf/.test(await b.text('#document-list'))&&/proto-main\.png/.test(await b.text('#document-list')),'image filter excludes PDF');
     await b.click('#favorite-tab');await wait(async()=>/proto-main\.png/.test(await b.text('#document-list'))&&!/long-proto/.test(await b.text('#document-list')),'favorites exclude other files');await b.click('#recent-tab');
     await p.route('history');await wait(()=>b.visible('[data-testid="history-query"]'),'history loaded');await b.fill('#history input[name="q"]','proto-main');await b.click('[data-testid="history-query"]');await wait(()=>b.visible('[data-testid="history-open-'+first.id+'"]'),'reviewed history result');
@@ -133,4 +255,4 @@ async function main(){
   }finally{await session.close();}
 }
 if(require.main===module)main().catch(e=>{console.error(e.stack);process.exitCode=1;});
-module.exports={main};
+module.exports={main,sourceLocateFlow};
