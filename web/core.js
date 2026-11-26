@@ -495,6 +495,53 @@
     };
   }
 
+  // 设置页显示用：字节项按 MB 展示；服务端未给单位的计数项补一个量词。
+  const SETTING_UNITS = {
+    upstream_retries: '次', max_concurrency: '页', max_region_concurrency: '块', max_pages: '页',
+    max_documents_per_batch: '份', max_pages_per_batch: '页', password_min_length: '位'
+  };
+
+  function settingBytes(item) {
+    return /_bytes$/.test(item.key);
+  }
+
+  function settingUnit(item) {
+    if(settingBytes(item))
+      return 'MB';
+    return item.unit || SETTING_UNITS[item.key] || '';
+  }
+
+  function settingRangeText(item) {
+    if(item.type === 'bool' || item.type === 'boolean' || typeof item.value === 'boolean')
+      return '';
+    if(item.type === 'string' || typeof item.value === 'string')
+      return item.max != null ? '最长 ' + item.max + ' 字' : '';
+    const scale = value => settingBytes(item) ? value / 1048576 : value, parts = [];
+    if(item.min != null && item.max != null)
+      parts.push(scale(item.min) + '–' + scale(item.max));
+    if(item.default != null && typeof item.default !== 'object')
+      parts.push('默认 ' + scale(item.default));
+    return parts.join('，');
+  }
+
+  // 与已保存值不同的设置项（含待恢复默认的项），按 items 顺序返回 key。
+  function changedSettings(items, raw, reset) {
+    const resets = reset || [];
+    return items.filter(item => {
+      if(resets.includes(item.key))
+        return true;
+      if(!raw || !Object.prototype.hasOwnProperty.call(raw, item.key))
+        return false;
+      const value = raw[item.key];
+      if(typeof value === 'boolean' || typeof item.value === 'boolean')
+        return value !== item.value;
+      if(item.key === 'api_key')
+        return String(value || '') !== '';
+      const saved = settingBytes(item) && typeof item.value === 'number' ? item.value / 1048576 : item.value;
+      return String(value == null ? '' : value).trim() !== String(saved == null ? '' : saved);
+    }).map(item => item.key);
+  }
+
   function listQuery(options) {
     const o = options || {}, result = {
       page: Number.isInteger(o.page) && o.page > 0 ? o.page : 1,
@@ -600,6 +647,47 @@
     if(d.getFullYear() !== ref.getFullYear())
       return d.getFullYear() + '-' + day;
     return day + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+
+  // 历史页上传时间：「MM/DD HH:mm」，不是今年的加年份「YYYY/MM/DD HH:mm」。
+  function historyTime(value, now) {
+    const d = new Date(value), ref = now || new Date();
+    if(!value || Number.isNaN(d.getTime()))
+      return '—';
+    const pad = n => String(n).padStart(2, '0');
+    const text = pad(d.getMonth() + 1) + '/' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' +
+      pad(d.getMinutes());
+    return d.getFullYear() === ref.getFullYear() ? text : d.getFullYear() + '/' + text;
+  }
+
+  // 历史页识别标签：文案与色调（ok/run/warn/idle），数字来自 DocumentSummary 的页计数。
+  function historyRecognition(item) {
+    const doc = item || {}, total = Math.max(0, Number(doc.page_count) || 0);
+    const done = Math.max(0, Number(doc.pages_done) || 0), failed = Math.max(0, Number(doc.pages_failed) || 0);
+    if(doc.recognition === 'done')
+      return {text: '识别完成', tone: 'ok'};
+    if(doc.recognition === 'running')
+      return {text: '识别中' + (total ? ' ' + Math.min(done, total) + '/' + total : ''), tone: 'run'};
+    if(doc.recognition === 'waiting')
+      return {text: '待识别', tone: 'idle'};
+    return {text: failed ? failed + ' 页失败' : '需处理', tone: 'warn'};
+  }
+
+  // 核对列进度条：已核对满格；否则按识别完成页数占比，取 0–100 的整数。
+  function historyProgress(item) {
+    const doc = item || {}, total = Number(doc.page_count) || 0;
+    if(doc.review_status === 'reviewed')
+      return 100;
+    if(total <= 0)
+      return 0;
+    return Math.max(0, Math.min(100, Math.round((Number(doc.pages_done) || 0) / total * 100)));
+  }
+
+  // 文件类型色块：扩展名大写（最多 4 位），PDF 与图片两类配色。
+  function fileBadge(name, kind) {
+    const match = /\.([a-z0-9]{1,4})$/i.exec(String(name || ''));
+    const ext = match ? match[1].toUpperCase() : (kind === 'pdf' ? 'PDF' : 'IMG');
+    return {ext: ext, kind: ext === 'PDF' || (!match && kind === 'pdf') ? 'pdf' : 'image'};
   }
 
   function historyDateRange(preset, today) {
@@ -1014,6 +1102,10 @@
     blockRegions,
     splitPoints,
     historyDateRange,
+    historyTime,
+    historyRecognition,
+    historyProgress,
+    fileBadge,
     shortTime,
     DEFAULT_MODEL_PROMPT,
     MODEL_PRESETS,
@@ -1035,6 +1127,9 @@
     blockCopyText,
     resultFragment,
     validateSettings,
+    settingUnit,
+    settingRangeText,
+    changedSettings,
     listQuery,
 
     mergeDocument,

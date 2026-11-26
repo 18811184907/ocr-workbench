@@ -41,9 +41,11 @@ async function mobileFlow(b,p){
         }
         if(view==='history'){
           await wait(async()=>/查询完成/.test(await b.text('#history .v2Status')),'mobile history');
-          await mobileHistory(b,width);
+          await mobileHistory(b,width,p);
         }
         if(view==='settings'){
+          assert.ok(await b.evaluate(`(()=>{const t=Array.from(document.querySelectorAll('#settings .v2AdminTab')).map(e=>e.getBoundingClientRect().top);
+            return t.length===5&&t.every(v=>Math.abs(v-t[0])<2)})()`),'mobile settings nav is one row');
           for(const tab of ['users','audit','models','settings']){
             await b.click('[data-testid="admin-tab-'+tab+'"]');
             await wait(async()=>!/正在处理/.test(await b.text('#settings>.v2Status')),'mobile settings '+tab);

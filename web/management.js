@@ -9,9 +9,7 @@
   OCRManagementAdmin) {
   "use strict";
   var common = OCRManagementCommon;
-  var { ACTIONS, settingLabel, isBytes, displayValue, actionLabel, localTime,
-    formatModelError, formatDetail, formatAuditCSV, canManage, buildAuditQuery, el, button,
-    inputField, table, values } = common;
+  var { canManage, el, button, values } = common;
   var mount = OCRManagementAdmin.mount;
 
   function create(options) {
@@ -23,90 +21,324 @@
     settings.textContent = '';
     history.hidden = true;
     settings.hidden = true;
-    var heading = make('div', undefined, 'page-heading');
-    heading.appendChild(make('h1', '历史记录'));
+    // 历史记录页：标题行、筛选条、材料表格（手机为卡片列表）与分页同在一张卡片内。
+    function icon(name) {
+      var node = make('i', undefined, 'ti ' + name);
+      node.setAttribute('aria-hidden', 'true');
+      return node;
+    }
+
+    function field(host, name, text, choices, cls, type) {
+      var label = make('label', undefined, cls || 'hxInline');
+      label.appendChild(make('span', text, 'hxLabel'));
+      var input = make(choices ? 'select' : 'input');
+      input.name = name;
+      if(choices)
+        choices.forEach(function(pair) {
+          var option = make('option', pair[1]);
+          option.value = pair[0];
+          input.appendChild(option);
+        });
+      else
+        input.type = type || 'text';
+      label.appendChild(input);
+      host.appendChild(label);
+      return input;
+    }
+    var heading = make('div', undefined, 'hxHead'), titles = make('div', undefined, 'hxTitles');
+    titles.appendChild(make('h1', '历史记录'));
+    titles.appendChild(make('p', '查看已上传材料的识别与核对进度，点「打开」回到工作台继续核对。', 'hxLead'));
+    heading.appendChild(titles);
+    var upload = btn('', function() {
+      // 复用顶部导航的首页路由，上传入口在首页。
+      var home = typeof document.querySelector === 'function' ? document.querySelector(
+        '.nav-link[data-route="home"]') : null;
+      if(home)
+        home.click();
+    }, 'primary hxUpload');
+    upload.appendChild(icon('ti-plus'));
+    upload.appendChild(make('span', '上传新材料'));
+    upload.setAttribute('data-testid', 'history-upload');
+    heading.appendChild(upload);
     history.appendChild(heading);
-    var filters = make('form', undefined, 'v2Filters is-collapsed');
+
+    var filters = make('form', undefined, 'hxFilters hx-collapsed');
     filters.setAttribute('aria-label', '历史查询条件');
-    var searchRow = make('div', undefined, 'historySearch');
-    var nameInput = inputField(searchRow, 'q', '材料名称');
-    nameInput.placeholder = '材料名称';
-    var collapsed = true;
-    var filterToggle = btn('筛选', function() {
+    var searchRow = make('div', undefined, 'hxSearchRow'), searchLabel = make('label', undefined,
+      'hxSearch');
+    searchLabel.appendChild(make('span', '材料名称', 'hxSr'));
+    searchLabel.appendChild(icon('ti-search'));
+    var nameInput = make('input');
+    nameInput.type = 'search';
+    nameInput.name = 'q';
+    nameInput.placeholder = '搜索材料名称';
+    searchLabel.appendChild(nameInput);
+    searchRow.appendChild(searchLabel);
+    var collapsed = true, toggleText = make('span', '筛选');
+    var filterToggle = btn('', function() {
       collapsed = !collapsed;
-      filters.className = 'v2Filters' + (collapsed ? ' is-collapsed' : '');
+      filters.className = 'hxFilters' + (collapsed ? ' hx-collapsed' : '');
       filterToggle.setAttribute('aria-expanded', String(!collapsed));
-    }, 'secondary historyFilterToggle');
+    }, 'hxToggle');
+    filterToggle.appendChild(icon('ti-adjustments-horizontal'));
+    filterToggle.appendChild(toggleText);
     filterToggle.setAttribute('data-testid', 'history-filter-toggle');
     filterToggle.setAttribute('aria-expanded', 'false');
     searchRow.appendChild(filterToggle);
     filters.appendChild(searchRow);
-    inputField(filters, 'category', '类别');
-    var review = inputField(filters, 'review_status', '核对状态', null, [['reviewed', '已核对'],
-    ['', '全部'], ['pending', '待核对']]);
+
+    var review = make('input'), segment = make('div', undefined, 'hxSeg');
+    review.type = 'hidden';
+    review.name = 'review_status';
     review.value = 'reviewed';
-    inputField(filters, 'recognition', '识别状态', null, [['', '全部'], ['waiting', '待识别'],
+    segment.setAttribute('role', 'group');
+    segment.setAttribute('aria-label', '核对状态');
+    var segments = [['', '全部'], ['pending', '待核对'], ['reviewed', '已核对']].map(function(pair) {
+      var node = btn(pair[1], function() {
+        review.value = pair[0];
+        updateFilters();
+        page = 1;
+        return load();
+      }, 'hxSegBtn');
+      node.setAttribute('data-testid', 'history-review-' + (pair[0] || 'all'));
+      segment.appendChild(node);
+      return {value: pair[0], node: node};
+    });
+    segment.appendChild(review);
+    filters.appendChild(segment);
+
+    var more = make('div', undefined, 'hxMore');
+    var recognition = field(more, 'recognition', '识别', [['', '全部'], ['waiting', '待识别'],
     ['running', '识别中'], ['needs', '需处理'], ['done', '识别完成']]);
-    var datePreset = inputField(filters, 'date_preset', '上传时间', null, [
+    var category = field(more, 'category', '类别');
+    category.placeholder = '全部类别';
+    var datePreset = field(more, 'date_preset', '时间', [
       ['all', '全部'], ['today', '今天'], ['7d', '近 7 天'], ['30d', '近 30 天'],
       ['3m', '近 3 个月'], ['custom', '自定义']]);
     datePreset.value = 'all';
-    var dates = make('div', undefined, 'historyDates');
+    var dates = make('div', undefined, 'hxDates');
     dates.hidden = true;
-    var dateFrom = inputField(dates, 'from', '开始日期', 'date');
-    dates.appendChild(make('span', '至'));
-    var dateTo = inputField(dates, 'to', '结束日期', 'date');
-    filters.appendChild(dates);
-    var userSelect = isAdmin ? inputField(filters, 'user_id', '经办人', null, [['',
-      '全部经办人']]) : null;
-    var search = make('button', '查询', 'primary');
+    var dateFrom = field(dates, 'from', '开始日期', null, 'hxInline hxDate', 'date');
+    dates.appendChild(make('span', '至', 'hxTo'));
+    var dateTo = field(dates, 'to', '结束日期', null, 'hxInline hxDate', 'date');
+    more.appendChild(dates);
+    var userSelect = isAdmin ? field(more, 'user_id', '经办人', [['', '全部经办人']]) : null;
+    var reset = btn('重置', function() {
+      nameInput.value = '';
+      category.value = '';
+      recognition.value = '';
+      review.value = '';
+      datePreset.value = 'all';
+      if(userSelect)
+        userSelect.value = '';
+      updateFilters();
+      page = 1;
+      return load();
+    }, 'hxReset');
+    reset.setAttribute('data-testid', 'history-reset');
+    more.appendChild(reset);
+    var search = make('button', '查询', 'primary hxQuery');
     search.type = 'submit';
     search.setAttribute('data-testid', 'history-query');
-    filters.appendChild(search);
+    more.appendChild(search);
+    filters.appendChild(more);
     history.appendChild(filters);
+
     function updateFilters() {
       dates.hidden = datePreset.value !== 'custom';
       if(dates.hidden) {
         dateFrom.value = '';
         dateTo.value = '';
       }
+      segments.forEach(function(item) {
+        var on = item.value === review.value;
+        item.node.className = 'hxSegBtn' + (on ? ' is-active' : '');
+        item.node.setAttribute('aria-pressed', String(on));
+      });
+      // 计数只统计「筛选」里收起的条件；核对状态分段按钮在手机上始终可见，不计入。
       var current = values(filters), count = 0;
       ['category', 'recognition', 'user_id'].forEach(function(key) {
         if(String(current[key] || '').trim())
           count++;
       });
-      if(current.review_status !== 'reviewed')
-        count++;
       if(current.date_preset !== 'all')
         count++;
-      filterToggle.textContent = '筛选' + (count ? ' · ' + count : '');
+      toggleText.textContent = '筛选' + (count ? ' · ' + count : '');
     }
     filters.addEventListener('change', updateFilters);
     filters.addEventListener('input', updateFilters);
-    var notice = make('p', '', 'v2Status');
+    updateFilters();
+
+    var columns = ['材料'].concat(isAdmin ? ['经办人'] : [], ['页数', '识别', '核对', '上传时间', '操作']);
+    var card = make('section', undefined, 'hxCard'), scroll = make('div', undefined, 'hxScroll');
+    card.setAttribute('aria-label', '材料列表');
+    var tableNode = make('table', undefined, 'hxTable'), head = make('thead'), headRow = make('tr'),
+      body = make('tbody');
+    columns.forEach(function(column) {
+      headRow.appendChild(make('th', column, column === '操作' ? 'hxActions' : undefined));
+    });
+    head.appendChild(headRow);
+    tableNode.appendChild(head);
+    tableNode.appendChild(body);
+    scroll.appendChild(tableNode);
+    card.appendChild(scroll);
+    var list = make('div', undefined, 'hxList');
+    card.appendChild(list);
+    var notice = make('p', '', 'v2Status hxStatus');
     notice.setAttribute('role', 'status');
-    history.appendChild(notice);
-    var columns = ['材料名称'];
-    if(isAdmin)
-      columns.push('经办人');
-    columns = columns.concat(['类别', '页数', '识别状态', '核对状态', '时间', '操作']);
-    var body = table(history, columns), pager = make('div', undefined, 'v2Pager'), counter =
-      make('span');
-    var previous = btn('上一页', function() {
+    card.appendChild(notice);
+    var empty = make('p', '没有符合条件的材料', 'hxEmpty');
+    empty.hidden = true;
+    card.appendChild(empty);
+    var pager = make('div', undefined, 'hxPager'), counter = make('span', '', 'hxCount'), nav = make(
+      'div', undefined, 'hxNav'), numbers = make('span', undefined, 'hxNumbers');
+
+    function pageButton(text, iconName, handler, testid) {
+      var node = btn('', handler, 'hxPageBtn');
+      node.appendChild(icon(iconName));
+      node.appendChild(make('span', text, 'hxSr'));
+      node.setAttribute('data-testid', testid);
+      return node;
+    }
+    var previous = pageButton('上一页', 'ti-chevron-left', function() {
       if(page > 1) {
         page--;
         return load();
       }
-    }, 'secondary'), next = btn('下一页', function() {
+    }, 'history-prev'), next = pageButton('下一页', 'ti-chevron-right', function() {
       if(page * 50 < total) {
         page++;
         return load();
       }
-    }, 'secondary');
-    pager.appendChild(previous);
+    }, 'history-next');
+    nav.appendChild(previous);
+    nav.appendChild(numbers);
+    nav.appendChild(next);
     pager.appendChild(counter);
-    pager.appendChild(next);
-    history.appendChild(pager);
+    pager.appendChild(nav);
+    card.appendChild(pager);
+    history.appendChild(card);
+
+    function badge(item) {
+      var info = core.fileBadge(item.name, item.kind);
+      return make('span', info.ext, 'hxBadge is-' + info.kind);
+    }
+
+    function nameBlock(item, sub) {
+      var box = make('span', undefined, 'hxNameBox'), name = make('span', item.name || '未命名',
+        'hxName');
+      name.setAttribute('title', item.name || '');
+      box.appendChild(name);
+      box.appendChild(make('span', sub, 'hxSub'));
+      return box;
+    }
+
+    function tag(item) {
+      var state = core.historyRecognition(item), node = make('span', undefined, 'hxTag is-' + state.tone);
+      node.appendChild(make('span', undefined, 'hxDot'));
+      node.appendChild(make('span', state.text));
+      return node;
+    }
+
+    function progress(item, done) {
+      var percent = core.historyProgress(item), bar = make('span', undefined, 'hxBar'), fill = make(
+        'span', undefined, 'hxFill' + (done ? ' is-done' : ''));
+      bar.setAttribute('role', 'progressbar');
+      bar.setAttribute('aria-label', done ? '已核对' : '识别进度');
+      bar.setAttribute('aria-valuemin', '0');
+      bar.setAttribute('aria-valuemax', '100');
+      bar.setAttribute('aria-valuenow', String(percent));
+      fill.style.width = percent + '%';
+      bar.appendChild(fill);
+      return bar;
+    }
+
+    function reviewText(item) {
+      var done = item.review_status === 'reviewed';
+      return make('span', done ? '已核对' : '待核对', 'hxReviewText' + (done ? ' is-done' : ''));
+    }
+
+    function operator(item) {
+      return item.display_name || item.username || '—';
+    }
+
+    function tableRow(item) {
+      var row = make('tr'), done = item.review_status === 'reviewed', material = make('div', undefined,
+        'hxMaterial');
+      material.appendChild(badge(item));
+      material.appendChild(nameBlock(item, item.category || '未分类'));
+      var reviewBox = make('div', undefined, 'hxReview');
+      reviewBox.appendChild(reviewText(item));
+      reviewBox.appendChild(progress(item, done));
+      var cells = [material].concat(isAdmin ? [operator(item)] : [], [String(item.page_count || 0),
+        tag(item), reviewBox, core.historyTime(item.created_at)]);
+      cells.forEach(function(content, index) {
+        var cell = make('td', typeof content === 'string' ? content : undefined);
+        if(typeof content !== 'string')
+          cell.appendChild(content);
+        cell.setAttribute('data-label', columns[index]);
+        row.appendChild(cell);
+      });
+      var actions = make('td', undefined, 'hxActions');
+      actions.setAttribute('data-label', '操作');
+      var open = btn('打开', function() {
+        if(options.onOpen)
+          return options.onOpen(item.id);
+      }, 'hxOpen');
+      open.setAttribute('data-testid', 'history-open-' + item.id);
+      actions.appendChild(open);
+      row.appendChild(actions);
+      return row;
+    }
+
+    function mobileCard(item) {
+      var done = item.review_status === 'reviewed', meta = (item.page_count || 0) + ' 页 · ' + core
+        .historyTime(item.created_at) + (isAdmin ? ' · ' + operator(item) : '');
+      var node = btn('', function() {
+        if(options.onOpen)
+          return options.onOpen(item.id);
+      }, 'hxItem'), top = make('span', undefined, 'hxItemTop'), bottom = make('span', undefined,
+        'hxItemBottom');
+      node.setAttribute('data-testid', 'history-card-' + item.id);
+      top.appendChild(badge(item));
+      top.appendChild(nameBlock(item, meta));
+      top.appendChild(icon('ti-chevron-right'));
+      bottom.appendChild(tag(item));
+      bottom.appendChild(reviewText(item));
+      bottom.appendChild(progress(item, done));
+      node.appendChild(top);
+      node.appendChild(bottom);
+      return node;
+    }
+
+    function renderPager() {
+      var last = Math.max(1, Math.ceil(total / 50));
+      counter.textContent = '共 ' + total + ' 份，第 ' + page + ' / ' + last + ' 页';
+      previous.disabled = page <= 1;
+      next.disabled = page * 50 >= total;
+      numbers.textContent = '';
+      var first = Math.max(1, Math.min(page - 2, last - 4));
+      for(var n = first;n <= Math.min(last, first + 4);n++)
+        numbers.appendChild(numberButton(n));
+    }
+
+    function numberButton(n) {
+      var node = btn(String(n), function() {
+        if(n !== page) {
+          page = n;
+          return load();
+        }
+      }, 'hxPageBtn hxNumber' + (n === page ? ' is-current' : ''));
+      node.setAttribute('aria-label', '第 ' + n + ' 页');
+      if(n === page)
+        node.setAttribute('aria-current', 'page');
+      return node;
+    }
+
+    function status(text, quiet) {
+      notice.textContent = text;
+      notice.className = 'v2Status hxStatus' + (quiet ? ' is-quiet' : '');
+    }
 
     function query() {
       var q = values(filters);
@@ -132,57 +364,33 @@
 
     async function load() {
       var token = ++serial;
-      notice.textContent = '正在查询…';
+      status('正在查询…', false);
       try {
         var response = await api.listDocuments(query());
         if(!active || token !== serial)
           return;
         total = Number(response.total || 0);
         body.textContent = '';
-        (response.items || []).forEach(function(item) {
-          var row = make('tr'), texts = [item.name];
-          if(isAdmin)
-            texts.push(item.display_name || item.username || '—');
-          texts = texts.concat([item.category || '未分类', String(item.page_count || 0),
-          core.recognitionName(item.recognition), item
-            .review_status === 'reviewed' ? '已核对' : '待核对',
-          localTime(item.created_at)]);
-          texts.forEach(function(text, index) {
-            var cell = make('td', text);
-            cell.setAttribute('data-label', columns[index]);
-            row.appendChild(cell);
-          });
-          var actions = make('td');
-          actions.setAttribute('data-label', '操作');
-          var open = btn('打开', function() {
-            if(options.onOpen)
-              return options.onOpen(item.id);
-          }, 'secondary');
-          open.setAttribute('data-testid', 'history-open-' + item.id);
-          actions.appendChild(open);
-          row.appendChild(actions);
-          body.appendChild(row);
+        list.textContent = '';
+        var items = response.items || [];
+        items.forEach(function(item) {
+          body.appendChild(tableRow(item));
+          list.appendChild(mobileCard(item));
         });
-        if(!total) {
-          var empty = make('tr'), cell = make('td', '没有符合条件的材料');
-          cell.colSpan = columns.length;
-          empty.appendChild(cell);
-          body.appendChild(empty);
-        }
-        counter.textContent = '第 ' + page + ' / ' + Math.max(1, Math.ceil(total / 50)) +
-          ' 页 · 共 ' + total + ' 份';
-        previous.disabled = page <= 1;
-        next.disabled = page * 50 >= total;
-        notice.textContent = '查询完成';
+        empty.hidden = items.length > 0;
+        renderPager();
+        status('查询完成', true);
       }
       catch(error) {
         if(token === serial && active) {
-          notice.textContent = error.message || '查询失败，请重试';
+          empty.hidden = true;
+          status(error.message || '查询失败，请重试', false);
           if(options.toast)
             options.toast(notice.textContent);
         }
       }
     }
+    renderPager();
     filters.addEventListener('submit', function(event) {
       event.preventDefault();
       page = 1;

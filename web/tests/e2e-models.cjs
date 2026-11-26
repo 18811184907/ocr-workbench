@@ -50,6 +50,9 @@ async function modelsFlow(b, p, temp) {
   await wait(async () => !(await b.request('/admin/models')).items.some(m => m.id === spare.model.id), 'spare deleted');
   b.handlers.delete('Page.javascriptDialogOpening');
   await wait(() => b.visible('[data-testid="model-card-' + item.id + '"]'), 'list after delete');
+  assert.ok(await b.visible('.model-current [data-testid="model-card-' + item.id + '"]'), 'active model in highlighted card');
+  assert.ok(await b.visible('.model-others [data-testid="model-card-0"]'), 'other models listed');
+  assert.equal(await b.evaluate('document.querySelectorAll(".model-current .model-card").length'), 1);
   for(const [w, h] of [[1536, 900], [1366, 768]])
     await p.shot('models-list', w, h);
   const stats = await b.request('/admin/stats');

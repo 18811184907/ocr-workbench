@@ -174,3 +174,48 @@ test('shortTime formats list timestamps compactly',()=>{
  assert.equal(core.shortTime('',now),'—');
  assert.equal(core.shortTime('not-a-date',now),'—');
 });
+
+test('history page helpers format time, recognition tags, progress and file badges',()=>{
+ const assert=require('node:assert/strict'),core=require('../core.js');
+ const now=new Date(2026,10,25,10,0);
+ assert.equal(core.historyTime(new Date(2026,10,25,9,12).toISOString(),now),'11/25 09:12');
+ assert.equal(core.historyTime(new Date(2025,11,31,23,5).toISOString(),now),'2025/12/31 23:05');
+ assert.equal(core.historyTime('',now),'—');assert.equal(core.historyTime('bad',now),'—');
+ assert.deepEqual(core.historyRecognition({recognition:'done',page_count:5,pages_done:5}),{text:'识别完成',tone:'ok'});
+ assert.deepEqual(core.historyRecognition({recognition:'running',page_count:12,pages_done:8}),{text:'识别中 8/12',tone:'run'});
+ assert.deepEqual(core.historyRecognition({recognition:'running'}),{text:'识别中',tone:'run'});
+ assert.deepEqual(core.historyRecognition({recognition:'needs',page_count:9,pages_done:7,pages_failed:2}),{text:'2 页失败',tone:'warn'});
+ assert.deepEqual(core.historyRecognition({recognition:'needs',page_count:3,pages_failed:0}),{text:'需处理',tone:'warn'});
+ assert.deepEqual(core.historyRecognition({recognition:'waiting'}),{text:'待识别',tone:'idle'});
+ assert.deepEqual(core.historyRecognition(null),{text:'需处理',tone:'warn'});
+ assert.equal(core.historyProgress({review_status:'reviewed',page_count:4,pages_done:1}),100);
+ assert.equal(core.historyProgress({review_status:'pending',page_count:12,pages_done:3}),25);
+ assert.equal(core.historyProgress({review_status:'pending',page_count:3,pages_done:2}),67);
+ assert.equal(core.historyProgress({review_status:'pending',page_count:0}),0);
+ assert.equal(core.historyProgress({review_status:'pending',page_count:2,pages_done:9}),100);
+ assert.deepEqual(core.fileBadge('授信审批表.PDF'),{ext:'PDF',kind:'pdf'});
+ assert.deepEqual(core.fileBadge('scan.jpeg'),{ext:'JPEG',kind:'image'});
+ assert.deepEqual(core.fileBadge('id.png','image'),{ext:'PNG',kind:'image'});
+ assert.deepEqual(core.fileBadge('无扩展名','pdf'),{ext:'PDF',kind:'pdf'});
+ assert.deepEqual(core.fileBadge('',undefined),{ext:'IMG',kind:'image'});
+});
+test('设置页范围提示、单位与已修改项',()=>{
+ const items=[
+  {key:'timeout_seconds',type:'integer',value:180,default:180,min:10,max:1800,unit:'秒'},
+  {key:'max_file_bytes',type:'integer',value:200*1048576,default:200*1048576,min:1048576,max:500*1048576,unit:'字节'},
+  {key:'upstream_retries',type:'integer',value:1,min:0,max:5},
+  {key:'password_require_mix',type:'boolean',value:true,default:true}
+ ];
+ a.equal(c.settingRangeText(items[0]),'10–1800，默认 180');
+ a.equal(c.settingRangeText(items[1]),'1–500，默认 200');
+ a.equal(c.settingRangeText(items[2]),'0–5');
+ a.equal(c.settingRangeText(items[3]),'');
+ a.equal(c.settingRangeText({key:'model',type:'string',value:'x',max:100}),'最长 100 字');
+ a.deepEqual(items.map(c.settingUnit),['秒','MB','次','']);
+ a.equal(c.settingUnit({key:'unknown_count'}),'');
+ a.deepEqual(c.changedSettings(items,{timeout_seconds:'180',max_file_bytes:'200',upstream_retries:' 1 ',password_require_mix:true},[]),[]);
+ a.deepEqual(c.changedSettings(items,{timeout_seconds:'240',max_file_bytes:'200',upstream_retries:'',password_require_mix:false},[]),
+  ['timeout_seconds','upstream_retries','password_require_mix']);
+ a.deepEqual(c.changedSettings(items,{timeout_seconds:'180'},['max_file_bytes']),['max_file_bytes']);
+ a.deepEqual(c.changedSettings(items,null,[]),[]);
+});

@@ -50,7 +50,8 @@ for(const m of html.matchAll(/(?:src|href)="([^"?]+)/g))assert.ok(fs.existsSync(
 // 图标规则摘进 responsive.css，不加载 vendor 整包样式（整包会额外请求不存在的 WOFF/TTF）。
 assert.ok(!html.includes('tabler-icons.min.css'),'不应整包加载图标 CSS');
 const responsive=fs.readFileSync(path.join(root,'responsive.css'),'utf8');
-for(const name of (html+fs.readFileSync(path.join(root,'workspace.js'),'utf8')).match(/ti-[a-z0-9-]+/g)||[])assert.ok(responsive.includes('.'+name+':before'),'缺少图标规则 '+name);
+const iconSources=['workspace.js','management.js','management-admin.js','management-models.js'].map(f=>fs.readFileSync(path.join(root,f),'utf8')).join(String.fromCharCode(10));
+for(const name of (html+iconSources).match(/\bti-[a-z0-9-]+/g)||[])assert.ok(responsive.includes('.'+name+':before'),'缺少图标规则 '+name);
 // Override the vendor's unused WOFF/TTF fallbacks: only WOFF2 is shipped and supported targets can load it.
 assert.match(responsive,/@font-face\s*\{[^}]*font-family:\s*"tabler-icons";[^}]*src:\s*url\("vendor\/tabler-icons\/fonts\/tabler-icons\.woff2"\)/);
 for(const file of styles)for(const m of fs.readFileSync(path.join(root,file),'utf8').matchAll(/url\(["']?([^)'"?]+)["']?\)/g))

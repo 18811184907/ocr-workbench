@@ -8,20 +8,46 @@
   'use strict';
   const {el, button} = common;
 
+  function icon(name) {
+    const node = el('i', undefined, 'ti ' + name);
+    node.setAttribute('aria-hidden', 'true');
+    return node;
+  }
+
+  function iconButton(name, label, handler, cls) {
+    const node = button('', handler, 'btn model-icon-btn' + (cls ? ' ' + cls : ''));
+    node.appendChild(icon(name));
+    node.setAttribute('aria-label', label);
+    node.title = label;
+    return node;
+  }
+
   function mount(host, options) {
     const api = options.api, core = options.core;
     let serial = 0, editing = null, initial = '', controls = {}, fieldErrors = {};
     let testing = false, saving = false, active = true;
     const testButtons = [];
-    host.appendChild(el('p', '模型须支持图片输入。识别并发、超时、重试在运行参数中设置。', 'v2Muted'));
-    const mockHint = el('p', '', 'model-warning');
+    const head = el('div', undefined, 'v2PaneHead'), headText = el('div', undefined, 'v2PaneTitle');
+    headText.appendChild(el('h2', '模型配置'));
+    headText.appendChild(el('p', '模型须支持图片输入。识别并发、超时、重试在运行参数中设置。', 'v2PaneDesc'));
+    head.appendChild(headText);
+    const add = button('', () => openForm(null), 'btn primary');
+    add.appendChild(icon('ti-plus'));
+    add.appendChild(el('span', '新增模型'));
+    add.setAttribute('data-testid', 'model-add');
+    head.appendChild(add);
+    host.appendChild(head);
+    // 模拟模式提示条只在模拟模式出现。
+    const mockHint = el('div', undefined, 'model-mock-hint');
+    mockHint.setAttribute('role', 'status');
+    mockHint.hidden = true;
+    mockHint.appendChild(icon('ti-alert-triangle'));
+    const mockText = el('span', '');
+    mockHint.appendChild(mockText);
     host.appendChild(mockHint);
     const notice = el('p', '', 'v2Status');
     notice.setAttribute('role', 'status');
     host.appendChild(notice);
-    const add = button('新增模型', () => openForm(null), 'btn primary');
-    add.setAttribute('data-testid', 'model-add');
-    host.appendChild(add);
     const list = el('div', undefined, 'model-list');
     list.setAttribute('data-testid', 'model-list');
     host.appendChild(list);
@@ -111,11 +137,10 @@
         }
         if(!active || token !== serial)
           return;
-        mockHint.textContent = mode === 'mock' ?
+        mockText.textContent = mode === 'mock' ?
           '当前为模拟模式，识别不调用模型；测试连接会真实请求所填地址。' : '';
-        list.textContent = '';
-        testButtons.length = 0;
-        (results[0].items || []).forEach(renderModel);
+        mockHint.hidden = mode !== 'mock';
+        renderList(results[0].items || []);
         notice.textContent = '';
       }
       catch(error) {
@@ -124,52 +149,100 @@
       }
     }
 
-    function renderModel(item) {
-      const card = el('article', undefined, 'card model-card');
+    // 当前使用的模型单独一张突出卡片，其余模型列在一张清单卡片里。
+    function renderList(items) {
+      list.textContent = '';
+      testButtons.length = 0;
+      const current = items.filter(item => item.active), others = items.filter(item => !item.active);
+      if(current.length) {
+        const section = el('section', undefined, 'model-current');
+        section.setAttribute('aria-label', '当前使用');
+        current.forEach(item => section.appendChild(renderModel(item, true)));
+        list.appendChild(section);
+      }
+      if(others.length) {
+        const section = el('section', undefined, 'model-others');
+        section.setAttribute('aria-label', '其他模型');
+        section.appendChild(el('h3', '其他模型', 'model-others-head'));
+        others.forEach(item => section.appendChild(renderModel(item, false)));
+        list.appendChild(section);
+      }
+    }
+
+    function protocolName(item) {
+      return item.protocol === 'anthropic' ? 'Anthropic' : 'OpenAI 兼容';
+    }
+
+    function renderModel(item, isCurrent) {
+      const card = el('article', undefined, isCurrent ? 'model-card model-current-card' : 'model-card model-row');
       card.setAttribute('data-testid', 'model-card-' + item.id);
+      const body = el('div', undefined, 'model-card-body');
       const title = el('div', undefined, 'model-card-title');
-      title.appendChild(el('h2', item.name));
-      if(item.active)
-        title.appendChild(el('span', '当前使用', 'badge done'));
+      title.appendChild(el(isCurrent ? 'h2' : 'h4', item.name, 'model-name'));
+      if(item.active) {
+        const badge = el('span', undefined, 'model-tag model-tag-active');
+        badge.appendChild(el('i', undefined, 'model-dot'));
+        badge.appendChild(el('span', '当前使用'));
+        title.appendChild(badge);
+      }
+      if(String(item.prompt || '').includes('<|grounding|>'))
+        title.appendChild(el('span', '带坐标定位', 'model-tag model-tag-ground'));
       if(item.external)
-        title.appendChild(el('span', '外部服务', 'badge needs'));
-      card.appendChild(title);
-      card.appendChild(el('p', (item.protocol === 'anthropic' ? 'Anthropic' : 'OpenAI 兼容') + ' · ' + item.model));
-      card.appendChild(el('p', item.endpoint || '未配置调用地址', 'model-endpoint'));
-      card.appendChild(el('p', '密钥：' + (item.key_configured ? '已配置' : '未配置'), 'v2Muted'));
+        title.appendChild(el('span', '外部服务', 'model-tag model-tag-external'));
+      body.appendChild(title);
+      const key = item.key_configured ? '已配置' : '未配置', endpoint = item.endpoint || '未配置调用地址';
+      const meta = el('div', undefined, 'model-meta');
+      if(isCurrent)
+        ['协议 ' + protocolName(item), '模型 ' + item.model, '密钥 ' + key, endpoint].forEach(text => {
+          meta.appendChild(el('span', text));
+        });
+      else
+        meta.textContent = [protocolName(item), item.model, '密钥' + key, endpoint].join(' · ');
+      body.appendChild(meta);
+      const output = el('pre', '', 'model-result model-card-result');
+      output.setAttribute('role', 'status');
+      body.appendChild(output);
+      if(isCurrent) {
+        const mark = el('div', undefined, 'model-current-icon');
+        mark.appendChild(icon('ti-cpu'));
+        card.appendChild(mark);
+      }
+      card.appendChild(body);
       const actions = el('div', undefined, 'model-actions');
-      const edit = button('编辑', () => openForm(item));
-      edit.setAttribute('data-testid', 'model-edit-' + item.id);
-      actions.appendChild(edit);
-      const testButton = button('测试连接', () => test({id: item.id}, notice));
+      const runTest = () => test({id: item.id}, output);
+      const testButton = isCurrent ? button('测试连接', runTest) : iconButton('ti-plug-connected', '测试连接', runTest);
       testButton.setAttribute('data-testid', 'model-test-' + item.id);
       testButton.disabled = testing;
       testButtons.push(testButton);
+      const edit = isCurrent ? button('编辑', () => openForm(item)) : iconButton('ti-edit', '编辑', () => openForm(item));
+      edit.setAttribute('data-testid', 'model-edit-' + item.id);
+      if(!item.active) {
+        const activate = button('设为当前', async () => {
+          if(item.external) {
+            const hostName = new URL(item.base_url).host;
+            if(!window.confirm('当前模型地址为外部服务，材料图片会发送到 ' + hostName + '。确定使用？'))
+              return;
+          }
+          activate.disabled = true;
+          try {
+            await api.activateModel(item.id);
+            await changed();
+            await load();
+          }
+          catch(error) {
+            markError(error);
+          }
+          finally {
+            activate.disabled = !!item.active;
+          }
+        }, 'btn model-activate');
+        activate.setAttribute('data-testid', 'model-activate-' + item.id);
+        actions.appendChild(activate);
+      }
       actions.appendChild(testButton);
-      const activate = button('设为当前使用', async () => {
-        if(item.external) {
-          const hostName = new URL(item.base_url).host;
-          if(!window.confirm('当前模型地址为外部服务，材料图片会发送到 ' + hostName + '。确定使用？'))
-            return;
-        }
-        activate.disabled = true;
-        try {
-          await api.activateModel(item.id);
-          await changed();
-          await load();
-        }
-        catch(error) {
-          markError(error);
-        }
-        finally {
-          activate.disabled = !!item.active;
-        }
-      });
-      activate.disabled = !!item.active;
-      activate.setAttribute('data-testid', 'model-activate-' + item.id);
-      actions.appendChild(activate);
+      actions.appendChild(edit);
       if(item.id !== 0) {
-        const remove = button('删除', async () => {
+        const remove = iconButton('ti-trash', '删除', async () => {
           if(!window.confirm('确定删除模型「' + item.name + '」？'))
             return;
           remove.disabled = true;
@@ -185,14 +258,14 @@
           finally {
             remove.disabled = !!item.active;
           }
-        });
+        }, 'model-delete');
         remove.setAttribute('data-testid', 'model-delete-' + item.id);
         remove.disabled = !!item.active;
-        remove.title = item.active ? '当前使用中的模型不能删除，请先切换模型' : '删除此模型';
+        remove.title = item.active ? '当前使用中的模型不能删除，请先切换模型' : '删除';
         actions.appendChild(remove);
       }
       card.appendChild(actions);
-      list.appendChild(card);
+      return card;
     }
 
     function openForm(item) {

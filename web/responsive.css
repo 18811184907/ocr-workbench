@@ -1305,3 +1305,14 @@ html {
   .result-head { flex-wrap: wrap; }
   .result-tools { flex-wrap: wrap; max-width: 100%; }
 }
+
+/* ===== 历史记录页（T24）：新用到的图标，码位取自 vendor/tabler-icons 3.49.0 ===== */
+.ti-plus:before { content: "\eb0b"; }
+.ti-search:before { content: "\eb1c"; }
+/* 设置页（T25）用到的图标，码位取自 vendor/tabler-icons 3.49.0。 */
+.ti-activity:before { content: "\ed23"; }
+.ti-alert-triangle:before { content: "\ea06"; }
+.ti-cpu:before { content: "\ef8e"; }
+.ti-plug-connected:before { content: "\f00a"; }
+.ti-trash:before { content: "\eb41"; }
+.ti-users:before { content: "\ebf2"; }

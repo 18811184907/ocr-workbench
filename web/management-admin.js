@@ -29,29 +29,51 @@
           host.textContent = "";
         }
       };
+    // 左侧竖向导航（窄屏改为内容上方的横向滚动行），右侧为状态行和各分页。
+    var side = el("aside", undefined, "v2SettingsSide");
     var heading = el("div", undefined, "page-heading");
     heading.appendChild(el("h1", "设置"));
-    host.appendChild(heading);
+    side.appendChild(heading);
     var tabs = el("nav", undefined, "v2AdminTabs");
     tabs.setAttribute("aria-label", "管理功能");
-    host.appendChild(tabs);
+    side.appendChild(tabs);
+    host.appendChild(side);
     var status = el("p", "", "v2Status");
     status.setAttribute("role", "status");
     host.appendChild(status);
     var panes = {}, tabButtons = {};
-    [["models", "模型配置"], ["settings", "运行参数"], ["users", "账号管理"], ["audit", "审计日志"], ["stats", "运行状态"]].forEach(
+    [["models", "模型配置", "ti-cpu"], ["settings", "运行参数", "ti-adjustments-horizontal"],
+      ["users", "账号管理", "ti-users"], ["audit", "审计日志", "ti-file-text"], ["stats", "运行状态", "ti-activity"]].forEach(
       function(pair) {
-        tabButtons[pair[0]] = button(pair[1], function() {
+        var tab = button("", function() {
           select(pair[0]);
-        });
-        tabButtons[pair[0]].setAttribute("aria-pressed", "false");
-        tabButtons[pair[0]].setAttribute("data-testid", "admin-tab-" + pair[0]);
-        tabs.appendChild(tabButtons[pair[0]]);
+        }, "v2AdminTab");
+        var icon = el("i", undefined, "ti " + pair[2]);
+        icon.setAttribute("aria-hidden", "true");
+        tab.appendChild(icon);
+        tab.appendChild(el("span", pair[1]));
+        tab.setAttribute("aria-current", "false");
+        tab.setAttribute("data-testid", "admin-tab-" + pair[0]);
+        tabButtons[pair[0]] = tab;
+        tabs.appendChild(tab);
         panes[pair[0]] = el("section", undefined, "v2AdminPane");
         panes[pair[0]].hidden = true;
         panes[pair[0]].setAttribute("aria-label", pair[1]);
         host.appendChild(panes[pair[0]]);
       });
+
+    function paneHead(pane, title, description) {
+      var head = el("div", undefined, "v2PaneHead"), text = el("div", undefined, "v2PaneTitle");
+      text.appendChild(el("h2", title));
+      text.appendChild(el("p", description, "v2PaneDesc"));
+      head.appendChild(text);
+      pane.appendChild(head);
+      return head;
+    }
+    paneHead(panes.settings, "运行参数", "保存后立即生效，不需要重启服务。被环境变量锁定的项不可修改。");
+    paneHead(panes.users, "账号管理", "新建账号后系统生成一次性临时密码；重置密码会让该账号的其他会话退出登录。");
+    paneHead(panes.audit, "审计日志", "按经办人、动作、日期或材料查询操作记录，可导出 CSV。");
+    paneHead(panes.stats, "运行状态", "运行状态每 30 秒刷新一次。");
 
     var models = OCRManagementModels.mount(panes.models, options);
 
@@ -335,8 +357,16 @@
     settingsForm.noValidate = true;
     settingsForm.setAttribute('aria-label', '系统设置');
     panes.settings.appendChild(settingsForm);
-    var settingItems = [], controls = {}, errors = {}, resetKeys = [], settingsSerial = 0,
-      savingSettings = false;
+    var settingItems = [], controls = {}, errors = {}, rows = {}, resetKeys = [], settingsSerial = 0,
+      savingSettings = false, saveButton = null, discardButton = null, saveSummary = null;
+    var SETTING_GROUPS = [['model', '识别调用', '影响每次调用模型的方式'], ['image', '页图与文件', '上传时的转换与大小限制'],
+      ['quota', '用量限额', '按账号每日计算'], ['account', '账号与安全', '']];
+    var SOURCES = {
+      ui: '来源：界面保存',
+      file: '来源：配置文件',
+      default: '来源：默认值',
+      env: '来源：环境变量（只读）'
+    };
 
     function rawSettings() {
       var raw = {};
@@ -366,11 +396,35 @@
         '设置有未保存的修改，离开将放弃这些修改。是否继续？');
     }
 
+    // 按当前输入刷新每行「已修改」标记和底部保存栏。
+    function refreshSettings() {
+      if(!saveSummary)
+        return;
+      var changed = options.core.changedSettings(settingItems, rawSettings(), resetKeys);
+      settingItems.forEach(function(item) {
+        var row = rows[item.key], on = changed.indexOf(item.key) >= 0;
+        if(!row)
+          return;
+        row.node.setAttribute('data-changed', String(on));
+        row.tag.hidden = !on;
+      });
+      saveSummary.textContent = changed.length ? '已修改 ' + changed.length + ' 项：' + changed.map(function(key) {
+        var item = settingItems.find(function(i) {
+          return i.key === key;
+        });
+        return item.label || settingLabel(key);
+      }).join('、') : '没有未保存的修改';
+      saveButton.disabled = savingSettings || !changed.length;
+      discardButton.disabled = savingSettings || !changed.length;
+    }
+
     function markError(error) {
       var key = error.key || (error.details || {}).key || (error.data && error.data
         .error && error.data.error.details || {}).key;
       if(controls[key]) {
         controls[key].setAttribute('aria-invalid', 'true');
+        if(rows[key])
+          rows[key].node.setAttribute('data-invalid', 'true');
         controls[key].focus();
         if(errors[key])
           errors[key].textContent = error.message;
@@ -385,95 +439,114 @@
       settingItems = ((response.settings || response).items || []).filter(function(item) {
         return !['api_url', 'api_key', 'model', 'prompt', 'max_tokens'].includes(item.key);
       });
-      controls = {};
-      errors = {};
-      resetKeys = [];
-      settingsForm.textContent = '';
-      [['model', '识别调用'], ['image', '页图'], ['quota', '配额'], ['account', '账号与保留']].forEach(
-        function(pair) {
-          var group = el('fieldset', undefined, 'v2SettingsGroup');
-          group.appendChild(el('legend', pair[1]));
-          settingsForm.appendChild(group);
-          settingItems.filter(function(item) {
-            return item.group === pair[0];
-          }).forEach(function(item) {
-            var row = el('div', undefined, 'v2SettingRow'), label = el('label',
-              undefined, 'v2Field');
-            label.appendChild(el('span', item.label || settingLabel(item.key)));
-            row.appendChild(label);
-            var bool = item.type === 'boolean' || item.type === 'bool' || typeof item
-              .value === 'boolean', control = el(item.key === 'prompt' ? 'textarea' :
-                'input');
-            control.name = item.key;
-            control.setAttribute('data-testid', 'setting-' + item.key);
-            if(item.key !== 'prompt')
-              control.type = bool ? 'checkbox' : item.key === 'api_key' ? 'password' :
-                typeof item.value === 'number' ? 'number' : 'text';
-            if(bool)
-              control.checked = item.value;
-            else
-              control.value = item.key === 'api_key' ? '' : String(displayValue(
-                item) == null ? '' : displayValue(item));
-            if(item.key === 'api_key') {
-              control.placeholder = item.configured ? '已配置' : '未配置';
-              control.autocomplete = 'new-password';
-            }
-            control.disabled = !item.editable || item.source === 'env';
-            label.appendChild(control);
-            controls[item.key] = control;
-            var hint = '';
-            if(item.key === 'api_key')
-              hint = item.configured ? '已配置' : '未配置';
-            else if(item.type === 'string' || typeof item.value === 'string')
-              hint = item.max != null ? '最长 ' + item.max + ' 字' : '';
-            else {
-              var unit = isBytes(item) ? 'MB' : item.unit || '', range = [];
-              if(item.min != null)
-                range.push('最小 ' + (isBytes(item) ? item.min / 1048576 : item.min));
-              if(item.max != null)
-                range.push('最大 ' + (isBytes(item) ? item.max / 1048576 : item.max));
-              hint = [unit, range.join('，')].filter(Boolean).join(' · ');
-            }
-            row.appendChild(el('span', hint, 'v2Muted'));
-            var source = el('span', ({
-              ui: '来源：界面保存',
-              file: '来源：配置文件',
-              default: '来源：默认值',
-              env: '来源：环境变量（只读）'
-            })[item.source] || '来源：默认值', 'v2SettingSource');
-            source.setAttribute('data-testid', 'source-' + item.key);
-            row.appendChild(source);
-            if(control.disabled)
-              row.appendChild(el('span', '由环境变量锁定或管理员策略限制，不能在界面修改。', 'v2Muted'));
-            var reset = button(item.key === 'api_key' ? '清除密钥' : '恢复默认', function() {
-              if(resetKeys.indexOf(item.key) < 0)
-                resetKeys.push(item.key);
-              control.disabled = true;
-              control.value = item.key === 'api_key' ? '' : String(isBytes(item) ?
-                item.default / 1048576 : item.default);
-              if(bool)
-                control.checked = item.default;
-              reset.textContent = '待保存恢复';
-              reset.title = '保存后回落到配置文件或默认值';
-            });
-            reset.disabled = control.disabled;
-            row.appendChild(reset);
-            var issue = el('p', '', 'setting-error');
-            issue.setAttribute('role', 'alert');
-            row.appendChild(issue);
-            errors[item.key] = issue;
-            control.addEventListener('input', function() {
-              control.setAttribute('aria-invalid', 'false');
-              issue.textContent = '';
-            });
-            group.appendChild(row);
-          });
-        });
-      var actions = el('div', undefined, 'v2SettingsActions'), save = el('button', '保存设置',
-        'btn primary');
-      save.type = 'submit';
-      save.setAttribute('data-testid', 'settings-save');
-      actions.appendChild(save);
+      renderSettings();
+    }
+
+    function settingRow(item) {
+      var bool = item.type === 'boolean' || item.type === 'bool' || typeof item.value === 'boolean',
+        locked = !item.editable || item.source === 'env';
+      var row = el('div', undefined, 'v2SettingRow'), info = el('div', undefined, 'v2SettingInfo'),
+        name = el('div', undefined, 'v2SettingName'), control = el('input');
+      var label = el('label', item.label || settingLabel(item.key));
+      control.id = 'setting-field-' + item.key;
+      label.htmlFor = control.id;
+      name.appendChild(label);
+      var tag = el('span', '已修改', 'v2Tag v2TagChanged');
+      tag.hidden = true;
+      name.appendChild(tag);
+      if(locked)
+        name.appendChild(el('span', item.source === 'env' ? '环境变量锁定' : '不可修改', 'v2Tag v2TagLocked'));
+      info.appendChild(name);
+      // 校验错误显示在灰字位置，有错误时由样式隐藏范围提示。
+      var issue = el('p', '', 'setting-error');
+      issue.setAttribute('role', 'alert');
+      info.appendChild(issue);
+      var hint = el('span', undefined, 'v2SettingHint'), range = options.core.settingRangeText(item);
+      if(item.key === 'api_key')
+        range = item.configured ? '已配置' : '未配置';
+      if(range)
+        hint.appendChild(el('span', range));
+      var source = el('span', SOURCES[item.source] || SOURCES.default, 'v2SettingSource');
+      source.setAttribute('data-testid', 'source-' + item.key);
+      hint.appendChild(source);
+      info.appendChild(hint);
+      row.appendChild(info);
+      control.name = item.key;
+      control.setAttribute('data-testid', 'setting-' + item.key);
+      if(bool) {
+        control.type = 'checkbox';
+        control.className = 'v2Switch';
+        control.setAttribute('role', 'switch');
+        control.checked = !!item.value;
+        control.setAttribute('aria-checked', String(!!item.value));
+        row.appendChild(control);
+      }
+      else {
+        control.type = item.key === 'api_key' ? 'password' : typeof item.value === 'number' ? 'number' : 'text';
+        control.value = item.key === 'api_key' ? '' : String(displayValue(item) == null ? '' : displayValue(item));
+        if(item.key === 'api_key') {
+          control.placeholder = item.configured ? '已配置' : '未配置';
+          control.autocomplete = 'new-password';
+        }
+        var box = el('div', undefined, 'v2InputBox'), unit = options.core.settingUnit(item);
+        box.appendChild(control);
+        if(unit)
+          box.appendChild(el('span', unit, 'v2InputUnit'));
+        row.appendChild(box);
+      }
+      control.disabled = locked;
+      row.setAttribute('data-locked', String(locked));
+      if(locked)
+        control.title = SOURCES[item.source] || '由管理员策略限制，不能在界面修改';
+      var resetLabel = item.key === 'api_key' ? '清除密钥' : '恢复默认';
+      var reset = button('', function() {
+        if(resetKeys.indexOf(item.key) < 0)
+          resetKeys.push(item.key);
+        control.disabled = true;
+        if(bool) {
+          control.checked = !!item.default;
+          control.setAttribute('aria-checked', String(!!item.default));
+        }
+        else
+          control.value = item.key === 'api_key' || item.default == null ? '' : String(isBytes(item) ?
+            item.default / 1048576 : item.default);
+        control.setAttribute('aria-invalid', 'false');
+        row.setAttribute('data-invalid', 'false');
+        issue.textContent = '';
+        reset.disabled = true;
+        reset.title = '保存后回落到配置文件或默认值';
+        refreshSettings();
+      }, 'btn v2IconBtn');
+      var resetIcon = el('i', undefined, 'ti ti-restore');
+      resetIcon.setAttribute('aria-hidden', 'true');
+      reset.appendChild(resetIcon);
+      reset.setAttribute('aria-label', resetLabel);
+      reset.title = resetLabel;
+      reset.disabled = locked;
+      row.appendChild(reset);
+
+      function edited() {
+        control.setAttribute('aria-invalid', 'false');
+        row.setAttribute('data-invalid', 'false');
+        issue.textContent = '';
+        if(bool)
+          control.setAttribute('aria-checked', String(control.checked));
+        if(!savingSettings)
+          status.textContent = '';
+        refreshSettings();
+      }
+      control.addEventListener('input', edited);
+      control.addEventListener('change', edited);
+      controls[item.key] = control;
+      errors[item.key] = issue;
+      rows[item.key] = {
+        node: row,
+        tag: tag
+      };
+      return row;
+    }
+
+    function modelTestButton() {
       var test = button('测试连接', async function() {
         test.disabled = true;
         try {
@@ -506,25 +579,63 @@
         finally {
           test.disabled = false;
         }
-      });
+      }, 'btn v2GroupAction');
       test.setAttribute('data-testid', 'settings-test-model');
-      actions.appendChild(test);
-      settingsForm.appendChild(actions);
-      status.textContent = '设置已载入';
+      return test;
+    }
+
+    function renderSettings() {
+      controls = {};
+      errors = {};
+      rows = {};
+      resetKeys = [];
+      settingsForm.textContent = '';
+      SETTING_GROUPS.forEach(function(pair) {
+        var groupItems = settingItems.filter(function(item) {
+          return item.group === pair[0];
+        });
+        if(!groupItems.length)
+          return;
+        var group = el('section', undefined, 'v2SettingsGroup'), head = el('div', undefined, 'v2GroupHead');
+        group.setAttribute('aria-label', pair[1]);
+        head.appendChild(el('h3', pair[1]));
+        if(pair[2])
+          head.appendChild(el('span', pair[2], 'v2GroupNote'));
+        if(pair[0] === 'model')
+          head.appendChild(modelTestButton());
+        group.appendChild(head);
+        groupItems.forEach(function(item) {
+          group.appendChild(settingRow(item));
+        });
+        settingsForm.appendChild(group);
+      });
+      var bar = el('div', undefined, 'v2SaveBar');
+      saveSummary = el('span', '', 'v2SaveSummary');
+      saveSummary.setAttribute('data-testid', 'settings-dirty-summary');
+      saveSummary.setAttribute('aria-live', 'polite');
+      bar.appendChild(saveSummary);
+      discardButton = button('放弃修改', function() {
+        renderSettings();
+        status.textContent = '';
+      });
+      discardButton.setAttribute('data-testid', 'settings-discard');
+      bar.appendChild(discardButton);
+      saveButton = el('button', '保存设置', 'btn primary');
+      saveButton.type = 'submit';
+      saveButton.setAttribute('data-testid', 'settings-save');
+      bar.appendChild(saveButton);
+      settingsForm.appendChild(bar);
+      refreshSettings();
     }
     settingsForm.addEventListener('submit', async function(event) {
       event.preventDefault();
       if(savingSettings)
         return;
-      var save;
+      var saved = false;
       try {
         var payload = options.core.validateSettings(settingItems, rawSettings(), resetKeys);
-        save = settingsForm.elements ? Array.prototype.find.call(settingsForm.elements,
-          function(c) {
-            return c.type === 'submit';
-          }) : null;
-        if(save)
-          save.disabled = true;
+        if(saveButton)
+          saveButton.disabled = true;
         savingSettings = true;
         await api.updateSettings(payload);
         await loadSettings();
@@ -533,14 +644,16 @@
           options.onSettings(me.settings);
         }
         status.textContent = '已保存，立即生效';
+        saved = true;
       }
       catch(e) {
         markError(e);
       }
       finally {
         savingSettings = false;
-        if(save)
-          save.disabled = false;
+        refreshSettings();
+        if(saved && saveSummary)
+          saveSummary.textContent = '已保存，立即生效';
       }
     });
 
@@ -554,7 +667,6 @@
       window.addEventListener('beforeunload', beforeUnload);
     var statsGrid = el("div", undefined, "v2StatsGrid");
     panes.stats.appendChild(statsGrid);
-    panes.stats.appendChild(el("p", "运行状态每 30 秒刷新一次", "v2Muted"));
 
     function bytes(n) {
       n = Number(n || 0);
@@ -611,7 +723,7 @@
       stopStats();
       Object.keys(panes).forEach(function(key) {
         panes[key].hidden = key !== name;
-        tabButtons[key].setAttribute("aria-pressed", String(key === name));
+        tabButtons[key].setAttribute("aria-current", key === name ? "page" : "false");
       });
       if(!active)
         return;

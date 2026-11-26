@@ -2,10 +2,50 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {start,wait}=require('./e2e-proto-driver.cjs');
 const preset='#history [name="date_preset"]',toggle='[data-testid="history-filter-toggle"]';
+const ready=async b=>/查询完成/.test(await b.text('#history .v2Status'));
+// 与 core.historyRecognition 独立实现同一规则，用接口数据核对界面标签。
+function expectedTag(d){
+  if(d.recognition==='done')return '识别完成';
+  if(d.recognition==='running')return '识别中'+(d.page_count?' '+Math.min(d.pages_done||0,d.page_count)+'/'+d.page_count:'');
+  if(d.recognition==='waiting')return '待识别';
+  return d.pages_failed?d.pages_failed+' 页失败':'需处理';
+}
+function historyRows(b,selector){
+  return b.evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(selector)}),r=>({
+    id:Number((r.querySelector('[data-testid^="history-open-"]')||r).dataset.testid.replace(/^history-(open|card)-/,'')),
+    review:r.querySelector('.hxReviewText').textContent,tag:r.querySelector('.hxTag').textContent}))`);
+}
+async function segment(b,value){
+  await b.click('[data-testid="history-review-'+value+'"]');
+  await wait(()=>ready(b),'segment '+value);
+  assert.equal(await b.evaluate(`document.querySelector('[data-testid="history-review-${value}"]').getAttribute('aria-pressed')`),'true');
+}
+async function reviewSegments(b){
+  const q=await b.evaluate(`document.querySelector('#history [name="q"]').value`);
+  await b.fill('#history [name="q"]','');
+  try{
+    for(const [value,text] of [['reviewed','已核对'],['pending','待核对']]){
+      await segment(b,value);
+      const rows=await historyRows(b,'#history .hxTable tbody tr'),list=await b.request('/documents?page=1&page_size=50&review_status='+value);
+      assert.ok(rows.length>0,'history rows for '+value);
+      assert.equal(rows.length,list.items.length,'row count matches API '+value);
+      for(const row of rows){
+        const doc=list.items.find(d=>d.id===row.id);
+        assert.ok(doc,'row from API '+row.id);assert.equal(row.review,text,'review text '+value);
+        assert.equal(row.tag,expectedTag(doc),'recognition tag '+row.id);
+      }
+    }
+  }finally{
+    await b.fill('#history [name="q"]',q);
+    await segment(b,'reviewed');
+  }
+}
 async function desktopHistory(b,p){
   await p.route('history');
-  await wait(async()=>/查询完成/.test(await b.text('#history .v2Status')),'history ready');
+  await wait(()=>ready(b),'history ready');
   assert.equal(await b.visible(toggle),false,'desktop toggle hidden');
+  assert.equal(await b.visible('#history .hxList'),false,'desktop card list hidden');
+  await reviewSegments(b);
   await b.evaluate(`window.historyRequests=[];window.historyFetch=window.fetch;
     window.fetch=function(url,options){if(String(url).includes('/documents?'))window.historyRequests.push(String(url));
       return window.historyFetch.call(this,url,options)};`);
@@ -26,8 +66,12 @@ async function desktopHistory(b,p){
     await b.fill(preset,'all');
   }
 }
-async function mobileHistory(b,width){
-  const filter='#history .v2Filters';
+async function mobileHistory(b,width,p){
+  const filter='#history .hxFilters';
+  assert.equal(await b.visible('#history .hxTable'),false,'mobile table hidden '+width);
+  assert.equal(await b.visible('[data-testid="history-review-all"]'),true,'segment visible while collapsed');
+  assert.ok(await b.evaluate(`Array.from(document.querySelectorAll('#history .hxSegBtn,#history .hxToggle,#history .hxItem,#history [name="q"]'))
+    .every(e=>e.getBoundingClientRect().height>=44)`),'mobile 44px touch targets '+width);
   assert.equal(await b.visible('#history [name="category"]'),false,'filters initially collapsed');
   assert.equal(await b.visible(toggle),true);
   assert.equal(await b.evaluate(`getComputedStyle(document.querySelector('#history [name="q"]')).fontSize`),'14px');
@@ -53,7 +97,17 @@ async function mobileHistory(b,width){
   await b.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r'});
   await b.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
   await wait(()=>b.evaluate('window.historySubmitted'),'Enter submits collapsed search');
-  await wait(async()=>/查询完成/.test(await b.text('#history .v2Status')),'collapsed search submission');
+  await wait(()=>ready(b),'collapsed search submission');
+  if(p&&width===390)await openCard(b,p);
+}
+async function openCard(b,p){
+  await b.fill('#history [name="q"]','');await segment(b,'all');
+  const cards=await historyRows(b,'#history .hxList .hxItem');
+  assert.ok(cards.length>0,'mobile cards rendered');
+  await b.click('[data-testid="history-card-'+cards[0].id+'"]');
+  await wait(()=>b.visible('#workspace'),'mobile card opens material');
+  await p.route('history');await wait(()=>ready(b),'back to history');
+  await segment(b,'reviewed');
 }
 async function screenshot(b,name){
   const shot=await b.send('Page.captureScreenshot',{format:'png'});
@@ -63,10 +117,19 @@ async function main(){
   const session=await start(),{browser:b,page:p}=session;
   try{
     await p.login('protoadmin','AdminTemp1234','AdminFinal1234');
+    // 造两份材料：一份已核对、一份待核对，供分段按钮与卡片断言使用。
+    for(const name of ['history-reviewed.png','history-pending.png']){
+      const file=path.join(session.temp,name);fs.copyFileSync(path.join(__dirname,'fixtures','sample.png'),file);
+      await p.importFile(file);await p.finished(name);
+      if(name==='history-reviewed.png'){
+        await wait(async()=>/完成/.test(await b.text('#doc-status')),'recognized '+name);
+        await b.click('#confirm-review');await wait(async()=>(await p.detail(name)).review_status==='reviewed','reviewed '+name);
+      }
+    }
     await desktopHistory(b,p);
     for(const [width,height] of [[390,844],[360,740]]){
       await b.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:2,mobile:true});
-      await mobileHistory(b,width);
+      await mobileHistory(b,width,p);
       assert.ok(await b.evaluate('document.documentElement.scrollWidth<=innerWidth'),'history overflow '+width);
     }
     await b.send('Emulation.setDeviceMetricsOverride',{width:1536,height:900,deviceScaleFactor:1,mobile:false});

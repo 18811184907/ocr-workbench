@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 class Element{
- constructor(tag){this.tagName=tag;this.children=[];this.attrs={};this.handlers={};this.value='';this.classList={add(){}};this._text='';}
+ constructor(tag){this.tagName=tag;this.children=[];this.attrs={};this.handlers={};this.value='';this.classList={add(){}};this.style={};this._text='';}
  appendChild(x){x.parent=this;this.children.push(x);return x;}
  setAttribute(k,v){this.attrs[k]=v;}
  querySelector(selector){const match=selector.match(/^\[aria-label="([^"]+)"\]$/);return match ? flat(this).find(n=>n.attrs['aria-label']===match[1]) : null;}
@@ -199,7 +199,12 @@ test('history custom dates allow either endpoint, clear on preset change and cou
  }
  field('q').value='名称';field('category').value='合同';form.handlers.input();
  assert.equal(toggle.textContent,'筛选 · 2');
- field('review_status').value='';form.handlers.change();assert.equal(toggle.textContent,'筛选 · 3');
+ // 核对状态是常显的分段按钮，不计入「筛选」角标；点按即查询并切换选中态。
+ field('review_status').value='';form.handlers.change();assert.equal(toggle.textContent,'筛选 · 2');
+ const calls=h.calls.length;findTest(h.nodes.history,'history-review-pending').click();await settle();
+ assert.equal(h.calls.length,calls+1);assert.equal(h.calls[h.calls.length-1].review_status,'pending');
+ assert.equal(findTest(h.nodes.history,'history-review-pending').attrs['aria-pressed'],'true');
+ assert.equal(findTest(h.nodes.history,'history-review-reviewed').attrs['aria-pressed'],'false');
  field('date_preset').value='all';form.handlers.change();
  assert.equal(field('from').value,'');assert.equal(field('to').value,'');
  assert.equal(field('from').parent.parent.hidden,true);
@@ -215,7 +220,7 @@ test('history cells expose labels for both operator and administrator mobile car
  for(const role of ['operator','admin']){
   const h=harness(role);await h.management.showHistory();
   const cells=flat(h.nodes.history).find(n=>n.tagName==='tbody').children[0].children;
-  const labels=['材料名称',...(role==='admin'?['经办人']:[]),'类别','页数','识别状态','核对状态','时间','操作'];
+  const labels=['材料',...(role==='admin'?['经办人']:[]),'页数','识别','核对','上传时间','操作'];
   assert.deepEqual(cells.map(n=>n.attrs['data-label']),labels);
   h.management.hide();
  }
@@ -258,7 +263,7 @@ test('save passes validated payload, reset and model test remain separate operat
  h.core.validateSettings=(items,raw,reset)=>{changed={values:{timeout_seconds:Number(raw.timeout_seconds)},reset:reset.slice()};return changed;};
  h.management.showSettings();await settle();findTest(h.nodes.settings,'admin-tab-settings').click();await settle();let nodes=flat(h.nodes.settings);nodes.find(n=>n.name==='timeout_seconds').value='240';
  await nodes.find(n=>n.attrs['data-testid']==='settings-test-model').click();assert.deepEqual(tested,[{values:{timeout_seconds:240}}]);assert.equal(saved.length,0);
- nodes.find(n=>n.tagName==='button'&&n.textContent==='恢复默认').click();
+ nodes.find(n=>n.tagName==='button'&&n.attrs['aria-label']==='恢复默认').click();
  await nodes.find(n=>n.attrs['aria-label']==='系统设置').handlers.submit({preventDefault(){}});assert.deepEqual(saved[0].reset,['timeout_seconds']);h.management.hide();
 });
 test('user temporary password disappears on close and on hide',async()=>{
@@ -283,10 +288,70 @@ test('model connection validates only model values and resets with real core',as
  const tested=[];
  const h=harness('admin',{getSettings:async()=>({settings:{items:[{key:'timeout_seconds',label:'请求超时',group:'model',type:'int',value:180,default:180,min:10,max:1800,editable:true,source:'ui'},{key:'max_pages',label:'页数上限',group:'image',type:'int',value:30,default:30,min:1,max:1000,editable:true,source:'ui'}]}}),testModel:async p=>{tested.push(p);return {result:{passed:true,latency_ms:1}};}});
  h.management.showSettings();await settle();findTest(h.nodes.settings,'admin-tab-settings').click();await settle();const nodes=flat(h.nodes.settings);nodes.find(n=>n.name==='timeout_seconds').value='240';
- const image=nodes.find(n=>n.name==='max_pages');flat(image.parent.parent).find(n=>n.tagName==='button'&&n.textContent==='恢复默认').click();
+ const image=nodes.find(n=>n.name==='max_pages');flat(image.parent.parent).find(n=>n.tagName==='button'&&n.attrs['aria-label']==='恢复默认').click();
  await nodes.find(n=>n.attrs['data-testid']==='settings-test-model').click();assert.deepEqual(tested,[{values:{timeout_seconds:240}}]);h.management.destroy();assert.ok(h.removed.includes('beforeunload'));
 });
 test('admin history converts user selector into a positive integer for real core',async()=>{
  const h=harness('admin');await h.management.showHistory();const selector=flat(h.nodes.history).find(n=>n.name==='user_id');selector.value='7';
  flat(h.nodes.history).find(n=>n.attrs['aria-label']==='历史查询条件').handlers.submit({preventDefault(){}});await settle();assert.equal(h.calls[1].user_id,7);h.management.hide();
+});
+test('history renders status tags, mobile cards open material and reset clears every filter',async()=>{
+ const items=[{id:5,name:'报表.pdf',category:'',page_count:12,pages_done:8,recognition:'running',review_status:'pending',created_at:'2026-11-24T19:45:00'},
+  {id:6,name:'合同.pdf',category:'合同',page_count:9,pages_done:7,pages_failed:2,recognition:'needs',review_status:'pending'}];
+ const h=harness('admin',{listDocuments:async q=>{h.calls.push(q);return {items,total:2};}});
+ await h.management.showHistory();await settle();
+ const text=h.nodes.history.textContent;
+ for(const part of ['识别中 8/12','2 页失败','未分类','PDF','共 2 份，第 1 / 1 页','没有符合条件的材料'])assert.ok(text.includes(part),part);
+ assert.equal(flat(h.nodes.history).find(n=>n.className==='hxEmpty').hidden,true);
+ assert.equal(flat(h.nodes.history).find(n=>n.className==='hxFill').style.width,'67%');
+ findTest(h.nodes.history,'history-card-6').click();await settle();assert.deepEqual(h.opened,[6]);
+ const nodes=flat(h.nodes.history),field=name=>nodes.find(n=>n.name===name);
+ field('q').value='合同';field('category').value='合同';field('recognition').value='needs';field('user_id').value='7';
+ field('date_preset').value='custom';field('from').value='2026-11-01';
+ findTest(h.nodes.history,'history-reset').click();await settle();
+ const query=h.calls[h.calls.length-1];
+ for(const key of ['q','category','recognition','user_id','from','to','review_status'])assert.equal(query[key],undefined,key);
+ assert.equal(field('date_preset').value,'all');assert.equal(field('from').value,'');
+ assert.equal(findTest(h.nodes.history,'history-filter-toggle').textContent,'筛选');
+ assert.equal(findTest(h.nodes.history,'history-review-all').attrs['aria-pressed'],'true');
+ h.management.hide();
+});
+test('运行参数行内标记、开关与底部保存栏',async()=>{
+ const items=[
+  {key:'timeout_seconds',label:'模型超时',group:'model',type:'integer',value:180,default:180,min:10,max:1800,unit:'秒',editable:true,source:'default'},
+  {key:'max_file_bytes',label:'文件大小上限',group:'image',type:'integer',value:200*1048576,default:200*1048576,min:1048576,max:500*1048576,unit:'字节',editable:false,source:'env'},
+  {key:'password_require_mix',label:'密码同时包含字母与数字',group:'account',type:'boolean',value:true,default:true,editable:true,source:'ui'}
+ ];
+ const h=harness('admin',{getSettings:async()=>({settings:{items}})});
+ h.management.showSettings();await settle();findTest(h.nodes.settings,'admin-tab-settings').click();await settle();
+ assert.equal(findTest(h.nodes.settings,'admin-tab-settings').attrs['aria-current'],'page');
+ assert.equal(findTest(h.nodes.settings,'admin-tab-models').attrs['aria-current'],'false');
+ const text=h.nodes.settings.textContent;
+ for(const part of ['运行参数','保存后立即生效','10–1800，默认 180','1–500，默认 200','MB','环境变量锁定','来源：默认值'])assert.ok(text.includes(part),part);
+ const summary=findTest(h.nodes.settings,'settings-dirty-summary'),save=findTest(h.nodes.settings,'settings-save');
+ assert.equal(summary.textContent,'没有未保存的修改');assert.equal(save.disabled,true);
+ const timeout=findTest(h.nodes.settings,'setting-timeout_seconds');timeout.value='240';timeout.handlers.input();
+ assert.equal(summary.textContent,'已修改 1 项：模型超时');assert.equal(save.disabled,false);
+ assert.equal(timeout.parent.parent.attrs['data-changed'],'true');
+ const mix=findTest(h.nodes.settings,'setting-password_require_mix');
+ assert.equal(mix.attrs.role,'switch');assert.equal(mix.attrs['aria-checked'],'true');
+ mix.checked=false;mix.handlers.change();assert.equal(mix.attrs['aria-checked'],'false');
+ assert.equal(summary.textContent,'已修改 2 项：模型超时、密码同时包含字母与数字');
+ assert.equal(findTest(h.nodes.settings,'setting-max_file_bytes').disabled,true);
+ findTest(h.nodes.settings,'settings-discard').click();
+ assert.equal(findTest(h.nodes.settings,'setting-timeout_seconds').value,'180');
+ assert.equal(findTest(h.nodes.settings,'setting-password_require_mix').checked,true);
+ assert.equal(findTest(h.nodes.settings,'settings-dirty-summary').textContent,'没有未保存的修改');
+ h.management.hide();
+});
+test('模型配置：当前模型在突出卡片，其余在清单，带坐标定位标签',async()=>{
+ const active={...profile,id:2,name:'当前模型',active:true,prompt:'<|grounding|>OCR'};
+ const h=modelHarness(profile,{listModels:async()=>({items:[active,profile],active_id:2})});await h.models.load();
+ const current=flat(h.host).find(n=>n.attrs['aria-label']==='当前使用'),others=flat(h.host).find(n=>n.attrs['aria-label']==='其他模型');
+ assert.ok(findTest(current,'model-card-2'));assert.equal(findTest(current,'model-card-1'),undefined);
+ assert.ok(findTest(others,'model-card-1'));assert.equal(findTest(current,'model-activate-2'),undefined);
+ assert.match(current.textContent,/当前使用.*带坐标定位/);assert.match(current.textContent,/密钥 已配置/);
+ assert.equal(findTest(others,'model-delete-1').attrs['aria-label'],'删除');
+ assert.equal(findTest(others,'model-edit-1').title,'编辑');
+ const hint=flat(h.host).find(n=>n.className==='model-mock-hint');assert.equal(hint.hidden,false);assert.equal(hint.attrs.role,'status');
 });
