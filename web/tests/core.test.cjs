@@ -230,3 +230,17 @@ test('pending illustration follows page status and hides once text exists',()=>{
  a.equal(c.pendingIllustration({status:'done',text:''}),null);
  a.equal(c.pendingIllustration(null),null);
 });
+
+test('page footer state label hides done pages and keeps status tones',()=>{
+ a.equal(c.pageStateLabel({status:'done'}),null);
+ a.equal(c.pageStateLabel(null),null);
+ a.deepEqual(c.pageStateLabel({status:'failed'}),{text:'识别失败',tone:'warn'});
+ a.deepEqual(c.pageStateLabel({status:'empty'}),{text:'空结果',tone:'warn'});
+ a.deepEqual(c.pageStateLabel({status:'truncated'}),{text:'可能截断',tone:'warn'});
+ a.deepEqual(c.pageStateLabel({status:'cancelled'}),{text:'已取消',tone:'warn'});
+ a.deepEqual(c.pageStateLabel({status:'recognizing'}),{text:'识别中',tone:'run'});
+ a.deepEqual(c.pageStateLabel({status:'waiting'}),{text:'待识别',tone:'idle'});
+ a.deepEqual(c.pageStateLabel({status:'queued'}),{text:'排队中',tone:'idle'});
+ a.deepEqual(c.pageStateLabel({status:'truncated'},true),{text:'分段重识别中',tone:'run'});
+ a.deepEqual(c.pageStateLabel({status:'done'},true),{text:'分段重识别中',tone:'run'});
+});

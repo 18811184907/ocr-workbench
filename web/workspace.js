@@ -541,6 +541,9 @@
         const frame = el('div', undefined, 'source-image-frame');
         frame.dataset.pageNo = String(page.page_no);
         frame.setAttribute('aria-label', '原件第 ' + page.page_no + ' 页');
+        frame.pageFoot = el('div', '第 ' + page.page_no + ' 页', 'source-page-foot');
+        frame.pageState = el('span', undefined, 'source-page-state');
+        frame.pageFoot.append(frame.pageState);
         sourceFrames.push(frame);
         stage.append(frame);
         if(current.sample) {
@@ -590,7 +593,7 @@
             }
             frame.sourceImage = null;
             frame.textContent = '';
-            frame.append(el('p', '原件暂时无法显示，请刷新材料后重试', 'muted source-placeholder'));
+            frame.append(el('p', '原件暂时无法显示，请刷新材料后重试', 'muted source-placeholder'), frame.pageFoot);
             reserveSourceSpace();
           };
           image.onclick = ui.guard(async event => {
@@ -607,6 +610,7 @@
         }
         else
           frame.append(el('p', '页图尚未上传，请等待上传完成或重传失败页', 'muted source-placeholder'));
+        frame.append(frame.pageFoot);
         if(sourceObserver)
           sourceObserver.observe(frame);
       });
@@ -617,6 +621,17 @@
       }
       updateZoom(false);
       scrollSource(pageIndex, 'auto');
+    }
+
+    // 页脚状态：识别完成不显示；随每次 render 刷新，不额外轮询。
+    function renderPageStates() {
+      sourceFrames.forEach((frame, index) => {
+        const page = current.pages[index], label = page && core.pageStateLabel(page,
+          splitPending.has(splitKey(current, page)));
+        frame.pageState.hidden = !label;
+        frame.pageState.textContent = label ? pageStatus(current, page) : '';
+        frame.pageState.className = 'source-page-state' + (label ? ' is-' + label.tone : '');
+      });
     }
 
     function updateZoom(keepPage) {
@@ -797,16 +812,9 @@
       renderList();
       if(!current)
         return;
-      $('page-thumbs').textContent = '';
-      current.pages.forEach((page, i) => {
-        const b = button(String(i + 1), ui.guard(() => switchPage(i)), 'thumb' + (
-          i === pageIndex ? ' active' : ''));
-        b.setAttribute('aria-label', '查看第' + (i + 1) + '页');
-        b.append(el('small', pageStatus(current, page)));
-        $('page-thumbs').append(b);
-      });
       renderMeta();
       renderSource();
+      renderPageStates();
       renderText();
       autoSplit(current);
     }
@@ -824,9 +832,6 @@
       renderText();
       for(const id of ['parsed-text', 'text-editor', 'original-text', 'json-text'])
         $(id).scrollTop = 0;
-      Array.from($('page-thumbs').children).forEach((thumb, i) => {
-        thumb.classList.toggle('active', i === pageIndex);
-      });
       if(!fromScroll) {
         navigationTarget = index;
         clearTimeout(navigationTimer);

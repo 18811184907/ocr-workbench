@@ -152,6 +152,8 @@ function workspaceHarness(page, data, exactOnly) {
     user:()=>({id:1,role:'operator'}),route:async()=>work.show()});
   return {work,nodes,counts};
 }
+// 页框还含页脚（T28），只按类名统计高亮框。
+const highlights=frame=>frame.children.filter(x=>/source-highlight/.test(x.className));
 require('node:test')('ordinary page never samples pixels or locates',async()=>{
   const h=workspaceHarness({page_no:1,status:'done',image_url:'/api/pages/1/image',text:'a\n\nb'},columns);
   await h.work.open(1);
@@ -159,7 +161,7 @@ require('node:test')('ordinary page never samples pixels or locates',async()=>{
   frame.children[0].onclick?.({clientX:150,clientY:20});
   const card=h.nodes['parsed-text'].children[0];
   card.onclick?.({target:{closest:()=>null}});
-  assert.equal(frame.children.length,1);
+  assert.equal(highlights(frame).length,0);
   assert.ok(!card.className.includes('source-locatable'));
   assert.deepEqual(h.counts,{ink:0,layout:0,fallback:0});
 });
@@ -169,7 +171,7 @@ require('node:test')('local edits cannot reuse model coordinates',async()=>{
   await h.work.open(1);
   const frame=h.nodes['original-stage'].children[0],card=h.nodes['parsed-text'].children[0];
   card.onclick?.({target:{closest:()=>null}});
-  assert.equal(frame.children.length,1);
+  assert.equal(highlights(frame).length,0);
   assert.ok(!card.className.includes('source-locatable'));
 });
 require('node:test')('partial exact regions locate only matched blocks and contained points',async()=>{
@@ -179,8 +181,9 @@ require('node:test')('partial exact regions locate only matched blocks and conta
   const frame=h.nodes['original-stage'].children[0],cards=h.nodes['parsed-text'].children;
   frame.children[0].onclick({clientX:150,clientY:20});
   assert.equal(cards[1].attributes['aria-current'],'true');
-  assert.equal(frame.children[1].className,'source-highlight exact');
-  assert.equal(frame.children[1].children.length,0);
+  assert.equal(highlights(frame).length,1);
+  assert.equal(highlights(frame)[0].className,'source-highlight exact');
+  assert.equal(highlights(frame)[0].children.length,0);
   assert.ok(cards[0].className.includes('source-locatable'));
   assert.ok(!cards[2].className.includes('source-locatable'));
   cards[0].onclick({target:{closest:()=>null}});

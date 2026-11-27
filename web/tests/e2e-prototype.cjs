@@ -115,9 +115,6 @@ async function listActionsFlow(b,p,temp,mainName){
   assert.ok(await b.evaluate(`Array.from(document.querySelectorAll('#document-list .doc-action')).every(e=>{const r=e.getBoundingClientRect();return getComputedStyle(e).opacity==='1'&&r.width>=36&&r.height>=36})`),'mobile actions visible and tappable');
   assert.ok(await b.evaluate('document.documentElement.scrollWidth<=innerWidth'),'mobile has no horizontal overflow');
   await b.send('Emulation.setDeviceMetricsOverride',{width:1536,height:900,deviceScaleFactor:1,mobile:false});
-  await b.evaluate(`(()=>{const s=document.querySelector('.thumb small');s.style.fontSize='12px'})()`);
-  assert.ok(await b.evaluate(`(()=>{const t=document.querySelector('.page-thumbs'),s=t.querySelector('small');return getComputedStyle(t).overflowX==='hidden'&&s.scrollWidth<=s.clientWidth&&getComputedStyle(s).textAlign==='center'})()`),'thumbnail status wraps at 12px');
-  await b.evaluate(`document.querySelector('.thumb small').style.fontSize=''`);
   await b.clickText('#document-list button b',name);await wait(async()=>(await b.text('#current-name'))===name,'deletion fixture open');
   await b.click(row+' .doc-delete');await wait(()=>b.visible('#delete-dialog'),'delete confirmation');
   assert.match(await b.text('#delete-message'),/proto-delete-only.png/);
@@ -127,8 +124,11 @@ async function listActionsFlow(b,p,temp,mainName){
   assert.ok(!(await b.request('/documents?mine=1')).items.some(d=>d.id===doc.id),'deleted document absent from API');
   await b.clickText('#document-list button b',mainName);await wait(async()=>(await b.text('#current-name'))===mainName,'main restored');
 }
+// T28：页码条已去掉，页状态改在原件页脚显示；识别完成页不显示标签。
+const footStates=`Array.from(document.querySelectorAll('#original-stage .source-page-state'),e=>e.hidden?'':e.className+'|'+e.textContent)`;
 async function workspaceLayoutFlow(b,p,pdf){
   assert.equal(await b.evaluate('document.querySelectorAll(".review-bottom,.text-foot").length'),0);
+  assert.equal(await b.evaluate('document.querySelectorAll("#page-thumbs,.page-thumbs,.thumb").length'),0,'page strip removed');
   assert.equal(await b.evaluate('!!document.querySelector(".work-title #confirm-review")'),true);
   await wait(()=>b.evaluate('document.querySelectorAll("#original-stage .source-image-frame").length===3'),'all source pages');
   await b.evaluate(`(()=>{const s=document.querySelector('#original-stage'),f=s.children[2];
@@ -136,7 +136,23 @@ async function workspaceLayoutFlow(b,p,pdf){
   await wait(()=>b.evaluate('document.querySelector("#page-input").value==="3"'),'scroll selects page three');
   assert.equal(await b.text('#page-label'),'3 / 3');
   assert.equal(await b.evaluate('document.querySelector("#text-editor").value'),pdf.pages[2].text);
-  assert.equal(await b.evaluate('document.querySelectorAll("#page-thumbs .thumb")[2].classList.contains("active")'),true);
+  assert.deepEqual(await b.evaluate(footStates),['','',''],'done pages show no footer state');
+  assert.deepEqual(await b.evaluate(`Array.from(document.querySelectorAll('#original-stage .source-page-foot'),e=>e.textContent)`),
+    ['第 1 页','第 2 页','第 3 页']);
+  assert.ok(await b.evaluate(`(()=>{const s=document.querySelector('#original-stage').getBoundingClientRect(),
+    b=document.querySelector('.source-body').getBoundingClientRect();return Math.abs(s.left-b.left)<1&&Math.abs(s.width-b.width)<1})()`),
+  'source stage takes the full width');
+  await b.click('#prev-page');
+  await wait(async()=>await b.evaluate('document.querySelector("#page-input").value==="2"')&&(await b.text('#page-label'))==='2 / 3','previous page');
+  await b.click('#prev-page');
+  await wait(()=>b.evaluate('document.querySelector("#page-input").value==="1"&&document.querySelector("#prev-page").disabled'),'first page');
+  assert.equal(await b.evaluate('document.querySelector("#text-editor").value'),pdf.pages[0].text);
+  await b.click('#next-page');
+  await wait(()=>b.evaluate(`(()=>{const s=document.querySelector('#original-stage'),f=s.children[1];
+    return document.querySelector('#page-input').value==='2'&&Math.abs(f.getBoundingClientRect().top-s.getBoundingClientRect().top)<3})()`),
+  'next aligns page two');
+  await b.click('#next-page');
+  await wait(()=>b.evaluate('document.querySelector("#page-input").value==="3"&&document.querySelector("#next-page").disabled'),'last page');
   await b.fill('#page-input','2');
   await b.evaluate('document.querySelector("#page-input").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}))');
   await wait(()=>b.evaluate(`(()=>{const s=document.querySelector('#original-stage'),f=s.children[1];
@@ -184,6 +200,7 @@ async function pendingFlow(b,p,temp){
     Math.round(s.getBoundingClientRect().width),c.fontSize,c.color,getComputedStyle(v.querySelector('.pending-scan')).animationName]})()`),
   ['status','polite','true',200,'14px','rgb(36, 41, 67)','pending-scan']);
   assert.match(await b.text('#page-status'),/排队中/);
+  assert.deepEqual(await b.evaluate(footStates),['source-page-state is-idle|排队中'],'queued footer state');
   assert.ok(await b.evaluate(`(()=>{const t=document.querySelector('#parsed-text'),v=t.querySelector('svg').getBoundingClientRect(),
     r=t.getBoundingClientRect();return t.scrollHeight<=t.clientHeight&&Math.abs((v.left+v.right)/2-(r.left+r.right)/2)<2})()`),
   'illustration centered without scrollbar');
@@ -192,6 +209,8 @@ async function pendingFlow(b,p,temp){
   await b.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
   await b.evaluate(`window.t27Status='recognizing'`);
   await wait(async()=>(await b.text(view+' .pending-label'))==='识别中…'&&/识别中/.test(await b.text('#page-status')),'recognizing illustration');
+  await wait(async()=>(await b.evaluate(footStates))[0]==='source-page-state is-run|识别中','recognizing footer state');
+  assert.equal(await b.evaluate(`getComputedStyle(document.querySelector('.source-page-state'),'::before').content`),'"·"');
   await p.shot('workspace-pending',1536,900,name);
   await b.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
   await b.click('#mobile-text');
@@ -201,6 +220,7 @@ async function pendingFlow(b,p,temp){
   await b.send('Emulation.setDeviceMetricsOverride',{width:1536,height:900,deviceScaleFactor:1,mobile:false});
   await b.evaluate(`window.t27Status=null`);
   await wait(async()=>!await b.visible(view)&&await b.visible('#parsed-text .result-block'),'illustration replaced by result');
+  await wait(async()=>(await b.evaluate(footStates))[0]==='','footer state cleared when done');
   await b.evaluate(`window.fetch=window.t27Fetch`);
 }
 async function main(){
@@ -290,7 +310,11 @@ async function main(){
     assert.equal((await p.detail('long-proto.png')).pages[0].finish_reason,'split','reload retains split result');
     // 刷新会清掉前面设的「图片」筛选，后续断言依赖它，这里重新设置。
     await b.click('#filter-doc');await wait(()=>b.visible('#list-filter'),'filter popover after reload');await b.click('#list-filter [name="kind"][value="image"]');await b.evaluate('document.querySelector("#list-filter").requestSubmit()');
-    await p.importFile(path.join(temp,'fail-proto.png'));await p.finished('fail-proto.png','failed');await wait(()=>b.visible('#retry'),'retry visible');await b.click('#retry');await p.finished('fail-proto.png');
+    await p.importFile(path.join(temp,'fail-proto.png'));await p.finished('fail-proto.png','failed');await wait(()=>b.visible('#retry'),'retry visible');
+    await wait(async()=>(await b.evaluate(footStates))[0]==='source-page-state is-warn|识别失败','failed footer state');
+    await b.evaluate(`document.querySelector('#original-stage .source-page-foot').scrollIntoView({block:'center'})`);
+    await p.shot('workspace-failed',1536,900,'fail-proto.png');
+    await b.evaluate(`document.querySelector('#original-stage').scrollTop=0`);await b.click('#retry');await p.finished('fail-proto.png');
     await p.importFile(path.join(temp,'proto-three.pdf'));const pdf=await p.finished('proto-three.pdf');assert.equal(pdf.pages.length,3,'PDF rendered and uploaded all pages');await wait(async()=>/完成/.test(await b.text('#doc-status')),'PDF complete UI');
     await workspaceLayoutFlow(b,p,pdf);
     await wait(async()=>!/proto-three\.pdf/.test(await b.text('#document-list'))&&/proto-main\.png/.test(await b.text('#document-list')),'image filter excludes PDF');

@@ -288,6 +288,19 @@
     return null;
   }
 
+  // 原件页脚状态标签：识别完成返回 null（不显示），其余给出文案与色调（warn/run/idle）。
+  function pageStateLabel(page, splitting) {
+    if(!page)
+      return null;
+    if(splitting)
+      return {text: '分段重识别中', tone: 'run'};
+    if(page.status === 'done')
+      return null;
+    const tone = page.status === 'recognizing' ? 'run' : ['waiting', 'queued'].includes(page.status) ?
+      'idle' : 'warn';
+    return {text: statusNames[page.status] || '未知状态', tone};
+  }
+
   function recognitionName(value) {
     return {
       waiting: '待识别',
@@ -1132,6 +1145,7 @@
     recognitionStatus,
     recognitionName,
     pendingIllustration,
+    pageStateLabel,
     reviewReadiness,
     validateFile,
 
