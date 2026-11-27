@@ -749,13 +749,6 @@
   line-height: 1.3;
 }
 
-#history .hxLead {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.5;
-  color: #6b7089;
-}
-
 #history .hxUpload,
 #history .hxQuery {
   display: inline-flex;
@@ -1164,6 +1157,139 @@
   font-weight: 600;
 }
 
+/* T26：标题摘要与单行筛选条。摘要样式手机端共用；其余只在桌面宽度生效，手机布局保持 T24。 */
+#history .hxSummary {
+  font-size: 13px;
+  line-height: 1.5;
+  color: #6b7089;
+}
+
+#history .hxSummary:empty,
+#history .hxDivider {
+  display: none;
+}
+
+#history .hxSumTotal,
+#history .hxSumPending {
+  font-weight: 600;
+  color: #242943;
+}
+
+#history .hxSumPending {
+  color: #3e46d6;
+}
+
+@media(min-width:761px) {
+  #history .hxHead {
+    align-items: center;
+  }
+
+  #history .hxTitles {
+    flex-direction: row;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  #history .hxTitles h1 {
+    font-size: 18px;
+    line-height: 1.4;
+  }
+
+  #history .hxUpload {
+    height: 36px;
+    padding: 0 14px;
+    font-size: 13px;
+  }
+
+  #history .hxFilters {
+    gap: 8px;
+    padding: 10px 12px;
+  }
+
+  #history .hxSearchRow {
+    flex: 1 1 200px;
+    min-width: 160px;
+  }
+
+  #history .hxSearch .ti {
+    left: 11px;
+    font-size: 15px;
+  }
+
+  #history .hxSearch input {
+    height: 36px;
+    padding: 0 10px 0 32px;
+    font-size: 13px;
+  }
+
+  #history .hxSeg,
+  #history .hxBox,
+  #history .hxDates,
+  #history .hxDivider,
+  #history .hxReset,
+  #history .hxQuery {
+    flex: none;
+  }
+
+  #history .hxSegBtn {
+    height: 30px;
+    padding: 0 12px;
+  }
+
+  #history .hxBox,
+  #history .hxDates:not([hidden]) {
+    height: 36px;
+    gap: 6px;
+    padding: 0 10px;
+    border: 1px solid #e8eaf2;
+    border-radius: 8px;
+    background: #fff;
+    color: #6b7089;
+  }
+
+  #history .hxBox:focus-within,
+  #history .hxDates:focus-within {
+    border-color: #535cf5;
+  }
+
+  #history .hxBox select,
+  #history .hxBox input:not([type=date]),
+  #history .hxDates input[type=date] {
+    width: auto;
+    height: 34px;
+    padding: 0 2px;
+    border: 0;
+    border-radius: 0;
+    outline: 0;
+    background: transparent;
+    font-size: 13px;
+    color: #242943;
+  }
+
+  #history .hxCategory input:not([type=date]) {
+    width: 64px;
+  }
+
+  #history .hxDivider {
+    display: block;
+    width: 1px;
+    height: 20px;
+    background: #e8eaf2;
+  }
+
+  #history .hxReset {
+    height: 36px;
+    padding: 0 10px;
+  }
+
+  #history .hxQuery {
+    height: 36px;
+    padding: 0 16px;
+    font-size: 13px;
+  }
+}
+
 @media(max-width:760px) {
   #history {
     padding: 12px 16px 32px;
@@ -1176,10 +1302,6 @@
 
   #history .hxTitles h1 {
     font-size: 20px;
-  }
-
-  #history .hxLead {
-    display: none;
   }
 
   #history .hxUpload {
@@ -1426,17 +1548,6 @@
   gap: 16px;
 }
 
-#settings .page-heading {
-  display: block;
-  margin: 0;
-}
-
-#settings .page-heading h1 {
-  margin: 0 0 12px 12px;
-  font-size: 24px;
-  font-weight: 700;
-}
-
 #settings .v2AdminTabs {
   display: flex;
   flex-direction: column;
@@ -1492,10 +1603,12 @@
   min-width: 0;
 }
 
+#settings .v2PaneTitle h1,
 #settings .v2PaneTitle h2 {
   margin: 0;
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 700;
+  line-height: 1.4;
 }
 
 #settings .v2PaneDesc {
@@ -1945,8 +2058,8 @@
 }
 
 #settings .model-current-card .model-name {
-  font-size: 17px;
-  font-weight: 700;
+  font-size: 15px;
+  font-weight: 600;
 }
 
 #settings .model-row .model-name {
@@ -2106,11 +2219,6 @@
     max-width: none;
     margin: 0 0 10px;
     text-align: left;
-  }
-
-  #settings .page-heading h1 {
-    margin: 0 0 10px;
-    font-size: 20px;
   }
 
   #settings .v2AdminTabs {

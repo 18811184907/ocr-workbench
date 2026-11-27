@@ -29,11 +29,8 @@
           host.textContent = "";
         }
       };
-    // 左侧竖向导航（窄屏改为内容上方的横向滚动行），右侧为状态行和各分页。
+    // 左侧竖向导航（窄屏改为内容上方的横向滚动行），右侧为状态行和各分页；左栏不再放「设置」标题。
     var side = el("aside", undefined, "v2SettingsSide");
-    var heading = el("div", undefined, "page-heading");
-    heading.appendChild(el("h1", "设置"));
-    side.appendChild(heading);
     var tabs = el("nav", undefined, "v2AdminTabs");
     tabs.setAttribute("aria-label", "管理功能");
     side.appendChild(tabs);
@@ -76,6 +73,22 @@
     paneHead(panes.stats, "运行状态", "运行状态每 30 秒刷新一次。");
 
     var models = OCRManagementModels.mount(panes.models, options);
+
+    // 整页只留一个 h1：当前分页的栏目标题为 h1，隐藏分页的标题降为 h2。
+    function child(node, cls) {
+      return node && Array.prototype.filter.call(node.children || [], function(item) {
+        return String(item.className || "").split(" ").indexOf(cls) >= 0;
+      })[0];
+    }
+
+    function titleLevel(pane, on) {
+      var box = child(child(pane, "v2PaneHead"), "v2PaneTitle"), old = box && box.children[0];
+      var tag = on ? "h1" : "h2";
+      if(!old || String(old.tagName).toLowerCase() === tag)
+        return;
+      var fresh = el(tag, old.textContent);
+      box.replaceChild(fresh, old);
+    }
 
     function fail(error) {
       status.textContent = error.message || "操作失败，请重试";
@@ -723,6 +736,7 @@
       stopStats();
       Object.keys(panes).forEach(function(key) {
         panes[key].hidden = key !== name;
+        titleLevel(panes[key], key === name);
         tabButtons[key].setAttribute("aria-current", key === name ? "page" : "false");
       });
       if(!active)

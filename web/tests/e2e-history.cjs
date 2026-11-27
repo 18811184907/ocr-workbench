@@ -40,12 +40,42 @@ async function reviewSegments(b){
     await segment(b,'reviewed');
   }
 }
+// T26：摘要数字与接口 total 一致；1536×800、1366×768 下筛选条所有控件在同一行。
+async function summaryAndRow(b){
+  const q=await b.evaluate(`document.querySelector('#history [name="q"]').value`);
+  await b.fill('#history [name="q"]','');
+  try{
+    await segment(b,'all');
+    const all=await b.request('/documents?page=1&page_size=50'),pending=await b.request('/documents?page=1&page_size=1&review_status=pending');
+    const rows=await historyRows(b,'#history .hxTable tbody tr');
+    assert.equal(rows.length,all.items.length,'summary rows match API');
+    assert.equal(await b.text('[data-testid="history-summary"]'),'共 '+all.total+' 份 · 待核对 '+pending.total+' 份','summary all');
+    await segment(b,'reviewed');
+    const reviewed=await b.request('/documents?page=1&page_size=1&review_status=reviewed');
+    assert.equal(await b.text('[data-testid="history-summary"]'),'共 '+reviewed.total+' 份','summary reviewed');
+    assert.match(await b.text('#history .hxCount'),/^第 \d+ \/ \d+ 页$/,'pager text');
+    assert.equal(await b.evaluate(`getComputedStyle(document.querySelector('#history .hxTitles h1')).fontSize`),'18px','history h1 size');
+    for(const [width,height] of [[1536,800],[1366,768]]){
+      await b.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
+      const tops=await b.evaluate(`Array.from(document.querySelectorAll('#history .hxFilters>.hxSearchRow,#history .hxSeg,#history .hxBox,#history .hxReset,#history [data-testid="history-query"]'))
+        .map(e=>e.offsetTop)`);
+      const admin=await b.evaluate('!!document.querySelector("#history [name=user_id]")');
+      assert.equal(tops.length,admin?8:7,'filter controls '+width);
+      assert.ok(tops.every(t=>t===tops[0]),'filters single row '+width+' '+tops.join(','));
+    }
+  }finally{
+    await b.send('Emulation.setDeviceMetricsOverride',{width:1536,height:900,deviceScaleFactor:1,mobile:false});
+    await b.fill('#history [name="q"]',q);
+    await segment(b,'reviewed');
+  }
+}
 async function desktopHistory(b,p){
   await p.route('history');
   await wait(()=>ready(b),'history ready');
   assert.equal(await b.visible(toggle),false,'desktop toggle hidden');
   assert.equal(await b.visible('#history .hxList'),false,'desktop card list hidden');
   await reviewSegments(b);
+  await summaryAndRow(b);
   await b.evaluate(`window.historyRequests=[];window.historyFetch=window.fetch;
     window.fetch=function(url,options){if(String(url).includes('/documents?'))window.historyRequests.push(String(url));
       return window.historyFetch.call(this,url,options)};`);

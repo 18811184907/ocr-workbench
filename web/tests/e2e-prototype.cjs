@@ -164,12 +164,19 @@ async function main(){
   const session=await start(),{browser:b,page:p,temp}=session;
   try{
     await wait(()=>b.visible('#login-form'),'login ready');
+    assert.deepEqual(await b.evaluate('[document.querySelector("#auth-overlay h1").textContent,document.querySelector("#auth-overlay .auth-card>p").textContent]'),['勘文·OCR','文档识别与人工核对']);
     for(const [w,h] of [[1536,900],[1366,768]])await p.shot('login',w,h);
     await mobileLoginFlow(b);
     await p.login('protoadmin','AdminTemp1234','AdminFinal1234');
+    // T26：产品名「勘文·OCR」。
+    assert.equal(await b.evaluate('document.title'),'勘文·OCR');
+    assert.equal(await b.evaluate('document.querySelector(".topbar .brand b").textContent'),'勘文·OCR');
     await modelsFlow(b,p,temp);
     await p.route('settings');await b.click('[data-testid="admin-tab-settings"]');
     await wait(()=>b.visible('[data-testid="setting-timeout_seconds"]'),'settings loaded');
+    assert.equal(await b.evaluate('document.querySelectorAll("#settings h1").length'),1,'settings single h1');
+    assert.equal(await b.text('#settings h1'),'运行参数');
+    assert.equal(await b.evaluate('getComputedStyle(document.querySelector("#settings h1")).fontSize'),'18px');
     const setting='[data-testid="setting-timeout_seconds"]';await b.fill(setting,'1');await b.click('[data-testid="settings-save"]');
     await wait(()=>b.evaluate('document.querySelector("[data-testid=setting-timeout_seconds]").getAttribute("aria-invalid")==="true"||!!document.querySelector("[data-testid=setting-timeout_seconds]:invalid")'),'invalid settings rejected');
     assert.notEqual((await b.request('/admin/settings')).settings.items.find(i=>i.key==='timeout_seconds').value,1,'invalid setting must not persist');

@@ -53,6 +53,11 @@ async function modelsFlow(b, p, temp) {
   assert.ok(await b.visible('.model-current [data-testid="model-card-' + item.id + '"]'), 'active model in highlighted card');
   assert.ok(await b.visible('.model-others [data-testid="model-card-0"]'), 'other models listed');
   assert.equal(await b.evaluate('document.querySelectorAll(".model-current .model-card").length'), 1);
+  // T26：整页唯一 h1 为当前分页标题，左栏无「设置」标题；当前模型名 15px/600。
+  assert.deepEqual(await b.evaluate('Array.from(document.querySelectorAll("#settings h1"),e=>e.textContent)'), ['模型配置']);
+  assert.equal(await b.evaluate('!!document.querySelector("#settings .v2SettingsSide h1,#settings .v2SettingsSide .page-heading")'), false);
+  assert.deepEqual(await b.evaluate(`(()=>{const s=getComputedStyle(document.querySelector('.model-current .model-name'));
+    return [s.fontSize,s.fontWeight]})()`), ['15px', '600']);
   for(const [w, h] of [[1536, 900], [1366, 768]])
     await p.shot('models-list', w, h);
   const stats = await b.request('/admin/stats');

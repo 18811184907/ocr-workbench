@@ -8,7 +8,7 @@
     overlay.id = 'auth-overlay';
     overlay.className = 'auth-overlay';
     const card = el('section', undefined, 'auth-card');
-    card.append(el('span', '▤', 'logo'), el('h1', '银行文档识别'), el('p', '行内文档识别与人工核对', 'muted'));
+    card.append(el('span', '▤', 'logo'), el('h1', '勘文·OCR'), el('p', '文档识别与人工核对', 'muted'));
     overlay.append(card);
     document.body.append(overlay);
 

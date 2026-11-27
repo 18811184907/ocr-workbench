@@ -3,6 +3,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 class Element{
  constructor(tag){this.tagName=tag;this.children=[];this.attrs={};this.handlers={};this.value='';this.classList={add(){}};this.style={};this._text='';}
  appendChild(x){x.parent=this;this.children.push(x);return x;}
+ replaceChild(x,old){const i=this.children.indexOf(old);if(i<0)throw new Error('not a child');x.parent=this;this.children[i]=x;return old;}
  setAttribute(k,v){this.attrs[k]=v;}
  querySelector(selector){const match=selector.match(/^\[aria-label="([^"]+)"\]$/);return match ? flat(this).find(n=>n.attrs['aria-label']===match[1]) : null;}
  addEventListener(k,f){this.handlers[k]=f;}
@@ -301,7 +302,7 @@ test('history renders status tags, mobile cards open material and reset clears e
  const h=harness('admin',{listDocuments:async q=>{h.calls.push(q);return {items,total:2};}});
  await h.management.showHistory();await settle();
  const text=h.nodes.history.textContent;
- for(const part of ['识别中 8/12','2 页失败','未分类','PDF','共 2 份，第 1 / 1 页','没有符合条件的材料'])assert.ok(text.includes(part),part);
+ for(const part of ['识别中 8/12','2 页失败','未分类','PDF','第 1 / 1 页','没有符合条件的材料'])assert.ok(text.includes(part),part);
  assert.equal(flat(h.nodes.history).find(n=>n.className==='hxEmpty').hidden,true);
  assert.equal(flat(h.nodes.history).find(n=>n.className==='hxFill').style.width,'67%');
  findTest(h.nodes.history,'history-card-6').click();await settle();assert.deepEqual(h.opened,[6]);
@@ -354,4 +355,40 @@ test('模型配置：当前模型在突出卡片，其余在清单，带坐标�
  assert.equal(findTest(others,'model-delete-1').attrs['aria-label'],'删除');
  assert.equal(findTest(others,'model-edit-1').title,'编辑');
  const hint=flat(h.host).find(n=>n.className==='model-mock-hint');assert.equal(hint.hidden,false);assert.equal(hint.attrs.role,'status');
+});
+
+test('历史摘要按核对筛选显示共 N 份与待核对 M 份，额外请求失败只显示总数',async()=>{
+ const reviewOf=q=>q.review_status||'all';
+ const h=harness('admin',{listDocuments:async q=>{h.calls.push(q);
+  return {items:[],total:q.review_status==='pending'?4:q.review_status==='reviewed'?7:11};}});
+ const summary=()=>findTest(h.nodes.history,'history-summary').textContent;
+ await h.management.showHistory();await settle();
+ assert.equal(summary(),'共 7 份');assert.equal(h.calls.length,1);
+ assert.equal(h.nodes.history.textContent.includes('共 7 份，'),false);
+ findTest(h.nodes.history,'history-review-all').click();await settle();
+ assert.equal(summary(),'共 11 份 · 待核对 4 份');
+ const extra=h.calls[h.calls.length-2],main=h.calls[h.calls.length-1];
+ assert.equal(reviewOf(main),'all');assert.equal(main.page_size,50);
+ assert.equal(extra.review_status,'pending');assert.equal(extra.page_size,1);assert.equal(extra.page,1);
+ findTest(h.nodes.history,'history-review-pending').click();await settle();
+ assert.equal(summary(),'共 4 份 · 待核对 4 份');assert.equal(reviewOf(h.calls[h.calls.length-1]),'pending');
+ h.management.hide();
+ const f=harness('operator',{listDocuments:async q=>{if(q.review_status==='pending')throw new Error('统计失败');return {items:[],total:9};}});
+ await f.management.showHistory();await settle();findTest(f.nodes.history,'history-review-all').click();await settle();
+ assert.equal(findTest(f.nodes.history,'history-summary').textContent,'共 9 份');
+ assert.ok(f.nodes.history.textContent.includes('查询完成'));
+ f.management.hide();
+ const e=harness('operator',{listDocuments:async()=>{throw new Error('连接中断');}});
+ await e.management.showHistory();await settle();assert.equal(findTest(e.nodes.history,'history-summary').textContent,'');
+});
+test('设置页只有当前分页标题是 h1，左栏没有「设置」标题',async()=>{
+ const h=harness('admin');h.management.showSettings();await settle();
+ const h1=()=>flat(h.nodes.settings).filter(n=>n.tagName==='h1');
+ assert.deepEqual(h1().map(n=>n.textContent),['模型配置']);
+ assert.equal(flat(h.nodes.settings).some(n=>n.textContent==='设置'&&/^h/.test(n.tagName)),false);
+ for(const [tab,title] of [['settings','运行参数'],['users','账号管理'],['audit','审计日志'],['stats','运行状态'],['models','模型配置']]){
+  findTest(h.nodes.settings,'admin-tab-'+tab).click();await settle();
+  assert.deepEqual(h1().map(n=>n.textContent),[title],tab);
+ }
+ h.management.hide();
 });

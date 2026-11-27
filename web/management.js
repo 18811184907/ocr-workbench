@@ -47,7 +47,10 @@
     }
     var heading = make('div', undefined, 'hxHead'), titles = make('div', undefined, 'hxTitles');
     titles.appendChild(make('h1', '历史记录'));
-    titles.appendChild(make('p', '查看已上传材料的识别与核对进度，点「打开」回到工作台继续核对。', 'hxLead'));
+    // 摘要：共 N 份 · 待核对 M 份；加载中或出错时清空，不显示旧数字。
+    var summary = make('span', '', 'hxSummary');
+    summary.setAttribute('data-testid', 'history-summary');
+    titles.appendChild(summary);
     heading.appendChild(titles);
     var upload = btn('', function() {
       // 复用顶部导航的首页路由，上传入口在首页。
@@ -107,14 +110,15 @@
     segment.appendChild(review);
     filters.appendChild(segment);
 
+    // 桌面端 hxBox 为「标签在框内」的 36px 描边框；手机端仍按 hxInline 上下排列。
     var more = make('div', undefined, 'hxMore');
     var recognition = field(more, 'recognition', '识别', [['', '全部'], ['waiting', '待识别'],
-    ['running', '识别中'], ['needs', '需处理'], ['done', '识别完成']]);
-    var category = field(more, 'category', '类别');
-    category.placeholder = '全部类别';
+    ['running', '识别中'], ['needs', '需处理'], ['done', '识别完成']], 'hxInline hxBox');
+    var category = field(more, 'category', '类别', null, 'hxInline hxBox hxCategory');
+    category.placeholder = '全部';
     var datePreset = field(more, 'date_preset', '时间', [
       ['all', '全部'], ['today', '今天'], ['7d', '近 7 天'], ['30d', '近 30 天'],
-      ['3m', '近 3 个月'], ['custom', '自定义']]);
+      ['3m', '近 3 个月'], ['custom', '自定义']], 'hxInline hxBox');
     datePreset.value = 'all';
     var dates = make('div', undefined, 'hxDates');
     dates.hidden = true;
@@ -122,7 +126,10 @@
     dates.appendChild(make('span', '至', 'hxTo'));
     var dateTo = field(dates, 'to', '结束日期', null, 'hxInline hxDate', 'date');
     more.appendChild(dates);
-    var userSelect = isAdmin ? field(more, 'user_id', '经办人', [['', '全部经办人']]) : null;
+    var userSelect = isAdmin ? field(more, 'user_id', '经办人', [['', '全部']], 'hxInline hxBox') : null;
+    var divider = make('span', undefined, 'hxDivider');
+    divider.setAttribute('aria-hidden', 'true');
+    more.appendChild(divider);
     var reset = btn('重置', function() {
       nameInput.value = '';
       category.value = '';
@@ -313,7 +320,7 @@
 
     function renderPager() {
       var last = Math.max(1, Math.ceil(total / 50));
-      counter.textContent = '共 ' + total + ' 份，第 ' + page + ' / ' + last + ' 页';
+      counter.textContent = '第 ' + page + ' / ' + last + ' 页';
       previous.disabled = page <= 1;
       next.disabled = page * 50 >= total;
       numbers.textContent = '';
@@ -340,8 +347,23 @@
       notice.className = 'v2Status hxStatus' + (quiet ? ' is-quiet' : '');
     }
 
-    function query() {
-      var q = values(filters);
+    // 摘要数字用 textContent 写入；pending 为 null 时只显示「共 N 份」。
+    function renderSummary(count, pending) {
+      summary.textContent = '';
+      if(count === null)
+        return;
+      summary.appendChild(make('span', '共 '));
+      summary.appendChild(make('b', String(count), 'hxSumTotal'));
+      summary.appendChild(make('span', ' 份'));
+      if(pending === null)
+        return;
+      summary.appendChild(make('span', ' · 待核对 '));
+      summary.appendChild(make('b', String(pending), 'hxSumPending'));
+      summary.appendChild(make('span', ' 份'));
+    }
+
+    function query(overrides) {
+      var q = Object.assign(values(filters), overrides || {});
       if(q.date_preset !== 'custom') {
         delete q.from;
         delete q.to;
@@ -363,13 +385,27 @@
     }
 
     async function load() {
-      var token = ++serial;
+      var token = ++serial, mode = review.value, pendingTask = null;
       status('正在查询…', false);
+      renderSummary(null);
       try {
+        // 核对为「全部」时另取同条件的待核对总数；先发出它，主查询仍是最后一次请求。
+        if(mode === '') {
+          var pendingQuery = query({review_status: 'pending'});
+          pendingQuery.page = 1;
+          pendingQuery.page_size = 1;
+          pendingTask = api.listDocuments(pendingQuery).then(function(result) {
+            var value = Number(result && result.total);
+            return Number.isFinite(value) && value >= 0 ? value : null;
+          }, function() { return null; });
+        }
         var response = await api.listDocuments(query());
         if(!active || token !== serial)
           return;
         total = Number(response.total || 0);
+        var pendingTotal = mode === 'pending' ? total : mode === '' ? await pendingTask : null;
+        if(!active || token !== serial)
+          return;
         body.textContent = '';
         list.textContent = '';
         var items = response.items || [];
@@ -379,6 +415,7 @@
         });
         empty.hidden = items.length > 0;
         renderPager();
+        renderSummary(total, pendingTotal);
         status('查询完成', true);
       }
       catch(error) {
@@ -424,7 +461,7 @@
               return;
             var selected = userSelect.value;
             userSelect.textContent = '';
-            var all = make('option', '全部经办人');
+            var all = make('option', '全部');
             all.value = '';
             userSelect.appendChild(all);
             (response.items || response.users || []).forEach(function(user) {
