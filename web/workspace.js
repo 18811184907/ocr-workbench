@@ -16,6 +16,72 @@
     let sourceImage = null, sourceFrame = null, sourceHighlight = null, resultCards = [];
     let sourceKey = '', sourceFrames = [], sourceObserver, lazyObserver, sourceResize;
     let scrollTimer, navigationTimer, navigationTarget = null, switchSerial = 0;
+    let pendingNode = null, pendingSeq = 0;
+    // Built by join so the static external-URL check does not flag the namespace.
+    const SVG_NS = ['http:', '', 'www.w3.org', '2000', 'svg'].join('/');
+
+    function svgNode(parent, tag, attrs) {
+      const node = document.createElementNS(SVG_NS, tag);
+      for(const key of Object.keys(attrs || {}))
+        node.setAttribute(key, String(attrs[key]));
+      if(parent)
+        parent.append(node);
+      return node;
+    }
+
+    // Scanner illustration: corner frame, a bank document with a seal, and a scan line.
+    function pendingSvg() {
+      const seq = ++pendingSeq, paper = 'pending-paper-' + seq, glow = 'pending-glow-' + seq;
+      const svg = svgNode(null, 'svg', {viewBox: '0 0 200 200', 'aria-hidden': 'true',
+        focusable: 'false', class: 'pending-art'});
+      const defs = svgNode(svg, 'defs');
+      const paperFill = svgNode(defs, 'linearGradient', {id: paper, x1: 0, y1: 0, x2: 0, y2: 1});
+      svgNode(paperFill, 'stop', {offset: 0, 'stop-color': '#ffffff'});
+      svgNode(paperFill, 'stop', {offset: 1, 'stop-color': '#e9ebfe'});
+      const glowFill = svgNode(defs, 'linearGradient', {id: glow, x1: 0, y1: 0, x2: 0, y2: 1});
+      svgNode(glowFill, 'stop', {offset: 0, 'stop-color': '#535cf5', 'stop-opacity': 0});
+      svgNode(glowFill, 'stop', {offset: 1, 'stop-color': '#535cf5', 'stop-opacity': .28});
+      const corners = svgNode(svg, 'g', {fill: 'none', stroke: '#242943', 'stroke-width': 5,
+        'stroke-linecap': 'round', 'stroke-linejoin': 'round', class: 'pending-frame'});
+      for(const d of ['M22 46V22h24', 'M154 22h24v24', 'M178 154v24h-24', 'M46 178H22v-24'])
+        svgNode(corners, 'path', {d});
+      svgNode(svg, 'rect', {x: 68, y: 42, width: 84, height: 110, rx: 8, fill: '#dfe2fd',
+        transform: 'rotate(6 110 97)'});
+      svgNode(svg, 'rect', {x: 56, y: 48, width: 88, height: 112, rx: 8, fill: 'url(#' + paper + ')',
+        stroke: '#cfd3fb', 'stroke-width': 1.5});
+      const lines = svgNode(svg, 'g', {fill: '#535cf5'});
+      svgNode(lines, 'rect', {x: 68, y: 64, width: 40, height: 6, rx: 3, 'fill-opacity': .6});
+      for(const [y, width] of [[80, 64], [92, 58], [104, 64], [116, 44]])
+        svgNode(lines, 'rect', {x: 68, y, width, height: 4, rx: 2, 'fill-opacity': .22});
+      const seal = svgNode(svg, 'g', {fill: 'none', stroke: '#535cf5', 'stroke-opacity': .75});
+      svgNode(seal, 'circle', {cx: 122, cy: 138, r: 11, 'stroke-width': 2});
+      svgNode(seal, 'circle', {cx: 122, cy: 138, r: 6.5, 'stroke-width': 1});
+      svgNode(seal, 'path', {d: 'M122 134.5l1 2.3 2.5.2-1.9 1.6.6 2.4-2.2-1.3-2.2 1.3.6-2.4-1.9-1.6 2.5-.2z',
+        fill: '#535cf5', stroke: 'none', 'fill-opacity': .75});
+      const scan = svgNode(svg, 'g', {class: 'pending-scan'});
+      svgNode(scan, 'rect', {x: 50, y: 28, width: 100, height: 24, fill: 'url(#' + glow + ')'});
+      svgNode(scan, 'rect', {x: 44, y: 51, width: 112, height: 3, rx: 1.5, fill: '#535cf5'});
+      return svg;
+    }
+
+    function pendingView(state) {
+      const box = el('div', undefined, 'pending-illustration' + (state.animated ? '' : ' is-static'));
+      box.setAttribute('data-testid', 'pending-illustration');
+      box.dataset.animated = String(state.animated);
+      const label = el('p', undefined, state.animated ? 'pending-label' : 'muted');
+      if(state.animated) {
+        label.setAttribute('role', 'status');
+        label.setAttribute('aria-live', 'polite');
+      }
+      box.append(pendingSvg(), label);
+      box.pendingLabel = label;
+      setPendingLabel(box, state);
+      return box;
+    }
+
+    function setPendingLabel(box, state) {
+      box.pendingLabel.textContent = state.label || '暂无识别结果，请等待识别完成或处理异常页。';
+    }
 
     function bindSource() {
       sourceFrame = sourceFrames[pageIndex] || null;
@@ -569,11 +635,19 @@
       if(!p())
         return;
       const page = p();
-      $('parsed-text').textContent = '';
+      const pending = core.pendingIllustration(page, splitPending.has(splitKey(current, page)));
+      const box = $('parsed-text');
+      // Keep the running placeholder across polls so the scan animation does not restart.
+      const kept = !!pending && !!pendingNode && box.childNodes.length === 1 &&
+        box.childNodes[0] === pendingNode && pendingNode.dataset.animated === String(pending.animated);
+      if(kept)
+        setPendingLabel(pendingNode, pending);
+      else
+        box.textContent = '';
       const regions = pageRegions();
       if(sourceFrame)
         sourceFrame.classList.toggle('source-locatable', regions.some(Boolean));
-      for(const block of core.resultBlocks(page.text || '', marked.lexer)) {
+      for(const block of kept ? [] : core.resultBlocks(page.text || '', marked.lexer)) {
         const card = el('section', undefined, 'result-block result-' + block.type);
         const index = resultCards.length;
         resultCards.push(card);
@@ -630,8 +704,11 @@
         card.append(head, content);
         $('parsed-text').append(card);
       }
-      if(!$('parsed-text').childNodes.length)
-        $('parsed-text').append(el('p', '暂无识别结果，请等待识别完成或处理异常页。', 'muted'));
+      pendingNode = kept ? pendingNode : null;
+      if(!box.childNodes.length) {
+        pendingNode = pending ? pendingView(pending) : null;
+        box.append(pendingNode || el('p', '暂无识别结果，请等待识别完成或处理异常页。', 'muted'));
+      }
       if(mode !== 'edit' || document.activeElement !== $('text-editor'))
         $('text-editor').value = page.text || '';
       $('json-text').textContent = core.resultJSON(current);

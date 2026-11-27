@@ -219,3 +219,14 @@ test('设置页范围提示、单位与已修改项',()=>{
  a.deepEqual(c.changedSettings(items,{timeout_seconds:'180'},['max_file_bytes']),['max_file_bytes']);
  a.deepEqual(c.changedSettings(items,null,[]),[]);
 });
+
+test('pending illustration follows page status and hides once text exists',()=>{
+ for(const [status,label] of [['waiting','等待识别…'],['queued','排队中…'],['recognizing','识别中…']])
+  a.deepEqual(c.pendingIllustration({status,text:''}),{label,animated:true});
+ a.deepEqual(c.pendingIllustration({status:'truncated',text:''},true),{label:'分段重识别中…',animated:true});
+ for(const status of ['failed','empty','truncated','cancelled'])
+  a.deepEqual(c.pendingIllustration({status,text:'  '}),{label:'',animated:false});
+ a.equal(c.pendingIllustration({status:'recognizing',text:'已有'}),null);
+ a.equal(c.pendingIllustration({status:'done',text:''}),null);
+ a.equal(c.pendingIllustration(null),null);
+});

@@ -273,6 +273,21 @@
     return pages.every(p => p.status === 'done') ? 'done' : 'needs';
   }
 
+  // Placeholder for a page without displayable text: animated while work is pending,
+  // static for abnormal pages, null when the plain hint is enough.
+  function pendingIllustration(page, splitting) {
+    if(!page || String(page.text || '').trim())
+      return null;
+    if(splitting)
+      return {label: '分段重识别中…', animated: true};
+    const label = {waiting: '等待识别…', queued: '排队中…', recognizing: '识别中…'}[page.status];
+    if(label)
+      return {label, animated: true};
+    if(['failed', 'empty', 'truncated', 'cancelled'].includes(page.status))
+      return {label: '', animated: false};
+    return null;
+  }
+
   function recognitionName(value) {
     return {
       waiting: '待识别',
@@ -1116,6 +1131,7 @@
     statusNames,
     recognitionStatus,
     recognitionName,
+    pendingIllustration,
     reviewReadiness,
     validateFile,
 

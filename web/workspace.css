@@ -760,3 +760,57 @@ dialog form {
   line-height: 1.8;
 }
 
+/* 未出结果时的识别中插画（T27）：扫描线在文档范围内往复。 */
+#parsed-text .pending-illustration {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  white-space: normal;
+  text-align: center;
+}
+
+#parsed-text .pending-art {
+  width: 200px;
+  height: 200px;
+  flex: none;
+  overflow: visible;
+}
+
+#parsed-text .pending-label {
+  margin: 0;
+  color: #242943;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+#parsed-text .pending-illustration .muted {
+  margin: 0;
+}
+
+.pending-scan {
+  animation: pending-scan 2.4s ease-in-out infinite alternate;
+}
+
+@keyframes pending-scan {
+  from { transform: translateY(0); }
+  to { transform: translateY(104px); }
+}
+
+#parsed-text .is-static .pending-art {
+  filter: grayscale(1);
+  opacity: .45;
+}
+
+#parsed-text .is-static .pending-scan {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pending-scan {
+    animation: none;
+    transform: translateY(52px);
+  }
+}

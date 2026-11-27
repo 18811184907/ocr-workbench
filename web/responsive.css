@@ -1316,3 +1316,9 @@ html {
 .ti-plug-connected:before { content: "\f00a"; }
 .ti-trash:before { content: "\eb41"; }
 .ti-users:before { content: "\ebf2"; }
+/* 作业台识别中插画（T27）：手机宽度缩到 160。 */
+@media(max-width:760px) {
+  #parsed-text .pending-art { width: 160px; height: 160px; }
+  /* 手机上文本区随页面滚动、高度大于首屏，插画靠上放，免得落到首屏以下。 */
+  #parsed-text .pending-illustration { justify-content: flex-start; padding-top: 24px; }
+}

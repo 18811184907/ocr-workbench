@@ -274,3 +274,33 @@ test('轮询从识别中变为截断后触发自动分段',async()=>{
  await settled(()=>requests===1);await settled(()=>h.nodes['split-recognize'].hidden===true);
  assert.match(h.nodes['page-status'].textContent,/识别完成/);
 });
+
+test('未出结果时显示识别中插画，轮询更新文字不重建，出结果后消失',async()=>{
+ const doc={id:31,name:'wait.pdf',editable:true,pages:[{page_no:1,status:'queued',text:'',model_text:'',version:1}]};
+ const timers=[];
+ const h=harness(doc,{getDocument:async()=>({document:JSON.parse(JSON.stringify(doc))})},{setInterval:f=>timers.push(f)});
+ await h.work.open(31);
+ const box=h.nodes['parsed-text'],view=box.children[0];
+ assert.equal(box.children.length,1);
+ assert.equal(view.attributes['data-testid'],'pending-illustration');
+ assert.equal(view.dataset.animated,'true');
+ const [svg,label]=view.children;
+ assert.equal(svg.tagName,'svg');assert.equal(svg.attributes['aria-hidden'],'true');
+ assert.equal(label.attributes.role,'status');assert.equal(label.attributes['aria-live'],'polite');
+ assert.equal(label.textContent,'排队中…');
+ doc.pages[0].status='recognizing';await timers[0]();
+ assert.equal(box.children[0],view,'轮询不重建插画');
+ assert.equal(label.textContent,'识别中…');
+ doc.pages[0]={...doc.pages[0],status:'done',text:'结果正文',model_text:'结果正文',version:2};await timers[0]();
+ assert.ok(box.children.every(n=>n.attributes['data-testid']!=='pending-illustration'));
+ assert.match(box.children[0].className,/result-block/);
+});
+
+test('异常页无文本时显示静态灰色插画和原提示',async()=>{
+ const doc={id:32,name:'bad.pdf',editable:true,pages:[{page_no:1,status:'failed',text:'',model_text:'',version:1}]};
+ const h=harness(doc);await h.work.open(32);
+ const view=h.nodes['parsed-text'].children[0];
+ assert.equal(view.dataset.animated,'false');assert.match(view.className,/is-static/);
+ assert.equal(view.children[1].attributes.role,undefined);
+ assert.match(view.children[1].textContent,/暂无识别结果/);
+});

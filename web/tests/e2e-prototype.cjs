@@ -160,6 +160,49 @@ async function workspaceLayoutFlow(b,p,pdf){
   await b.click('#confirm-review');
   await wait(async()=>(await p.detail(pdf.name)).review_status==='reviewed','title review confirms PDF');
 }
+// T27：识别结果到达前文本区显示识别中插画。mock 识别太快，这里在浏览器内改写该材料的详情响应，
+// 让页面走真实的轮询渲染路径，依次看到排队中、识别中，放开后看到结果。
+async function pendingFlow(b,p,temp){
+  const name='pending-proto.png',file=path.join(temp,name),view='#parsed-text [data-testid="pending-illustration"]';
+  fs.copyFileSync(path.join(__dirname,'fixtures','sample.png'),file);
+  await b.evaluate(`(()=>{window.t27Status='queued';window.t27Fetch=window.fetch;
+    window.fetch=async(url,options)=>{const r=await window.t27Fetch(url,options);
+      if(!window.t27Status||!/[/]api[/]documents[/][0-9]+$/.test(String(url))||(options&&options.method||'GET')!=='GET')return r;
+      const body=await r.clone().json();if(!body.document||body.document.name!==${JSON.stringify(name)})return r;
+      for(const page of body.document.pages)Object.assign(page,{status:window.t27Status,text:'',model_text:''});
+      return new Response(JSON.stringify(body),{status:r.status,headers:r.headers});};})()`);
+  await p.importFile(file);
+  // 绕过改写直接问服务器，确认真实识别已完成而界面仍按改写后的状态渲染。
+  await wait(()=>b.evaluate(`(async()=>{const h={'X-OCR-Request':'1'},list=await (await window.t27Fetch('/api/documents?mine=1&page_size=100',
+    {headers:h,cache:'no-store'})).json(),d=list.items.find(x=>x.name===${JSON.stringify(name)});if(!d)return false;
+    const doc=(await (await window.t27Fetch('/api/documents/'+d.id,{headers:h,cache:'no-store'})).json()).document;
+    return doc.pages.length>0&&doc.pages.every(x=>x.status==='done')})()`),'real recognition '+name,60000);
+  await b.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
+  await wait(async()=>await b.visible(view)&&(await b.text(view+' .pending-label'))==='排队中…','queued illustration');
+  assert.deepEqual(await b.evaluate(`(()=>{const v=document.querySelector(${JSON.stringify(view)}),l=v.querySelector('.pending-label'),
+    s=v.querySelector('svg'),c=getComputedStyle(l);return [l.getAttribute('role'),l.getAttribute('aria-live'),s.getAttribute('aria-hidden'),
+    Math.round(s.getBoundingClientRect().width),c.fontSize,c.color,getComputedStyle(v.querySelector('.pending-scan')).animationName]})()`),
+  ['status','polite','true',200,'14px','rgb(36, 41, 67)','pending-scan']);
+  assert.match(await b.text('#page-status'),/排队中/);
+  assert.ok(await b.evaluate(`(()=>{const t=document.querySelector('#parsed-text'),v=t.querySelector('svg').getBoundingClientRect(),
+    r=t.getBoundingClientRect();return t.scrollHeight<=t.clientHeight&&Math.abs((v.left+v.right)/2-(r.left+r.right)/2)<2})()`),
+  'illustration centered without scrollbar');
+  await b.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  assert.equal(await b.evaluate(`getComputedStyle(document.querySelector('#parsed-text .pending-scan')).animationName`),'none');
+  await b.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
+  await b.evaluate(`window.t27Status='recognizing'`);
+  await wait(async()=>(await b.text(view+' .pending-label'))==='识别中…'&&/识别中/.test(await b.text('#page-status')),'recognizing illustration');
+  await p.shot('workspace-pending',1536,900,name);
+  await b.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
+  await b.click('#mobile-text');
+  assert.equal(await b.evaluate(`Math.round(document.querySelector('#parsed-text .pending-art').getBoundingClientRect().width)`),160);
+  assert.ok(await b.evaluate(`document.querySelector('#parsed-text .pending-label').getBoundingClientRect().bottom<=innerHeight`),'mobile illustration in first screen');
+  await p.shot('workspace-pending-mobile',390,844,name);
+  await b.send('Emulation.setDeviceMetricsOverride',{width:1536,height:900,deviceScaleFactor:1,mobile:false});
+  await b.evaluate(`window.t27Status=null`);
+  await wait(async()=>!await b.visible(view)&&await b.visible('#parsed-text .result-block'),'illustration replaced by result');
+  await b.evaluate(`window.fetch=window.t27Fetch`);
+}
 async function main(){
   const session=await start(),{browser:b,page:p,temp}=session;
   try{
@@ -203,6 +246,7 @@ async function main(){
     await listActionsFlow(b,p,temp,names[0]);
     await resultViewFlow(b,p,temp);
     await sourceLocateFlow(b,p,temp);
+    await pendingFlow(b,p,temp);
     await p.route('home');
     for(const [w,h] of [[1536,900],[1366,768]])await p.shot('home',w,h);
     await b.click('#sample-grid button');
