@@ -20,6 +20,7 @@ def read_version():
         return 'unknown'
 from .ocr_client import validate_page
 from .queue_worker import QueueWorker
+from .categories import Categories
 from .retention import Retention
 from .security import Security, public_user, token_hash
 from .maintenance import operation_guard
@@ -29,12 +30,15 @@ from .runtime_settings import RuntimeSettings
 
 ROUTES = {
     'GET': (r'health', r'auth/me', r'batches/current', r'documents', r'documents/\d+', r'pages/\d+/image',
-            r'admin/users', r'admin/audit', r'admin/audit/export', r'admin/settings', r'admin/stats', r'admin/models'),
+            r'admin/users', r'admin/audit', r'admin/audit/export', r'admin/settings', r'admin/stats', r'admin/models',
+            r'categories', r'admin/categories'),
     'POST': (r'auth/login', r'auth/logout', r'auth/password', r'batches/\d+/close', r'documents',
              r'documents/\d+/(cancel|review|export|recognize)', r'documents/\d+/pages/\d+/(restore|retry|region|split)',
-             r'admin/users', r'admin/users/\d+/reset-password', r'admin/settings/test-model', r'admin/models', r'admin/models/test'),
-    'PUT': (r'documents/\d+', r'documents/\d+/(order|favorite)', r'documents/\d+/pages/\d+/(image|text)', r'admin/users/\d+', r'admin/settings', r'admin/models/active', r'admin/models/\d+'),
-    'DELETE': (r'documents/\d+', r'admin/models/\d+'),
+             r'admin/users', r'admin/users/\d+/reset-password', r'admin/settings/test-model', r'admin/models', r'admin/models/test',
+             r'admin/categories'),
+    'PUT': (r'documents/\d+', r'documents/\d+/(order|favorite)', r'documents/\d+/pages/\d+/(image|text)', r'admin/users/\d+', r'admin/settings', r'admin/models/active', r'admin/models/\d+',
+            r'admin/categories/\d+'),
+    'DELETE': (r'documents/\d+', r'admin/models/\d+', r'admin/categories/\d+'),
 }
 
 
@@ -145,7 +149,7 @@ class Application:
             strips = data.get('strips')
             if not isinstance(strips, list) or not 2 <= len(strips) <= 4:
                 fail('BAD_REQUEST', '请提供 2 至 4 张分段图片', 400)
-            config = self.config.snapshot()
+            config = Categories(self.config).route(doc['category'])
             payloads = [dict(image=image, filename=doc['name'], page=page['page_no'],
                              pages=doc['page_count'], request_id='split-{}-{}'.format(page['id'], i + 1))
                         for i, image in enumerate(strips)]
@@ -222,6 +226,8 @@ class Application:
             return dict(ok=True, summary=dict(total=len(summaries), reviewed=sum(d['review_status'] == 'reviewed' for d in summaries),
                         pending=sum(d['review_status'] == 'pending' for d in summaries),
                         needs=sum(d['recognition'] == 'needs' for d in summaries), exported=sum(d['export_count'] > 0 for d in summaries)))
+        if parts == ['categories'] and method == 'GET':
+            return Categories(self.config).listing(enabled_only=True)
         if parts == ['documents']:
             if method == 'POST':
                 return dict(ok=True, document=docs.create(data, user, ip, self.config))

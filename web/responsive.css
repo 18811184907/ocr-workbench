@@ -1273,6 +1273,7 @@ html {
 .ti-activity:before { content: "\ed23"; }
 .ti-alert-triangle:before { content: "\ea06"; }
 .ti-cpu:before { content: "\ef8e"; }
+.ti-tags:before { content: "\ef86"; }
 .ti-plug-connected:before { content: "\f00a"; }
 .ti-trash:before { content: "\eb41"; }
 .ti-users:before { content: "\ebf2"; }

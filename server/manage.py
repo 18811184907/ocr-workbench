@@ -46,7 +46,7 @@ else:
 
 
 TABLES = ('users', 'sessions', 'batches', 'documents', 'pages', 'favorites',
-          'audit_log', 'settings', 'model_profiles')
+          'audit_log', 'settings', 'model_profiles', 'categories')
 
 
 def parser():
@@ -356,7 +356,7 @@ def restore(config, archive_path, owner_name=None):
             if restored.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
                 raise ValueError('备份数据库完整性检查失败')
             versions = restored.execute('SELECT version FROM schema_version').fetchall()
-            if not versions or any(type(row[0]) is not int or row[0] not in (1, 2, 3, 4) for row in versions):
+            if not versions or any(type(row[0]) is not int or row[0] not in (1, 2, 3, 4, 5) for row in versions):
                 raise ValueError('备份数据库版本不受支持')
             if restored.execute('PRAGMA foreign_key_check').fetchone() is not None:
                 raise ValueError('备份数据库外键检查失败')
@@ -437,11 +437,11 @@ def migrate_to_mysql(config, source_dir):
         require_stopped(source_config)
         with closing(sqlite3.connect(str(source / 'ocr.db'))) as probe:
             versions = probe.execute('SELECT version FROM schema_version').fetchall()
-        if not versions or any(type(row[0]) is not int or row[0] < 1 or row[0] > 4 for row in versions):
-            raise ValueError('源数据库 schema 版本不受支持，必须升级到 4')
+        if not versions or any(type(row[0]) is not int or row[0] < 1 or row[0] > 5 for row in versions):
+            raise ValueError('源数据库 schema 版本不受支持，必须升级到 5')
         sqlite = stack.enter_context(closing(Database(str(source))))
-        if sqlite.one('SELECT MIN(version) AS v FROM schema_version')['v'] != 4:
-            raise ValueError('源数据库 schema 版本必须为 4')
+        if sqlite.one('SELECT MIN(version) AS v FROM schema_version')['v'] != 5:
+            raise ValueError('源数据库 schema 版本必须为 5')
         db = stack.enter_context(closing(Database.from_config(config)))
         nonempty = [table for table in TABLES if db.one('SELECT COUNT(*) AS n FROM `' + table + '`')['n']]
         if nonempty:
@@ -519,7 +519,7 @@ def mysql_schema_checks(dialect):
         if 'schema_version' in present:
             cursor.execute('SELECT version FROM schema_version')
             versions = cursor.fetchall()
-            results.append((bool(versions) and all(row['version'] == 4 for row in versions), '数据库 schema 版本 4'))
+            results.append((bool(versions) and all(row['version'] == 5 for row in versions), '数据库 schema 版本 5'))
         return results
 
 
@@ -570,7 +570,7 @@ def check(config, path=None):
         active_db = owned_db or config.db
         if active_db.backend == 'sqlite':
             versions = active_db.query('SELECT version FROM schema_version')
-            results.append((bool(versions) and all(row['version'] == 4 for row in versions), '数据库 schema 版本 4'))
+            results.append((bool(versions) and all(row['version'] == 5 for row in versions), '数据库 schema 版本 5'))
             rows = active_db.query('PRAGMA integrity_check')
             results.append((all(list(row.values()) == ['ok'] for row in rows), 'SQLite integrity_check'))
             results.append((not active_db.query('PRAGMA foreign_key_check'), 'SQLite foreign_key_check'))

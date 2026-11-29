@@ -116,7 +116,7 @@ class ManageTest(unittest.TestCase):
         restored = self.command('restore', str(archive_path))
         self.assertEqual(restored.returncode, 0, restored.stderr)
         self.assertEqual(len(self.query('SELECT * FROM users')), 1)
-        self.assertEqual(self.query('SELECT version FROM schema_version')[0]['version'], 4)
+        self.assertEqual(self.query('SELECT version FROM schema_version')[0]['version'], 5)
         self.assertEqual(self.query('SELECT regions FROM pages')[0]['regions'], regions)
         self.assertTrue(list(self.root.glob('data.before-restore-*')))
 

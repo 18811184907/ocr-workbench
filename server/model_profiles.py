@@ -203,6 +203,8 @@ class ModelProfiles:
             if self.active_id() == model_id:
                 raise ServiceError('MODEL_IN_USE', '不能删除当前使用的模型', 409)
             self.db.execute('DELETE FROM model_profiles WHERE id=?', (model_id,))
+            # Categories routed to the deleted model fall back to the active model.
+            self.db.execute('UPDATE categories SET model_id=NULL WHERE model_id=?', (model_id,))
             audit.write(self.db, 'model_delete', actor, ip, detail=dict(id=model_id, name=row['name']))
         return dict(ok=True)
 

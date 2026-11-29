@@ -1,10 +1,12 @@
 (function(root, factory) {
   "use strict";
   if(typeof module === "object" && module.exports)
-    module.exports = factory(require('./management-common.js'), require('./management-models.js'));
+    module.exports = factory(require('./management-common.js'), require('./management-models.js'),
+      require('./management-categories.js'));
   else
-    root.OCRManagementAdmin = factory(root.OCRManagementCommon, root.OCRManagementModels);
-})(typeof globalThis !== "undefined" ? globalThis : this, function(OCRManagementCommon, OCRManagementModels) {
+    root.OCRManagementAdmin = factory(root.OCRManagementCommon, root.OCRManagementModels, root.OCRManagementCategories);
+})(typeof globalThis !== "undefined" ? globalThis : this, function(OCRManagementCommon, OCRManagementModels,
+  OCRManagementCategories) {
   "use strict";
   var common = OCRManagementCommon;
   var { ACTIONS, settingLabel, isBytes, displayValue, actionLabel, localTime,
@@ -39,7 +41,8 @@
     status.setAttribute("role", "status");
     host.appendChild(status);
     var panes = {}, tabButtons = {};
-    [["models", "模型配置", "ti-cpu"], ["settings", "运行参数", "ti-adjustments-horizontal"],
+    [["models", "模型配置", "ti-cpu"], ["categories", "材料类别", "ti-tags"],
+      ["settings", "运行参数", "ti-adjustments-horizontal"],
       ["users", "账号管理", "ti-users"], ["audit", "审计日志", "ti-file-text"], ["stats", "运行状态", "ti-activity"]].forEach(
       function(pair) {
         var tab = button("", function() {
@@ -73,6 +76,7 @@
     paneHead(panes.stats, "运行状态", "运行状态每 30 秒刷新一次。");
 
     var models = OCRManagementModels.mount(panes.models, options);
+    var categories = OCRManagementCategories.mount(panes.categories, options);
 
     // 整页只留一个 h1：当前分页的栏目标题为 h1，隐藏分页的标题降为 h2。
     function child(node, cls) {
@@ -732,6 +736,8 @@
         return;
       if(name !== selected && selected === 'models')
         models.hide();
+      if(name !== selected && selected === 'categories')
+        categories.hide();
       selected = name;
       stopStats();
       Object.keys(panes).forEach(function(key) {
@@ -743,6 +749,7 @@
         return;
       var loader = {
         models: models.load,
+        categories: categories.load,
         users: loadUsers,
         audit: async function() {
           if(!users.length)

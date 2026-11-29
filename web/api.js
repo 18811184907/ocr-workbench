@@ -348,6 +348,26 @@
         return send('/admin/models/test', 'POST', data);
       },
 
+      listCategories: function() {
+        return get('/categories');
+      },
+
+      listAdminCategories: function() {
+        return get('/admin/categories');
+      },
+
+      createCategory: function(data) {
+        return send('/admin/categories', 'POST', data);
+      },
+
+      updateCategory: function(categoryId, data) {
+        return send('/admin/categories/' + id(categoryId), 'PUT', data);
+      },
+
+      deleteCategory: function(categoryId) {
+        return send('/admin/categories/' + id(categoryId), 'DELETE');
+      },
+
       getSettings: function() {
         return get('/admin/settings');
       },

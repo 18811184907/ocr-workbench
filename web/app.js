@@ -18,6 +18,9 @@
     routeName = name;
     for(const view of document.querySelectorAll('.view'))
       view.hidden = view.id !== name;
+    // 管理员可能刚改过类别：进入能上传的页面时重新拉取类别清单。
+    if(name === 'home' || name === 'work')
+      uploads.refreshCategories();
     for(const b of document.querySelectorAll('.nav-link'))
       b.classList.toggle('active', b.dataset.route === name);
     work.hide();

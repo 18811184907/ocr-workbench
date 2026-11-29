@@ -5,6 +5,43 @@
     const api = options.api, ui = OCRUI, work = options.work;
     let busy = false;
     const pending = new Map();
+    const pickers = ['upload-category', 'upload-category-work'];
+
+    // 首页与工作台各有一个类别下拉框，选择互相同步；没有启用类别时隐藏。
+    async function refreshCategories() {
+      let items = [];
+      try {
+        items = (await api.listCategories()).items || [];
+      }
+      catch(error) {
+        items = [];
+      }
+      const keep = ui.$('upload-category').value;
+      for(const id of pickers) {
+        const select = ui.$(id);
+        select.textContent = '';
+        const auto = document.createElement('option');
+        auto.value = '';
+        auto.textContent = '不指定类别';
+        select.appendChild(auto);
+        for(const item of items) {
+          const option = document.createElement('option');
+          option.value = item.name;
+          option.textContent = item.name;
+          if(item.description)
+            option.title = item.description;
+          select.appendChild(option);
+        }
+        select.value = items.some(item => item.name === keep) ? keep : '';
+      }
+      ui.$('upload-category-row').hidden = !items.length;
+      ui.$('upload-category-work').hidden = !items.length;
+    }
+    for(const id of pickers)
+      ui.$(id).addEventListener('change', event => {
+        for(const other of pickers)
+          ui.$(other).value = event.target.value;
+      });
 
     async function uploadPages(doc, total, produce) {
       const state = {
@@ -74,11 +111,11 @@
             if(!check.ok)
               throw new Error(check.reason);
             ui.toast('正在处理 ' + file.name);
+            const chosen = ui.$('upload-category').value;
             const consume = async (total, produce) => {
               const doc = (await api.createDocument({
                 name: file.name,
-                category: check.type === 'pdf' ? 'PDF 文档' :
-                  '图片',
+                category: chosen || (check.type === 'pdf' ? 'PDF 文档' : '图片'),
                 page_count: total
               })).document;
               await work.open(doc.id);
@@ -153,6 +190,7 @@
     return {
       importFiles: importFiles,
       renderRetry: renderRetry,
+      refreshCategories: refreshCategories,
       busy: () => busy,
       clear: () => pending.clear()
     };

@@ -2288,3 +2288,101 @@
     padding: 16px;
   }
 }
+
+/* 材料类别：左表右表单，窄屏上下排列。 */
+.category-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: 16px;
+  align-items: start;
+}
+
+.category-layout .category-form[hidden] {
+  display: none;
+}
+
+.category-list table {
+  table-layout: fixed;
+}
+
+.category-list th,
+.category-list td {
+  padding: 12px 14px;
+}
+
+.category-list th:nth-child(1) { width: 18%; }
+.category-list th:nth-child(3) { width: 20%; }
+.category-list th:nth-child(4) { width: 12%; }
+.category-list th:nth-child(5) { width: 26%; }
+
+.category-desc {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #575c73;
+}
+
+.category-name {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.category-ops {
+  white-space: nowrap;
+}
+
+.category-ops .btn {
+  height: 30px;
+  padding: 0 10px;
+  margin-right: 6px;
+}
+
+.category-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  background: #fff;
+  border: 1px solid #e8eaf2;
+  border-radius: 12px;
+}
+
+.category-form h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.category-form textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid #e8eaf2;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 13px;
+  resize: vertical;
+}
+
+.category-hint {
+  color: #6b7089;
+  font-size: 12px;
+}
+
+.category-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.category-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (max-width: 1100px) {
+  .category-layout {
+    grid-template-columns: 1fr;
+  }
+}

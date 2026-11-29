@@ -442,3 +442,42 @@ footer button {
   font-size: 9px;
   color: #828cc8;
 }
+
+/* 上传时选择材料类别：放在上传卡片外，避免点下拉框触发选文件。 */
+.upload-category {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 12px auto 0;
+  font-size: 13px;
+  color: #575c73;
+}
+
+.upload-category select {
+  height: 34px;
+  min-width: 180px;
+  padding: 0 10px;
+  border: 1px solid #e8eaf2;
+  border-radius: 8px;
+  background: #fff;
+  color: #242943;
+  font: inherit;
+}
+
+.upload-category small {
+  color: #9ba4ba;
+  font-size: 12px;
+}
+
+.upload-category-mini {
+  width: 100%;
+  height: 32px;
+  margin-bottom: 8px;
+  padding: 0 8px;
+  border: 1px solid #e8eaf2;
+  border-radius: 8px;
+  background: #fff;
+  color: #242943;
+  font-size: 13px;
+}

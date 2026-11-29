@@ -222,6 +222,13 @@ MYSQL_SCHEMA = [
     max_tokens INTEGER NOT NULL, temperature DOUBLE, extra_headers_json MEDIUMTEXT NOT NULL DEFAULT ('{}'),
     extra_body_json MEDIUMTEXT NOT NULL DEFAULT ('{}'), created_at VARCHAR(40), updated_at VARCHAR(40))""",
 ]
+SQLITE_CATEGORIES = """CREATE TABLE IF NOT EXISTS categories(id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL,
+    description TEXT NOT NULL DEFAULT '', model_id INTEGER, prompt TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1, sort INTEGER NOT NULL DEFAULT 0, created_at TEXT, updated_at TEXT)"""
+MYSQL_CATEGORIES = """CREATE TABLE IF NOT EXISTS categories(id INTEGER PRIMARY KEY AUTO_INCREMENT,
+    name VARCHAR(255) UNIQUE NOT NULL, description MEDIUMTEXT NOT NULL, model_id INTEGER NULL,
+    prompt MEDIUMTEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, sort INTEGER NOT NULL DEFAULT 0,
+    created_at VARCHAR(40), updated_at VARCHAR(40)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"""
 MYSQL_SCHEMA = [sql + ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci'
                 for sql in MYSQL_SCHEMA]
 
@@ -254,26 +261,29 @@ class Database:
             self.execute('CREATE TABLE IF NOT EXISTS schema_version(version INTEGER NOT NULL) ENGINE=InnoDB')
             row = self.one('SELECT MAX(version) AS version FROM schema_version')
             version = row['version'] or 0
-            if version > 4:
+            if version > 5:
                 raise ValueError('数据库版本高于当前程序支持的版本')
             if version == 0:
                 for statement in MYSQL_SCHEMA:
                     self.execute(statement)
                 self.execute('INSERT INTO schema_version VALUES(3)')
                 version = 3
-            elif version not in (3, 4):
+            elif version not in (3, 4, 5):
                 raise ValueError('Unsupported MySQL schema version')
             if version < 4:
                 # MySQL DDL commits implicitly: tolerate a restart after ADD COLUMN.
                 if not self.one("SHOW COLUMNS FROM pages LIKE 'regions'"):
                     self.execute('ALTER TABLE pages ADD COLUMN regions TEXT NULL')
                 self.execute('UPDATE schema_version SET version=4')
+            if version < 5:
+                self.execute(MYSQL_CATEGORIES)
+                self.execute('UPDATE schema_version SET version=5')
             return
         with self.transaction():
             self.conn.execute('CREATE TABLE IF NOT EXISTS schema_version(version INTEGER NOT NULL)')
             row = self.conn.execute('SELECT MAX(version) FROM schema_version').fetchone()
             version = row[0] or 0
-            if version > 4:
+            if version > 5:
                 raise ValueError('数据库版本高于当前程序支持的版本')
             if version < 1:
                 for statement in SCHEMA:
@@ -297,6 +307,9 @@ class Database:
             if version < 4:
                 self.execute('ALTER TABLE pages ADD COLUMN regions TEXT')
                 self.execute('UPDATE schema_version SET version=4')
+            if version < 5:
+                self.execute(SQLITE_CATEGORIES)
+                self.execute('UPDATE schema_version SET version=5')
 
     @contextmanager
     def transaction(self):

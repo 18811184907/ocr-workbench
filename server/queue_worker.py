@@ -13,6 +13,7 @@ from .db import now, OperationalError, is_busy
 from .ocr_client import ServiceError, recognize
 from .tidy import tidy, join_strips
 from .grounding import render
+from .categories import Categories
 
 
 NEAR_LIMIT_RATIO = 0.85
@@ -235,13 +236,14 @@ class QueueWorker:
                 if page_id in self.recovering:
                     self.db.execute("UPDATE pages SET status='queued' WHERE id=? AND status='recognizing'", (page_id,))
                     self.recovering.discard(page_id)
-            page = self.db.one('SELECT p.*,d.name,d.page_count,d.user_id,d.batch_id FROM pages p '
+            page = self.db.one('SELECT p.*,d.name,d.page_count,d.user_id,d.batch_id,d.category FROM pages p '
                                'JOIN documents d ON d.id=p.document_id '
                                "WHERE p.id=? AND p.status='queued' AND d.deleted_at IS NULL",
                                (page_id,))
             if not page:
                 return
-            config = self.config.snapshot() if hasattr(self.config, 'snapshot') else self.config
+            # 按材料类别选模型和提示词；类别未配置或已停用时用当前启用模型。
+            config = Categories(self.config).route(page['category'])
             label = getattr(config, 'model_label', '模拟模式' if config.mock else '默认模型 · ' + config.model)
             self.db.execute('UPDATE pages SET model_label=? WHERE id=?', (label, page_id))
             self.db.execute("UPDATE pages SET status='recognizing',attempts=attempts+1,updated_at=? WHERE id=?",

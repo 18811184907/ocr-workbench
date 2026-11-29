@@ -12,6 +12,7 @@ from .documents import fail
 from .security import public_user
 from .model_probe import probe_model
 from .model_profiles import ModelProfiles, invalid
+from .categories import Categories
 
 
 def pagination(query):
@@ -42,6 +43,7 @@ class AdminAPI:
         self.app, self.db, self.config = app, app.db, app.config
         self.test_lock = threading.Lock()
         self.models = ModelProfiles(self.config)
+        self.categories = Categories(self.config)
 
     def settings(self):
         return dict(items=self.config.items(), upstream_configured=bool(self.config.snapshot().api_url),
@@ -51,6 +53,17 @@ class AdminAPI:
         if user['role'] != 'admin':
             fail('FORBIDDEN', '需要管理员权限', 403)
         resource = parts[0] if parts else ''
+        if resource == 'categories':
+            if parts == ['categories']:
+                if method == 'GET':
+                    return self.categories.listing()
+                if method == 'POST':
+                    return self.categories.save(data, actor=user, ip=ip)
+            if len(parts) == 2 and parts[1].isdigit():
+                if method == 'PUT':
+                    return self.categories.save(data, int(parts[1]), user, ip)
+                if method == 'DELETE':
+                    return self.categories.delete(int(parts[1]), user, ip)
         if resource == 'models':
             if parts == ['models']:
                 if method == 'GET':

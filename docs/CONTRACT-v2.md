@@ -270,3 +270,9 @@ PageDetail      = {id,page_no,status,text,model_text,model_text_changed:bool,fin
   - **交互**：仅匹配成功的卡片可点击或按 Enter 定位并显示指针手势。原件画 `.source-highlight.exact` 实线框，点击原件只有落在框内才选中对应区块，框外不选择。无 regions 时卡片和原件点击均不定位。缩放、滚动、手机切栏、切页与切模式清除高亮沿用修订 14。
   - **模拟约定**：仅 mock 模式，文件名含小写 ground 时返回一个标题、一段正文、一张含两行数据的表格和一个空 image 段的 grounding 样例。fail 优先报错，blank 仍为空，long 仍截断；未含 ground 的 table 及普通文件规则不变；同时含 ground 与 table 时使用 grounding 表格样例。
   - **模型预设**：增加“硅基流动 DeepSeek-OCR（带坐标）”，openai 协议，地址 `https://api.siliconflow.cn/v1`，模型 `deepseek-ai/DeepSeek-OCR`，提示词 `<|grounding|>Convert the document to markdown.`，说明“返回每块坐标，可点击解析定位原文”。
+- 2026-11-29 修订 16：材料类别与按类选模型（智能分类方案第一期，方案见 docs/plans/2026-11-29-auto-classify.md）。
+  - **存储**：schema_version 升至 5；SQLite 与 MySQL 均新增 `categories(id,name UNIQUE,description,model_id NULL,prompt,enabled,sort,created_at,updated_at)`。documents 不改结构，仍以 category 文字关联类别名称。备份、恢复与 SQLite→MySQL 迁移的表清单加入 categories，版本检查改为 5。
+  - **管理接口**（仅管理员）：`GET /api/admin/categories` 返回 `{items:[{id,name,description,model_id,model_name,prompt,enabled,sort,updated_at}]}`，按 sort、id 排序；`POST /api/admin/categories` 新建，`PUT /api/admin/categories/{id}` 部分更新，`DELETE /api/admin/categories/{id}` 删除。字段：name 1–50 字（去掉首尾空格，不得为「未分类」「智能识别」），description、prompt 0–2000 字，model_id 为 null（跟随当前启用模型）或已存在的模型 id（0 为默认模型），enabled 布尔，sort 整数。重名返回 409 DUPLICATE_NAME，未知字段或非法值返回 400 BAD_REQUEST 并带 details.field，模型不存在返回 404。审计动作 category_create、category_update、category_delete，detail 记 id、name 与改动字段名。
+  - **经办人接口**：`GET /api/categories` 返回启用类别 `{items:[{id,name,description}]}`，供上传时选择。
+  - **路由规则**：识别任务和分段识别按材料 category 查找同名且启用的类别；类别指定了模型时用该模型配置，否则用当前启用模型；类别 prompt 非空时替换该模型的提示词。类别不存在、已停用或所指模型已删除时用当前启用模型。删除模型时，指向它的类别 model_id 置为 null。页面 model_label 照常记录实际使用的模型。
+  - **界面**：设置页左栏新增「材料类别」，左侧列表、右侧编辑表单。首页上传卡片下方与工作台「上传材料」按钮上方各有一个类别下拉框，两者同步；有启用类别时才显示。选「不指定类别」时沿用按文件类型填写「PDF 文档」或「图片」。
