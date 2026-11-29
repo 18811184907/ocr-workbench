@@ -186,6 +186,10 @@ class Documents:
                 self.require_routed(doc)
                 if value == '智能识别':
                     fail()
+                # 智能判断或问答确认的类别被人工改掉时留痕，供运行状态统计改正率。
+                if doc.get('category_source') in ('model', 'answered'):
+                    self.event('classify_corrected', doc, user, ip,
+                               detail=dict(source=doc['category_source'], from_category=doc['category'], to=value))
                 self.db.execute("UPDATE documents SET category_source='user',classify_result=NULL WHERE id=?",
                                 (doc['id'],))
             changed = True

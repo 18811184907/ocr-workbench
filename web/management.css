@@ -2386,3 +2386,20 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* 运行状态：智能分类统计表 */
+.classify-stats {
+  margin-top: 16px;
+}
+
+.classify-stats-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.classify-stats-head h3 {
+  margin: 0;
+  font-size: 15px;
+}

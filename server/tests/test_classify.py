@@ -183,6 +183,33 @@ class ClassifyHTTP(unittest.TestCase):
         self.assertTrue(db.one("SELECT id FROM audit_log WHERE action='classify_timeout' AND document_id=?", (other['id'],)))
 
 
+    def test_correction_audit_and_stats(self):
+        doc = self.create('合同-首页.png')
+        self.upload(doc, 1)
+        doc = self.until(doc, 'routed')
+        self.assertEqual(doc['classification']['source'], 'model')
+        status, body, _ = self.call('PUT', '/api/documents/{}'.format(doc['id']),
+                                    {'version': doc['version'], 'category': '证件'})
+        self.assertEqual(status, 200, body)
+        asked = self.create('cls-ask-待确认.png')
+        self.upload(asked, 1)
+        self.until(asked, 'awaiting')
+        events = self.server.application.db.query("SELECT detail_json FROM audit_log WHERE action='classify_corrected'")
+        self.assertEqual(len(events), 1)
+        self.assertEqual(json.loads(events[0]['detail_json'])['from_category'], '合同')
+        status, body, _ = self.call('GET', '/api/admin/stats', cookie=self.admin_cookie)
+        self.assertEqual(status, 200, body)
+        stats = body['classification']
+        self.assertEqual((stats['days'], stats['awaiting']), (30, 1))
+        self.assertIn(dict(category='合同', auto=0, answered=0, corrected=1), stats['items'])
+        # 改类别后来源变为手选，不再计入自动路由；再改一次不重复记改正。
+        doc = self.get_document(doc)
+        self.assertEqual(doc['classification']['source'], 'user')
+        self.call('PUT', '/api/documents/{}'.format(doc['id']), {'version': doc['version'], 'category': '报表'})
+        count = self.server.application.db.one("SELECT COUNT(*) AS n FROM audit_log WHERE action='classify_corrected'")['n']
+        self.assertEqual(count, 1)
+
+
 class ClassifyParsing(unittest.TestCase):
     def test_parse_cleanup_limits_and_invalid_probabilities(self):
         from server.classify import parse

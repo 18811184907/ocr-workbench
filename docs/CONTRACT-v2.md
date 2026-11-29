@@ -309,3 +309,8 @@ PageDetail      = {id,page_no,status,text,model_text,model_text_changed:bool,fin
 摘要与详情均返回 `classification:{status,source,candidates,question,round,full_list}`。状态为 `classifying`、`awaiting` 或 `routed`。来源包括 `user`（手选）、`model`（自动路由）、`answered`（经办人确认）、`fallback`（通用识别）。历史材料的空状态、空来源分别按 `routed`、`user` 显示。候选项含 `category,p,reason`；模型自动路由时保留第一名概率供类别标签显示，已路由材料的候选和问题可为 null。`full_list` 默认 false，第 2 轮仍需确认时为 true。作业台沿用现有刷新机制，从等待状态刷新到已路由状态。
 
 **模拟分类。** 仅在 mock 模式下按文件名触发。含 `cls-fail` 时返回非 JSON，含 `cls-ask` 时返回最多两个启用类别、第一名 0.62 并附确认问题。含启用类别名时该类别取 0.95，其余文件取第一启用类别、概率 0.5。整页识别继续使用原有模拟规则。
+- 2026-11-29 修订 18：智能分类第三期——评测脚本与运行状态统计。
+  - **改正留痕**：经办人修改类别时，若材料原来源为 model 或 answered，写审计 `classify_corrected`，detail 为 `{source, from_category, to}`；修改后来源变为 user，再次修改不重复记录。
+  - **运行状态**：`GET /api/admin/stats` 增加 `classification: {days:30, awaiting, items:[{category, auto, answered, corrected}]}`。auto、answered 按近 30 天新建且来源为 model、answered 的材料计数；corrected 按近 30 天 classify_corrected 的 from_category 计数；awaiting 为当前待确认类别的材料数。运行状态页在统计卡片下方显示「智能分类（近 30 天）」表，改正率 = corrected /（auto + answered）。
+  - **审计名称**：界面为 category_create/update/delete 与 classify_auto/awaiting/answer/timeout/corrected 显示中文动作名。
+  - **评测脚本**：`python qa/classify/bench.py --samples <目录> [--config 配置] [--threshold 80] [--out 报告.md]`。样本目录下每个子目录名为启用类别名，放该类首页图片；只读数据库，调用管理员配置的分类模型（与线上相同的提示词、解析和一次重试），输出每类准确率、混淆、平均耗时、自动路由准确率、提问比例和区分度，并按方案第六节门槛给结论。样本与报告目录 `qa/classify/samples/`、`qa/classify/out/` 不入库。

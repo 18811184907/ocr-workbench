@@ -4,6 +4,7 @@ import io
 import json
 import shutil
 import threading
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import audit
@@ -48,6 +49,29 @@ class AdminAPI:
     def settings(self):
         return dict(items=self.config.items(), upstream_configured=bool(self.config.snapshot().api_url),
                     mode='mock' if self.config.mock else 'live')
+
+    def classification_stats(self, days=30):
+        """近 days 天每类：智能自动路由、问答确认、事后被改类别的份数，以及当前待确认数。"""
+        cutoff = (datetime.now().astimezone() - timedelta(days=days)).isoformat(timespec='seconds')
+        rows = {}
+        for row in self.db.query('SELECT category,category_source,COUNT(*) AS n FROM documents '
+                                 "WHERE deleted_at IS NULL AND created_at>=? AND category_source IN ('model','answered') "
+                                 'GROUP BY category,category_source', (cutoff,)):
+            item = rows.setdefault(row['category'], dict(category=row['category'], auto=0, answered=0, corrected=0))
+            item['auto' if row['category_source'] == 'model' else 'answered'] += row['n']
+        for row in self.db.query("SELECT detail_json FROM audit_log WHERE action='classify_corrected' AND time>=?",
+                                 (cutoff,)):
+            try:
+                name = json.loads(row['detail_json'] or '{}').get('from_category')
+            except ValueError:
+                continue
+            if isinstance(name, str):
+                item = rows.setdefault(name, dict(category=name, auto=0, answered=0, corrected=0))
+                item['corrected'] += 1
+        awaiting = self.db.one("SELECT COUNT(*) AS n FROM documents WHERE deleted_at IS NULL "
+                               "AND category_status='awaiting'")['n']
+        items = sorted(rows.values(), key=lambda r: (-(r['auto'] + r['answered']), r['category']))
+        return dict(days=days, awaiting=awaiting, items=items)
 
     def dispatch(self, method, parts, data, query, user, ip):
         if user['role'] != 'admin':
@@ -180,6 +204,7 @@ class AdminAPI:
                         disk=dict(db_bytes=self.db.size_bytes(),
                                   images_bytes=sum(p.stat().st_size for p in images.rglob('*') if p.is_file()),
                                   free_bytes=shutil.disk_usage(str(root)).free),
+                        classification=self.classification_stats(),
                         model=dict(mode='mock' if self.config.mock else 'live', model=active.model,
                                    active_id=active.active_model_id, name=active.model_name,
                                    protocol=active.protocol, external=active.external,

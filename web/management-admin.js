@@ -699,6 +699,9 @@
       window.addEventListener('beforeunload', beforeUnload);
     var statsGrid = el("div", undefined, "v2StatsGrid");
     panes.stats.appendChild(statsGrid);
+    var classifyBox = el("div", undefined, "classify-stats");
+    classifyBox.setAttribute("data-testid", "classify-stats");
+    panes.stats.appendChild(classifyBox);
 
     function bytes(n) {
       n = Number(n || 0);
@@ -732,8 +735,36 @@
           card.appendChild(el("strong", String(pair[1] == null ? "—" : pair[1])));
           statsGrid.appendChild(card);
         });
+      renderClassifyStats(stats.classification);
       status.textContent = "更新于 " + new Date().toLocaleTimeString("zh-CN", {
         hour12: false
+      });
+    }
+
+    // 智能分类近 30 天按类别统计；改正率 = 事后被改类别 / (自动路由 + 问答确认)。
+    function renderClassifyStats(data) {
+      classifyBox.textContent = "";
+      if(!data)
+        return;
+      var head = el("div", undefined, "classify-stats-head");
+      head.appendChild(el("h3", "智能分类（近 " + data.days + " 天）"));
+      head.appendChild(el("span", "当前待确认类别 " + data.awaiting + " 份", "v2PaneDesc"));
+      classifyBox.appendChild(head);
+      var body = table(classifyBox, ["类别", "自动路由", "问答确认", "事后改类别", "改正率"]);
+      if(!data.items.length) {
+        var row = el("tr"), cell = el("td", "暂无智能分类记录", "muted");
+        cell.colSpan = 5;
+        row.appendChild(cell);
+        body.appendChild(row);
+        return;
+      }
+      data.items.forEach(function(item) {
+        var row = el("tr"), base = item.auto + item.answered;
+        [item.category, item.auto, item.answered, item.corrected,
+          base ? Math.round(item.corrected / base * 100) + "%" : "—"].forEach(function(value) {
+          row.appendChild(el("td", String(value)));
+        });
+        body.appendChild(row);
       });
     }
 

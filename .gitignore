@@ -27,3 +27,7 @@ qa/bench/results/
 # 原件定位验收样本（含使用者真实材料）与输出图，只留本地
 qa/locate/fixtures/
 qa/locate/out/
+
+# 智能分类评测样本（可能含真实材料）与报告，只留本地
+qa/classify/samples/
+qa/classify/out/
