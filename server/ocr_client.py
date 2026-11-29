@@ -66,6 +66,8 @@ def recognize(data, size, config, mock=False):
     if hasattr(config, 'snapshot'):
         config = config.snapshot()
     if mock:
+        if 'classify_mock' in data:
+            return data['classify_mock'], 'stop', {}
         time.sleep(random.uniform(0.3, 1.2))
         name = data['filename']
         if 'fail' in name:

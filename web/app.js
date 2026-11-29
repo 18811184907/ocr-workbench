@@ -19,8 +19,10 @@
     for(const view of document.querySelectorAll('.view'))
       view.hidden = view.id !== name;
     // 管理员可能刚改过类别：进入能上传的页面时重新拉取类别清单。
-    if(name === 'home' || name === 'work')
-      uploads.refreshCategories();
+    if(name === 'home' || name === 'workspace')
+      await uploads.refreshCategories();
+    if(token !== routeSerial)
+      return;
     for(const b of document.querySelectorAll('.nav-link'))
       b.classList.toggle('active', b.dataset.route === name);
     work.hide();
@@ -88,6 +90,9 @@
   work = OCRWorkspace.create({
     api: api,
     user: () => session && session.user(),
+    settings: () => session.settings(),
+    categories: () => uploads.categories(),
+    batchIds: id => uploads.batchIds(id),
     route: route,
     onUploadRefresh: async () => work.refresh()
   });
@@ -112,6 +117,7 @@
   uploads = OCRUpload.create({
     api: api,
     work: work,
+    user: () => session.user(),
     settings: () => session.settings()
   });
   for(const b of document.querySelectorAll('[data-route]'))

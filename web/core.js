@@ -275,9 +275,13 @@
 
   // Placeholder for a page without displayable text: animated while work is pending,
   // static for abnormal pages, null when the plain hint is enough.
-  function pendingIllustration(page, splitting) {
+  function pendingIllustration(page, splitting, classificationStatus) {
     if(!page || String(page.text || '').trim())
       return null;
+    if(classificationStatus === 'awaiting')
+      return {label: '等待确认类别', detail: '在上方选定类别后开始识别', animated: false};
+    if(classificationStatus === 'classifying')
+      return {label: '正在判断类别…', animated: true};
     if(splitting)
       return {label: '分段重识别中…', animated: true};
     const label = {waiting: '等待识别…', queued: '排队中…', recognizing: '识别中…'}[page.status];
@@ -286,6 +290,44 @@
     if(['failed', 'empty', 'truncated', 'cancelled'].includes(page.status))
       return {label: '', animated: false};
     return null;
+  }
+
+  function probabilityLabel(p) {
+    return typeof p === 'number' && Number.isFinite(p) ? Math.round(p * 100) + '%' : '';
+  }
+
+  function classificationCard(doc, categories) {
+    const c = doc.classification || {};
+    if(c.status !== 'awaiting' && c.status !== 'classifying')
+      return null;
+    const candidates = c.candidates || [], best = candidates[0], full = !!c.full_list;
+    let options = candidates.map(candidate => {
+      const percent = probabilityLabel(candidate.p);
+      return {name: candidate.category, label: candidate.category + (percent ? ' · ' + percent : ''), subtitle: candidate.reason || ''};
+    });
+    if(full) {
+      options = categories.map(item => {
+        const percent = best && best.category === item.name ? probabilityLabel(best.p) : '';
+        return {name: item.name, label: item.name, subtitle: percent ? '倾向 ' + percent : ''};
+      });
+      const first = best && options.find(item => item.name === best.category);
+      if(first)
+        options = [first].concat(options.filter(item => item !== first));
+    }
+    return {question: c.question || '请选择这份材料的类别', round: c.round || 1, full, busy: c.status === 'classifying', options};
+  }
+
+  function categoryBadge(doc) {
+    const c = doc.classification || {}, name = doc.category || '未分类';
+    if(c.status === 'awaiting') return {text: '待确认类别', tone: 'awaiting'};
+    if(c.status === 'classifying') return {text: '判断中', tone: 'accent'};
+    if(c.source === 'answered') return {text: name + ' · 经办人确认', tone: 'accent'};
+    if(c.source === 'fallback') return {text: '未分类 · 通用模型', tone: 'neutral'};
+    if(c.source === 'model') {
+      const first = (c.candidates || [])[0], percent = first && probabilityLabel(first.p);
+      return {text: name + ' · 智能' + (percent ? ' ' + percent : ''), tone: 'model'};
+    }
+    return {text: doc.sample ? name : name + ' · 手选', tone: 'neutral'};
   }
 
   // 原件页脚状态标签：识别完成返回 null（不显示），其余给出文案与色调（warn/run/idle）。
@@ -1145,6 +1187,8 @@
     recognitionStatus,
     recognitionName,
     pendingIllustration,
+    categoryBadge,
+    classificationCard,
     pageStateLabel,
     reviewReadiness,
     validateFile,

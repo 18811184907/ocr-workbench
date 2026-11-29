@@ -171,13 +171,17 @@ class MysqlManageTest(unittest.TestCase):
 
     def test_migration_preserves_all_rows_ids_and_next_insert(self):
         source, sqlite = self.source()
+        sqlite.execute("UPDATE documents SET category_source='answered',category_status='routed', "
+                       "classify_result='{}',classify_ms=105,user_note='测试说明' WHERE id=61")
+        sqlite.execute("INSERT INTO category_feedback(id,document_id,candidates,question,answer,final,created_at) "
+                       "VALUES(7,61,'[]','选定类别','合同','合同','now')")
         sqlite.execute('UPDATE pages SET regions=?',
                        (json.dumps([dict(bbox=[0, 0, 1, 1], start=0, end=4)]),))
         sqlite.execute("INSERT INTO users(id,username,display_name,role,password_hash,created_at) VALUES(0,'zero','Zero','operator','hash','now')")
         existing = self.image()
         self.assertEqual(self.cli('migrate-to-mysql', '--from', str(source)), 0)
         for table in ('users', 'sessions', 'batches', 'documents', 'pages', 'favorites',
-                      'audit_log', 'settings', 'model_profiles'):
+                      'audit_log', 'settings', 'model_profiles', 'category_feedback'):
             columns = [row['name'] for row in sqlite.query('PRAGMA table_info(`' + table + '`)')]
             sql = 'SELECT ' + ','.join('`' + col + '`' for col in columns) + ' FROM `' + table + '`'
             self.assertEqual(sqlite.query(sql + ' ORDER BY 1'), self.db.query(sql + ' ORDER BY 1'), table)
@@ -187,6 +191,7 @@ class MysqlManageTest(unittest.TestCase):
                 ('documents', "INSERT INTO documents(batch_id,user_id,name,page_count) VALUES(51,41,'Next',1)"),
                 ('pages', "INSERT INTO pages(document_id,page_no,status) VALUES(61,2,'done')"),
                 ('audit_log', "INSERT INTO audit_log(time,action) VALUES('now','next')"),
+                ('category_feedback', "INSERT INTO category_feedback(document_id,answer) VALUES(61,'next')"),
                 ('model_profiles', "INSERT INTO model_profiles(name,protocol,base_url,model,prompt,max_tokens) VALUES('next','openai','local','m','p',1)")):
             maximum = self.db.one('SELECT MAX(id) AS n FROM `' + table + '`')['n']
             self.assertEqual(self.db.execute(sql).lastrowid, maximum + 1)
@@ -219,7 +224,7 @@ class MysqlManageTest(unittest.TestCase):
         self.assertEqual(self.cli('migrate-to-mysql', '--from', str(source)), 0)
         self.assertEqual(self.db.one('SELECT COUNT(*) AS n FROM users')['n'], 1)
         self.assertEqual((source / 'images/example.png').read_bytes(), b'source')
-        self.assertEqual(sqlite.one('SELECT version FROM schema_version')['version'], 5)
+        self.assertEqual(sqlite.one('SELECT version FROM schema_version')['version'], 6)
 
     def test_migration_rejects_future_source_and_maintenance_lock(self):
         source, sqlite = self.source()

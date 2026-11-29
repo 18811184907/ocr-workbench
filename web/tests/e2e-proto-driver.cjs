@@ -14,7 +14,7 @@ class Browser {
   clickText(selector,label){return this.evaluate(`(()=>{const e=Array.from(document.querySelectorAll(${JSON.stringify(selector)})).find(e=>e.textContent.trim()===${JSON.stringify(label)});if(!e)throw new Error('Control missing: '+${JSON.stringify(label)});if(e.disabled)throw new Error('Control disabled');e.click()})()`);}
   request(route,method='GET',body){return this.evaluate(`(async()=>{const r=await fetch('/api'+${JSON.stringify(route)},{method:${JSON.stringify(method)},headers:{'X-OCR-Request':'1','Content-Type':'application/json'},${body===undefined?'':`body:JSON.stringify(${JSON.stringify(body)}),`}cache:'no-store'});const b=await r.json();if(!r.ok||!b.ok)throw new Error(b.error?.code||'HTTP '+r.status);return b})()`);}
 }
-const root=path.resolve(__dirname,'../..'),shots=path.join(__dirname,'screenshots','proto');
+const root=path.resolve(__dirname,'../..'),shots=process.env.E2E_SCREENSHOTS||path.join(__dirname,'screenshots','proto');
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function free(port){return new Promise((resolve,reject)=>{const probe=net.createServer();probe.once('error',()=>reject(new Error('E2E port occupied: '+port)));probe.listen(port,'127.0.0.1',()=>probe.close(resolve));});}
 class ProtoPage {

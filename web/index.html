@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
     <title>勘文·OCR</title>
-    <link rel="stylesheet" href="style.css?v=20261129a">
-    <link rel="stylesheet" href="workspace.css?v=20261127c">
+    <link rel="stylesheet" href="style.css?v=20261129b">
+    <link rel="stylesheet" href="workspace.css?v=20261129b">
     <link rel="stylesheet" href="responsive.css?v=20261129a">
     <link rel="stylesheet" href="management.css?v=20261129a">
   </head>
@@ -49,6 +49,11 @@
           <span>材料类别</span>
           <select id="upload-category" data-testid="upload-category"></select>
           <small>按类别选择识别模型</small>
+        </label>
+        <label id="upload-note-row" class="upload-category" hidden>
+          <span>补充说明（选填）</span>
+          <input id="upload-note" type="text" maxlength="200" aria-describedby="upload-note-count">
+          <small id="upload-note-count">0 / 200</small>
         </label>
         <div class="home-hint" id="retention-hint"></div>
       </section>
@@ -162,7 +167,7 @@
         <div id="work-detail" class="work-detail" data-mobile-pane="text" hidden>
           <div class="work-title">
             <div>
-              <h1 id="current-name"></h1>
+              <div class="category-title"><h1 id="current-name"></h1><span id="category-badge"></span></div>
               <div class="file-meta">
                 <span id="current-meta"></span>
                 <span id="doc-status" class="status"></span>
@@ -176,6 +181,7 @@
               <button id="confirm-review" class="primary" title="请逐页对照原件，核实数字、遗漏及文字顺序">✓ 确认整份核对</button>
             </div>
           </div>
+          <section id="classification-card" aria-label="确认材料类别" hidden></section>
           <div id="mobile-pane-switch" role="group" aria-label="工作台显示栏">
             <button id="mobile-original" data-mobile-pane="original" aria-pressed="false">原件</button>
             <button id="mobile-text" data-mobile-pane="text" aria-pressed="true">文本</button>
@@ -285,7 +291,7 @@
     <script src="vendor/pdfjs/pdf.min.js"></script>
     <script src="vendor/marked/marked.umd.js"></script>
     <script src="vendor/dompurify/purify.min.js"></script>
-    <script src="core.js?v=20261127c"></script>
+    <script src="core.js?v=20261129b"></script>
     <script src="api.js?v=20261129a"></script>
     <script src="media.js?v=20261124d"></script>
     <script src="ui.js?v=20261120a"></script>
@@ -295,10 +301,10 @@
     <script src="management-common.js?v=20261120a"></script>
     <script src="management-models.js?v=20261125c"></script>
     <script src="management-categories.js?v=20261129a"></script>
-    <script src="management-admin.js?v=20261129a"></script>
-    <script src="management.js?v=20261127a"></script>
-    <script src="workspace.js?v=20261127c"></script>
-    <script src="upload.js?v=20261129a"></script>
-    <script src="app.js?v=20261129a"></script>
+    <script src="management-admin.js?v=20261129b"></script>
+    <script src="management.js?v=20261129b"></script>
+    <script src="workspace.js?v=20261129b"></script>
+    <script src="upload.js?v=20261129b"></script>
+    <script src="app.js?v=20261129b"></script>
   </body>
 </html>

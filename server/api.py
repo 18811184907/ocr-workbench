@@ -21,6 +21,7 @@ def read_version():
 from .ocr_client import validate_page
 from .queue_worker import QueueWorker
 from .categories import Categories
+from .classify import Classifier
 from .retention import Retention
 from .security import Security, public_user, token_hash
 from .maintenance import operation_guard
@@ -33,7 +34,8 @@ ROUTES = {
             r'admin/users', r'admin/audit', r'admin/audit/export', r'admin/settings', r'admin/stats', r'admin/models',
             r'categories', r'admin/categories'),
     'POST': (r'auth/login', r'auth/logout', r'auth/password', r'batches/\d+/close', r'documents',
-             r'documents/\d+/(cancel|review|export|recognize)', r'documents/\d+/pages/\d+/(restore|retry|region|split)',
+             r'documents/\d+/(cancel|review|export|recognize|classification)', r'documents/classification/batch',
+             r'documents/\d+/pages/\d+/(restore|retry|region|split)',
              r'admin/users', r'admin/users/\d+/reset-password', r'admin/settings/test-model', r'admin/models', r'admin/models/test',
              r'admin/categories'),
     'PUT': (r'documents/\d+', r'documents/\d+/(order|favorite)', r'documents/\d+/pages/\d+/(image|text)', r'admin/users/\d+', r'admin/settings', r'admin/models/active', r'admin/models/\d+',
@@ -57,14 +59,17 @@ class Application:
         self.security = Security(self.db, config)
         self.worker = QueueWorker(self.db, self.storage, config)
         self.documents = Documents(self.db, self.worker)
+        self.classifier = Classifier(self.worker)
         self.admin = AdminAPI(self)
         self.retention = Retention(self.db, self.storage, config)
         self.history_views = {}
         self.worker.start()
+        self.classifier.start()
         self.retention.start()
 
     def close(self):
         self.retention.stop()
+        self.classifier.stop()
         self.worker.stop(10)
         self.db.close()
 
@@ -92,6 +97,7 @@ class Application:
             if method == 'GET' and parts == ['auth', 'me']:
                 return dict(ok=True, user=public_user(user), settings=dict(
                     model_label=self.config.snapshot().model_label,
+                    classify_enabled=self.config.classify_enabled, classify_threshold=self.config.classify_threshold,
                     image_retention_days=self.config.image_retention_days, session_idle_minutes=self.config.session_idle_minutes,
                     limits={k: getattr(self.config, k) for k in ('max_image_bytes', 'max_pages', 'max_file_bytes',
                         'pdf_long_edge', 'image_long_edge', 'password_min_length', 'password_require_mix')})), None, user
@@ -127,6 +133,7 @@ class Application:
     def region(self, parts, data, user, ip):
         with self.db.transaction():
             doc = self.documents.get(parts[1], user, True)
+            self.documents.require_routed(doc)
             page = self.documents.page(doc, parts[3])
         payload = dict(image=data.get('image'), filename=doc['name'], page=page['page_no'], pages=doc['page_count'], request_id='region')
         size = validate_page(payload, self.config)
@@ -142,6 +149,7 @@ class Application:
         docs = self.documents
         with self.db.transaction():
             doc = docs.get(parts[1], user, True)
+            docs.require_routed(doc)
             page = docs.page(doc, parts[3])
             if page['status'] not in ('truncated', 'done', 'empty'):
                 fail('BUSY', '当前页状态不允许分段识别，请稍后重试', 409)
@@ -228,6 +236,8 @@ class Application:
                         needs=sum(d['recognition'] == 'needs' for d in summaries), exported=sum(d['export_count'] > 0 for d in summaries)))
         if parts == ['categories'] and method == 'GET':
             return Categories(self.config).listing(enabled_only=True)
+        if parts == ['documents', 'classification', 'batch'] and method == 'POST':
+            return dict(ok=True, ids=self.classifier.batch(data, user, ip))
         if parts == ['documents']:
             if method == 'POST':
                 return dict(ok=True, document=docs.create(data, user, ip, self.config))
@@ -259,6 +269,8 @@ class Application:
                     return dict(ok=True)
             if len(parts) == 3:
                 action = parts[2]
+                if method == 'POST' and action == 'classification':
+                    return dict(ok=True, document=self.classifier.answer(doc['id'], data, user, ip))
                 if method == 'PUT' and action == 'favorite':
                     favorite = data.get('favorite')
                     if type(favorite) is not bool:
@@ -338,9 +350,15 @@ class Application:
                 page = self.documents.page(doc, parts[3])
                 self.check_upload_state(page)
                 old_path = page['image_path']
+                routed = doc['category_status'] in (None, 'routed')
+                new_cover = page['page_no'] == 1 and sha != page['image_sha256']
+                if doc['category_status'] == 'awaiting' and new_cover:
+                    self.db.execute("UPDATE documents SET category_status='classifying',classify_result=NULL,"
+                                    "version=version+1,updated_at=? WHERE id=?", (now(), doc['id']))
+                    doc['category_status'] = 'classifying'
                 self.db.execute("UPDATE pages SET image_path=?,image_mime=?,image_bytes=?,image_sha256=?,image_purged_at=NULL,"
-                                "status='queued',version=version+1,updated_at=? WHERE id=?",
-                                (path, mime, len(raw), sha, now(), page['id']))
+                                "status=?,version=version+1,updated_at=? WHERE id=?",
+                                (path, mime, len(raw), sha, 'queued' if routed else 'waiting', now(), page['id']))
                 self.documents.reset_review(doc, user, ip)
                 self.documents.event('page_upload', doc, user, ip, page)
                 self.storage.commit(temporary, path)
@@ -350,7 +368,10 @@ class Application:
             self.storage.discard(temporary)
             if not committed:
                 self.storage.delete(path)
-        self.worker.enqueue(page['id'])
+        if routed:
+            self.worker.enqueue(page['id'])
+        elif doc['category_status'] == 'classifying' and page['page_no'] == 1:
+            self.classifier.submit(doc['id'])
         if old_path:
             self.storage.delete(old_path)
         return result
@@ -374,13 +395,19 @@ class Application:
             return dict(ok=True, page=docs.page_detail(docs.page(doc, page['page_no'])))
         if page['image_purged_at'] or not page['image_path']:
             fail('IMAGE_PURGED', '原件不可用，请重新上传', 410)
-        self.db.execute("UPDATE pages SET status='queued',error_code=NULL,error_message=NULL,version=version+1,updated_at=? WHERE id=?", (now(), page['id']))
+        routed = doc['category_status'] in (None, 'routed')
+        self.db.execute("UPDATE pages SET status=?,error_code=NULL,error_message=NULL,version=version+1,updated_at=? "
+                        "WHERE id=?", ('queued' if routed else 'waiting', now(), page['id']))
         docs.reset_review(doc, user, ip)
         docs.event('retry', doc, user, ip, page)
-        self.worker.enqueue(page['id'])
+        if routed:
+            self.worker.enqueue(page['id'])
+        elif page['page_no'] == 1 and doc['category_status'] == 'classifying':
+            self.classifier.submit(doc['id'])
         return dict(ok=True, page=docs.page_detail(docs.page(doc, page['page_no'])))
 
     def recognize_document(self, doc, data, user, ip):
+        self.documents.require_routed(doc)
         scope = data.get('scope')
         if scope not in ('all', 'abnormal'):
             fail()

@@ -273,7 +273,7 @@
       var row = make('tr'), done = item.review_status === 'reviewed', material = make('div', undefined,
         'hxMaterial');
       material.appendChild(badge(item));
-      material.appendChild(nameBlock(item, item.category || '未分类'));
+      material.appendChild(nameBlock(item, core.categoryBadge(item).text));
       var reviewBox = make('div', undefined, 'hxReview');
       reviewBox.appendChild(reviewText(item));
       reviewBox.appendChild(progress(item, done));
@@ -308,7 +308,7 @@
         'hxItemBottom');
       node.setAttribute('data-testid', 'history-card-' + item.id);
       top.appendChild(badge(item));
-      top.appendChild(nameBlock(item, meta));
+      top.appendChild(nameBlock(item, core.categoryBadge(item).text + ' · ' + meta));
       top.appendChild(icon('ti-chevron-right'));
       bottom.appendChild(tag(item));
       bottom.appendChild(reviewText(item));

@@ -377,7 +377,7 @@
     var settingItems = [], controls = {}, errors = {}, rows = {}, resetKeys = [], settingsSerial = 0,
       savingSettings = false, saveButton = null, discardButton = null, saveSummary = null;
     var SETTING_GROUPS = [['model', '识别调用', '影响每次调用模型的方式'], ['image', '页图与文件', '上传时的转换与大小限制'],
-      ['quota', '用量限额', '按账号每日计算'], ['account', '账号与安全', '']];
+      ['classify', '智能识别', ''], ['quota', '用量限额', '按账号每日计算'], ['account', '账号与安全', '']];
     var SOURCES = {
       ui: '来源：界面保存',
       file: '来源：配置文件',
@@ -654,6 +654,21 @@
         if(saveButton)
           saveButton.disabled = true;
         savingSettings = true;
+        var classifyKeys = ['classify_model_id', 'classify_enabled'];
+        var routingChanged = classifyKeys.some(function(key) {
+          return key in payload.values || payload.reset.includes(key);
+        });
+        if(routingChanged && controls.classify_enabled.checked) {
+          var modelId = Number(controls.classify_model_id.value);
+          var profiles = (await api.listModels()).items;
+          var activeModel = profiles.find(function(profile) { return profile.active; });
+          var selectedModel = profiles.find(function(profile) {
+            return modelId === -1 ? profile.active : profile.id === modelId;
+          });
+          if(selectedModel && selectedModel.external && activeModel && !activeModel.external &&
+            !window.confirm('首页图片将发往外网。分类模型为「' + selectedModel.name + '」，确定保存？'))
+            return;
+        }
         await api.updateSettings(payload);
         await loadSettings();
         if(options.onSettings) {

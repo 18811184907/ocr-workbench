@@ -304,3 +304,29 @@ test('异常页无文本时显示静态灰色插画和原提示',async()=>{
  assert.equal(view.children[1].attributes.role,undefined);
  assert.match(view.children[1].textContent,/暂无识别结果/);
 });
+
+test('已进入描述页面时轮询保留草稿与焦点，作答后刷新材料并显示来源',async()=>{
+ const doc={id:41,name:'cls-ask.png',category:'智能识别',editable:true,
+  classification:{status:'awaiting',round:1,question:'请确认类别',candidates:[{category:'开户',p:.62,reason:'标题'}]},
+  pages:[{id:4,page_no:1,status:'waiting',text:'',version:1}]};
+ const timers=[],submitted=[];
+ const h=harness(doc,{getDocument:async()=>({document:JSON.parse(JSON.stringify(doc))}),
+  request:async(route,options)=>{
+   submitted.push([route,JSON.stringify(options.body)]);
+   doc.category='开户';
+   doc.classification={status:'routed',source:'model',candidates:[{category:'开户',p:.95}]};
+  }},{setInterval:f=>timers.push(f)});
+ await h.work.open(41);
+ const card=h.nodes['classification-card'];
+ const byId=id=>card.children[2].children.find(node=>node.attributes['data-testid']===id);
+ await byId('classify-describe').onclick();
+ const input=byId('classify-description');
+ input.value='这是开户材料';
+ input.oninput();
+ await timers[0]();
+ assert.equal(byId('classify-description'),input,'轮询保留输入节点');
+ await byId('classify-resubmit').onclick();
+ assert.deepEqual(submitted,[['/documents/41/classification','{"description":"这是开户材料"}']]);
+ assert.equal(card.hidden,true);
+ assert.equal(h.nodes['category-badge'].textContent,'开户 · 智能 95%');
+});

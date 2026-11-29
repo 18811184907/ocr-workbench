@@ -232,6 +232,10 @@ MYSQL_CATEGORIES = """CREATE TABLE IF NOT EXISTS categories(id INTEGER PRIMARY K
 MYSQL_SCHEMA = [sql + ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci'
                 for sql in MYSQL_SCHEMA]
 
+SCHEMA_VERSION = 6
+CLASSIFY_COLUMNS = (('category_source', 'VARCHAR(16)'), ('category_status', 'VARCHAR(16)'),
+                    ('classify_result', 'TEXT'), ('classify_ms', 'INTEGER'), ('user_note', 'TEXT'))
+
 
 class Database:
     @classmethod
@@ -261,14 +265,14 @@ class Database:
             self.execute('CREATE TABLE IF NOT EXISTS schema_version(version INTEGER NOT NULL) ENGINE=InnoDB')
             row = self.one('SELECT MAX(version) AS version FROM schema_version')
             version = row['version'] or 0
-            if version > 5:
+            if version > SCHEMA_VERSION:
                 raise ValueError('数据库版本高于当前程序支持的版本')
             if version == 0:
                 for statement in MYSQL_SCHEMA:
                     self.execute(statement)
                 self.execute('INSERT INTO schema_version VALUES(3)')
                 version = 3
-            elif version not in (3, 4, 5):
+            elif version not in (3, 4, 5, 6):
                 raise ValueError('Unsupported MySQL schema version')
             if version < 4:
                 # MySQL DDL commits implicitly: tolerate a restart after ADD COLUMN.
@@ -278,12 +282,14 @@ class Database:
             if version < 5:
                 self.execute(MYSQL_CATEGORIES)
                 self.execute('UPDATE schema_version SET version=5')
+            if version < 6:
+                self._migrate_classification()
             return
         with self.transaction():
             self.conn.execute('CREATE TABLE IF NOT EXISTS schema_version(version INTEGER NOT NULL)')
             row = self.conn.execute('SELECT MAX(version) FROM schema_version').fetchone()
             version = row[0] or 0
-            if version > 5:
+            if version > SCHEMA_VERSION:
                 raise ValueError('数据库版本高于当前程序支持的版本')
             if version < 1:
                 for statement in SCHEMA:
@@ -310,6 +316,26 @@ class Database:
             if version < 5:
                 self.execute(SQLITE_CATEGORIES)
                 self.execute('UPDATE schema_version SET version=5')
+            if version < 6:
+                self._migrate_classification()
+
+    def _migrate_classification(self):
+        # MySQL commits each ALTER separately. A restart must resume at the first missing column.
+        if self.backend == 'mysql':
+            columns = {row['Field'] for row in self.query('SHOW COLUMNS FROM documents')}
+            id_type = 'INTEGER PRIMARY KEY AUTO_INCREMENT'
+            table_options = ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci'
+        else:
+            columns = {row['name'] for row in self.query('PRAGMA table_info(documents)')}
+            id_type, table_options = 'INTEGER PRIMARY KEY', ''
+        for name, sql_type in CLASSIFY_COLUMNS:
+            if name not in columns:
+                self.execute('ALTER TABLE documents ADD COLUMN ' + name + ' ' + sql_type)
+        self.execute("""CREATE TABLE IF NOT EXISTS category_feedback(
+            id {}, document_id INTEGER NOT NULL, candidates TEXT, question TEXT, answer TEXT,
+            final TEXT, created_at VARCHAR(40), FOREIGN KEY(document_id) REFERENCES documents(id)
+            ON DELETE CASCADE){}""".format(id_type, table_options))
+        self.execute('UPDATE schema_version SET version=6')
 
     @contextmanager
     def transaction(self):

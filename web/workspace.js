@@ -17,6 +17,8 @@
     let sourceKey = '', sourceFrames = [], sourceObserver, lazyObserver, sourceResize;
     let scrollTimer, navigationTimer, navigationTarget = null, switchSerial = 0;
     let pendingNode = null, pendingSeq = 0;
+    let cardKey = '', describing = false, answerBusy = false;
+    let batchChoice = '', descriptionDraft = '', cardDocument = null;
     // Built by join so the static external-URL check does not flag the namespace.
     const SVG_NS = ['http:', '', 'www.w3.org', '2000', 'svg'].join('/');
 
@@ -75,12 +77,16 @@
       }
       box.append(pendingSvg(), label);
       box.pendingLabel = label;
+      box.pendingDetail = el('small', '', 'muted');
+      box.append(box.pendingDetail);
       setPendingLabel(box, state);
       return box;
     }
 
     function setPendingLabel(box, state) {
       box.pendingLabel.textContent = state.label || '暂无识别结果，请等待识别完成或处理异常页。';
+      box.pendingDetail.hidden = !state.detail;
+      box.pendingDetail.textContent = state.detail || '';
     }
 
     function bindSource() {
@@ -397,11 +403,13 @@
           el('div', undefined, 'doc-row-main');
         row.dataset.documentId = String(d.id);
         main.append(el('b', d.name));
+        const badge = core.categoryBadge(d);
+        main.append(el('span', badge.text, 'category-badge ' + badge.tone));
         // 识别完成是常态，列表行不再写出，只提示上传进度和需要关注的状态
         const progress = uploadStates.get(d.id), status = d.pages ? core.recognitionStatus(
           d.pages) : d.recognition, state = progress ? '上传 ' + progress.done + '/' +
             progress.total + (progress.failed ? ' · ' + progress.failed + ' 页失败' : '') :
-            status === 'done' ? '' : core.recognitionName(status);
+            status === 'done' || classificationPending(d) ? '' : core.recognitionName(status);
         const pages = (d.page_count || d.pages && d.pages.length || 0) + ' 页';
         main.append(el('small', (d.sample ? '示例 · ' : core.shortTime(d.created_at) + ' · ') +
           pages + (state ? ' · ' + state : '')));
@@ -650,7 +658,7 @@
       if(!p())
         return;
       const page = p();
-      const pending = core.pendingIllustration(page, splitPending.has(splitKey(current, page)));
+      const pending = core.pendingIllustration(page, splitPending.has(splitKey(current, page)), (current.classification || {}).status);
       const box = $('parsed-text');
       // Keep the running placeholder across polls so the scan animation does not restart.
       const kept = !!pending && !!pendingNode && box.childNodes.length === 1 &&
@@ -743,17 +751,127 @@
       }
     }
 
+    function renderClassification() {
+      const card = $('classification-card');
+      const doc = current, state = doc && core.classificationCard(doc, options.categories ? options.categories() : []);
+      card.hidden = !state;
+      if(!state || doc.id !== cardDocument) {
+        cardKey = '';
+        cardDocument = doc && doc.id;
+        batchChoice = '';
+        descriptionDraft = '';
+        describing = false;
+      }
+      if(!state) {
+        card.textContent = '';
+        return;
+      }
+      const members = options.batchIds ? options.batchIds(doc.id) : [];
+      const batch = members.filter(id => {
+        const item = id === doc.id ? doc : list.find(d => d.id === id) || cache.get(id);
+        return item && item.classification && item.classification.status === 'awaiting';
+      });
+      const threshold = options.settings ? options.settings().classify_threshold : 80;
+      const key = JSON.stringify([doc.id, state, batch, threshold, describing, answerBusy, doc.editable]);
+      if(key === cardKey) return;
+      cardKey = key;
+      card.textContent = '';
+      const disabled = state.busy || answerBusy || !doc.editable;
+      const title = state.busy ? '正在重新判断…' : describing ? '请用一句话说明这份材料是什么' : state.question;
+      const header = el('div', undefined, 'classify-heading');
+      header.append(el('strong', title), el('small', '第 ' + state.round + ' / 2 轮'));
+      card.append(header, el('p', '智能体把握不足 ' + (threshold || 80) + '%，选定后才开始识别'));
+      const actions = el('div', undefined, state.full ? 'classify-options full' : 'classify-options');
+      card.append(actions);
+      function control(label, handler, testId, cls) {
+        const b = button(label, ui.guard(handler), cls || 'classify-action');
+        b.disabled = disabled;
+        b.setAttribute('data-testid', testId);
+        return b;
+      }
+      async function answer(body, ids) {
+        if(answerBusy || doc !== current) return;
+        answerBusy = true;
+        renderClassification();
+        try {
+          if(ids)
+            await api.request('/documents/classification/batch', {method:'POST', body:{ids, choice:body.choice}});
+          else
+            await api.request('/documents/' + doc.id + '/classification', {method:'POST', body});
+          describing = false;
+          descriptionDraft = '';
+        }
+        finally {
+          try {
+            const fresh = (await api.getDocument(doc.id)).document;
+            applyRemote(doc, fresh);
+            await loadList();
+          }
+          finally {
+            answerBusy = false;
+            cardKey = '';
+            render();
+          }
+        }
+      }
+      if(describing && !state.busy) {
+        const input = el('textarea');
+        input.maxLength = 200;
+        input.value = descriptionDraft;
+        input.disabled = disabled;
+        input.setAttribute('aria-label', '材料描述');
+        input.setAttribute('data-testid', 'classify-description');
+        const submit = control('重新判断', () => answer({description:input.value.trim()}), 'classify-resubmit');
+        submit.disabled = disabled || !descriptionDraft.trim();
+        input.oninput = () => {
+          descriptionDraft = input.value;
+          submit.disabled = disabled || !descriptionDraft.trim();
+        };
+        actions.append(input, control('返回选项', () => { describing = false; renderClassification(); }, 'classify-back'), submit);
+        if(!disabled) input.focus();
+        return;
+      }
+      state.options.forEach((item, index) => {
+        const b = control('', () => answer({choice:item.name}), 'classify-choice', 'classify-option' + (index ? '' : ' preferred'));
+        b.append(el('strong', item.label));
+        if(item.subtitle) b.append(el('small', item.subtitle));
+        actions.append(b);
+      });
+      if(!state.full)
+        actions.append(control('都不是，我来描述', () => { describing = true; renderClassification(); }, 'classify-describe'));
+      actions.append(control('用通用模型识别', () => answer({use_default:true}), 'classify-default'));
+      if(batch.length > 1 && state.options.length) {
+        const footer = el('div', undefined, 'classify-batch'), select = el('select');
+        select.disabled = disabled;
+        select.setAttribute('aria-label', '本批确认类别');
+        for(const item of state.options) {
+          const option = el('option', item.name);
+          option.value = item.name;
+          select.append(option);
+        }
+        select.value = state.options.some(o => o.name === batchChoice) ? batchChoice : state.options[0].name;
+        select.onchange = () => { batchChoice = select.value; };
+        footer.append(select, control('本批待确认的都按此类', () => answer({choice:select.value}, members), 'classify-batch'));
+        card.append(footer);
+      }
+    }
+
     function renderMeta() {
       if(!current || !p())
         return;
       const doc = current, page = p(), ready = core.reviewReadiness(doc.pages), busy =
         doc.pages.some(x => ['waiting', 'queued', 'recognizing'].includes(x.status));
       $('current-name').textContent = doc.name;
-      $('current-meta').textContent = doc.category + ' · ' + doc.pages.length + ' 页 · ' +
+      const badge = core.categoryBadge(doc);
+      $('category-badge').textContent = badge.text;
+      $('category-badge').className = 'category-badge ' + badge.tone;
+      renderClassification();
+      $('current-meta').textContent = doc.pages.length + ' 页 · ' +
         (doc.sample ? '示例，不保存' : ui.time(doc.created_at)) + (options.user()
           .role === 'admin' && !doc
             .editable ? ' · 经办：' + (doc.display_name || doc.username || '—') : '');
       const state = core.recognitionStatus(doc.pages);
+      $('doc-status').hidden = !!classificationPending(doc);
       $('doc-status').textContent = core.recognitionName(state);
       $('doc-status').className = 'status' + (state === 'needs' ? ' warn' :
         state === 'done' ? ' good' : '');
@@ -1153,8 +1271,8 @@
     $('font-size').onchange = setFont;
     setFont();
     setInterval(async () => {
-      if(!active || !current || current.sample || pollBusy || !current.pages.some(x =>
-        ['waiting', 'queued', 'recognizing'].includes(x.status)))
+      if(!active || !current || current.sample || pollBusy || !classificationPending(current) &&
+        !current.pages.some(x => ['waiting', 'queued', 'recognizing'].includes(x.status)))
         return;
       const doc = current;
       pollBusy = true;
@@ -1177,8 +1295,7 @@
       }
     }, 2000);
     setInterval(async () => {
-      if(!options.user() || listBusy || !list.some(d => ['waiting', 'running'].includes(
-        d.recognition)))
+      if(!options.user() || listBusy || !list.some(d => classificationPending(d) || ['waiting', 'running'].includes(d.recognition)))
         return;
       listBusy = true;
       try {
@@ -1189,6 +1306,7 @@
           listPage = n;
           await loadList(true);
         }
+        if(active) renderClassification();
       }
       catch(error) {
         ui.toast(error.message);
@@ -1197,7 +1315,11 @@
         listBusy = false;
       }
     }, 5000);
+    function classificationPending(doc) {
+      return doc.classification && ['classifying', 'awaiting'].includes(doc.classification.status);
+    }
     return {
+      refreshClassification: renderClassification,
       show: async () => {
         active = true;
         render();

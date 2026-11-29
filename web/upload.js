@@ -6,9 +6,47 @@
     let busy = false;
     const pending = new Map();
     const pickers = ['upload-category', 'upload-category-work'];
+    const batches = new Map();
+    let categories = [], selection = null, refreshSerial = 0, batchKey = '';
+    let loadingCategories = Promise.resolve();
+
+    function restoreBatches() {
+      const user = options.user && options.user();
+      const key = user && 'ocr.upload-batches.' + user.id;
+      if(!key || key === batchKey) return;
+      batches.clear();
+      batchKey = key;
+      try {
+        const saved = JSON.parse(sessionStorage.getItem(key) || '[]');
+        for(const ids of saved) {
+          if(Array.isArray(ids) && ids.every(Number.isInteger))
+            ids.forEach(id => batches.set(id, ids));
+        }
+      }
+      catch(error) { /* 本机禁用会话存储时仍可确认本次上传。 */ }
+    }
+
+    function saveBatch(docId, batch) {
+      restoreBatches();
+      batch.push(docId);
+      batches.set(docId, batch);
+      try {
+        if(batchKey)
+          sessionStorage.setItem(batchKey, JSON.stringify(Array.from(new Set(batches.values()))));
+      }
+      catch(error) { /* 容量不足时保留内存中的批次。 */ }
+    }
+
+    function updateNote() {
+      ui.$('upload-note-row').hidden = ui.$('upload-category').value !== '智能识别';
+      ui.$('upload-note-count').textContent = Array.from(ui.$('upload-note').value || '').length + ' / 200';
+    }
+    ui.$('upload-note').addEventListener('input', updateNote);
 
     // 首页与工作台各有一个类别下拉框，选择互相同步；没有启用类别时隐藏。
     async function refreshCategories() {
+      restoreBatches();
+      const serial = ++refreshSerial;
       let items = [];
       try {
         items = (await api.listCategories()).items || [];
@@ -16,10 +54,22 @@
       catch(error) {
         items = [];
       }
-      const keep = ui.$('upload-category').value;
+      if(serial !== refreshSerial)
+        return;
+      categories = items;
+      const smart = !!options.settings().classify_enabled && items.length > 0;
+      if(selection !== '' && !items.some(item => item.name === selection) && !(smart && selection === '智能识别'))
+        selection = smart ? '智能识别' : null;
       for(const id of pickers) {
         const select = ui.$(id);
         select.textContent = '';
+        if(smart) {
+          const option = document.createElement('option');
+          option.value = '智能识别';
+          // 工作台侧栏窄，小下拉框不带「推荐」字样。
+          option.textContent = id === 'upload-category-work' ? '智能识别' : '智能识别（推荐）';
+          select.appendChild(option);
+        }
         const auto = document.createElement('option');
         auto.value = '';
         auto.textContent = '不指定类别';
@@ -32,15 +82,20 @@
             option.title = item.description;
           select.appendChild(option);
         }
-        select.value = items.some(item => item.name === keep) ? keep : '';
+        select.value = selection || '';
       }
       ui.$('upload-category-row').hidden = !items.length;
       ui.$('upload-category-work').hidden = !items.length;
+      updateNote();
+      if(work.refreshClassification)
+        work.refreshClassification();
     }
     for(const id of pickers)
       ui.$(id).addEventListener('change', event => {
+        selection = event.target.value;
         for(const other of pickers)
           ui.$(other).value = event.target.value;
+        updateNote();
       });
 
     async function uploadPages(doc, total, produce) {
@@ -100,9 +155,13 @@
       }
       busy = true;
       const selected = Array.from(files), errors = [];
+      const batch = [];
       let count = 0;
       ui.$('file-input').value = '';
       try {
+        await loadingCategories;
+        const chosen = ui.$('upload-category').value;
+        const note = chosen === '智能识别' && !ui.$('home').hidden ? (ui.$('upload-note').value || '').trim() : '';
         await work.flush();
         for(const file of selected) {
           try {
@@ -111,13 +170,20 @@
             if(!check.ok)
               throw new Error(check.reason);
             ui.toast('正在处理 ' + file.name);
-            const chosen = ui.$('upload-category').value;
             const consume = async (total, produce) => {
-              const doc = (await api.createDocument({
+              const fileCategory = check.type === 'pdf' ? 'PDF 文档' : '图片';
+              const body = {
                 name: file.name,
-                category: chosen || (check.type === 'pdf' ? 'PDF 文档' : '图片'),
+                category: chosen || fileCategory,
                 page_count: total
-              })).document;
+              };
+              if(chosen === '智能识别') {
+                body.file_category = fileCategory;
+                if(note) body.note = note;
+              }
+              const doc = (await api.createDocument(body)).document;
+              if(selected.length > 1)
+                saveBatch(doc.id, batch);
               await work.open(doc.id);
               return uploadPages(doc, total, produce);
             };
@@ -142,6 +208,10 @@
       }
       finally {
         busy = false;
+        if(!errors.length) {
+          ui.$('upload-note').value = '';
+          updateNote();
+        }
         renderRetry();
       }
       ui.toast('已处理 ' + count + ' / ' + selected.length + ' 份材料' + (errors.length ? '；' +
@@ -190,9 +260,20 @@
     return {
       importFiles: importFiles,
       renderRetry: renderRetry,
-      refreshCategories: refreshCategories,
+      refreshCategories: () => (loadingCategories = refreshCategories()),
+      categories: () => categories,
+      batchIds: id => batches.get(id) || [],
       busy: () => busy,
-      clear: () => pending.clear()
+      clear: () => {
+        pending.clear();
+        batches.clear();
+        try { if(batchKey) sessionStorage.removeItem(batchKey); } catch(error) {}
+        batchKey = '';
+        categories = [];
+        refreshSerial++;
+        selection = null;
+        ui.$('upload-note').value = '';
+      }
     };
   }
   root.OCRUpload = {

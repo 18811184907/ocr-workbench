@@ -71,7 +71,7 @@ class QueueWorker:
             self.db.execute("UPDATE pages SET status='queued' WHERE status='recognizing'")
             pending = self.db.query("SELECT p.id FROM pages p JOIN documents d ON d.id=p.document_id "
                                     "WHERE p.status='queued' "
-                                    "AND d.deleted_at IS NULL ORDER BY p.id")
+                                    "AND COALESCE(d.category_status,'routed')='routed' AND d.deleted_at IS NULL ORDER BY p.id")
             for item in pending:
                 self.enqueue(item['id'])
         for number in range(16):
@@ -238,7 +238,8 @@ class QueueWorker:
                     self.recovering.discard(page_id)
             page = self.db.one('SELECT p.*,d.name,d.page_count,d.user_id,d.batch_id,d.category FROM pages p '
                                'JOIN documents d ON d.id=p.document_id '
-                               "WHERE p.id=? AND p.status='queued' AND d.deleted_at IS NULL",
+                               "WHERE p.id=? AND p.status='queued' AND d.deleted_at IS NULL "
+                               "AND COALESCE(d.category_status,'routed')='routed'",
                                (page_id,))
             if not page:
                 return

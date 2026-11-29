@@ -42,6 +42,7 @@ class Documents:
         return page
 
     def summary(self, doc, user, detail=False):
+        from .classify import projection
         pages = self.db.query('SELECT * FROM pages WHERE document_id=? ORDER BY page_no', (doc['id'],))
         states = [p['status'] for p in pages]
         recognition = self.db.one('SELECT ' + RECOGNITION_SQL + ' recognition FROM pages WHERE document_id=?',
@@ -49,7 +50,7 @@ class Documents:
         keys = ('id', 'batch_id', 'name', 'category', 'page_count', 'review_status', 'export_count',
                 'created_at', 'updated_at', 'version', 'username', 'display_name', 'batch_status')
         result = {key: doc[key] for key in keys if key in doc}
-        result.update(recognition=recognition,
+        result.update(recognition=recognition, classification=projection(doc),
                       favorite=self.db.one('SELECT 1 FROM favorites WHERE user_id=? AND document_id=?',
                                            (user['id'], doc['id'])) is not None,
                       kind='pdf' if doc['name'].lower().endswith('.pdf') else 'image',
@@ -124,6 +125,17 @@ class Documents:
         name, category = data.get('name'), data.get('category', '未分类')
         if not isinstance(name, str) or not name.strip() or len(name) > 1024 or not isinstance(category, str) or len(category) > 256:
             fail()
+        note = data.get('note', '')
+        if not isinstance(note, str) or len(note.strip()) > 200:
+            fail('BAD_REQUEST', '补充说明最多 200 字')
+        category_status = 'routed'
+        if category == '智能识别':
+            if config.classify_enabled and self.db.one('SELECT id FROM categories WHERE enabled=1 LIMIT 1'):
+                category_status = 'classifying'
+            else:
+                category = data.get('file_category') or '未分类'
+                if not isinstance(category, str) or not category.strip() or len(category) > 256 or category == '智能识别':
+                    fail()
         batch = self.current(user, ip)
         stamp = now()
         usage = self.db.one('SELECT COUNT(*) n,COALESCE(SUM(page_count),0) pages FROM documents '
@@ -131,8 +143,10 @@ class Documents:
                             (user['id'], stamp[:10]))
         if usage['n'] >= config.max_documents_per_batch or usage['pages'] + count > config.max_pages_per_batch:
             fail('QUOTA_EXCEEDED', '今日新建材料份数或页数超过限制，请明日重试或联系管理员', 413)
-        cursor = self.db.execute('INSERT INTO documents(batch_id,user_id,name,category,page_count,created_at,updated_at) '
-                                 'VALUES(?,?,?,?,?,?,?)', (batch['id'], user['id'], name, category, count, stamp, stamp))
+        cursor = self.db.execute('INSERT INTO documents(batch_id,user_id,name,category,page_count,created_at,updated_at,'
+                                 'category_status,category_source,user_note) VALUES(?,?,?,?,?,?,?,?,?,?)',
+                                 (batch['id'], user['id'], name, category, count, stamp, stamp, category_status,
+                                  'user' if category_status == 'routed' else None, note.strip() or None))
         document_id = cursor.lastrowid
         for number in range(1, count + 1):
             self.db.execute("INSERT INTO pages(document_id,page_no,status,updated_at) VALUES(?,?,'waiting',?)",
@@ -168,6 +182,12 @@ class Documents:
                 value = json.dumps(value, ensure_ascii=False)
             if value == doc[column]:
                 continue
+            if key == 'category':
+                self.require_routed(doc)
+                if value == '智能识别':
+                    fail()
+                self.db.execute("UPDATE documents SET category_source='user',classify_result=NULL WHERE id=?",
+                                (doc['id'],))
             changed = True
             # Column is selected exclusively from the literal whitelist above.
             self.db.execute('UPDATE documents SET ' + column + '=? WHERE id=?', (value, doc['id']))
@@ -192,6 +212,11 @@ class Documents:
             self.touch(doc)
         return self.summary(self.get(doc['id'], user), user, True)
 
+    @staticmethod
+    def require_routed(doc):
+        if doc.get('category_status') not in (None, 'routed'):
+            fail('CONFLICT', '请先确认材料类别', 409)
+
     def save_text(self, doc, page, text, user, ip, restore=False):
         if not isinstance(text, str):
             fail()
@@ -211,6 +236,7 @@ class Documents:
         return self.page_detail(self.page(doc, page['page_no']))
 
     def reorder(self, doc, data, user, ip):
+        self.require_routed(doc)
         self.check_version(data, doc, doc, user)
         ids = data.get('page_ids')
         pages = self.db.query('SELECT id,page_no FROM pages WHERE document_id=?', (doc['id'],))

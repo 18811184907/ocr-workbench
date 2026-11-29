@@ -4,11 +4,11 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 if __package__:
-    from .config import DEFAULTS
+    from .config import DEFAULTS, CLASSIFY_LIMITS
     from .ocr_client import ServiceError
     from . import audit
 else:
-    from config import DEFAULTS
+    from config import DEFAULTS, CLASSIFY_LIMITS
     from ocr_client import ServiceError
     import audit
 
@@ -23,6 +23,17 @@ def spec(group, label, kind, low=None, high=None, unit=None):
 
 
 SPECS = {
+    'classify_enabled': spec('classify', '启用智能识别', 'boolean'),
+    'classify_model_id': spec('classify', '分类模型 ID（-1 跟随当前模型）', 'integer',
+                              *CLASSIFY_LIMITS['classify_model_id']),
+    'classify_threshold': spec('classify', '自动路由阈值', 'integer',
+                               *CLASSIFY_LIMITS['classify_threshold'], unit='%'),
+    'classify_option_min': spec('classify', '候选最低概率', 'integer',
+                                *CLASSIFY_LIMITS['classify_option_min'], unit='%'),
+    'classify_timeout': spec('classify', '分类请求超时', 'integer',
+                             *CLASSIFY_LIMITS['classify_timeout'], unit='秒'),
+    'classify_await_minutes': spec('classify', '待确认时限（0 表示一直等待）', 'integer',
+                                   *CLASSIFY_LIMITS['classify_await_minutes'], unit='分钟'),
     'api_url': spec('model', '模型接口地址', 'string', 0, 500),
     'model': spec('model', '模型名称', 'string', 1, 100),
     'api_key': spec('model', '模型密钥', 'string', 0, 16384),
@@ -148,6 +159,9 @@ class RuntimeSettings:
                 invalid(key)
         for key, value in values.items():
             validate(key, value)
+            if (key == 'classify_model_id' and value > 0
+                    and not self.db.one('SELECT id FROM model_profiles WHERE id=?', (value,))):
+                invalid(key)
 
     def preview(self, values):
         with self.db.lock:

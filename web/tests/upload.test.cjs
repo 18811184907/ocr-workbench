@@ -18,3 +18,14 @@ test('多文件逐个处理，坏文件汇总且不创建材料',async()=>{
 test('上传失败页保留待重传，成功后移除重传入口',async()=>{
  const h=harness();let first=true,attempts=0;h.api.uploadPage=async()=>{attempts++;if(first)throw new Error('模拟断网');};await h.controller.importFiles([{name:'retry.png',size:5}]);assert.equal(h.nodes['retry-upload'].hidden,false);first=false;await h.nodes['retry-upload'].onclick();assert.equal(attempts,2);assert.equal(h.nodes['retry-upload'].hidden,true);
 });
+test('智能识别携带文件类型与首页去空白说明，手选和工作台上传不带说明', async () => {
+ for(const [category,homeHidden,note] of [['智能识别',false,'开户材料'],['合同',false,undefined],['智能识别',true,undefined]]) {
+  const h = harness();
+  h.nodes['upload-category'].value = category;
+  h.nodes['upload-note'].value = ' 开户材料 ';
+  h.nodes.home = {hidden:homeHidden};
+  await h.controller.importFiles([{name:'虚构.png',size:3}]);
+  assert.equal(h.docs[0].note,note);
+  assert.equal(h.docs[0].file_category,category === '智能识别' ? '图片' : undefined);
+ }
+});

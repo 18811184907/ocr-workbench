@@ -789,6 +789,46 @@ dialog form {
   display: none;
 }
 
+.category-title, .classify-heading, .classify-batch, .classify-options {
+  display: flex; align-items: center; gap: 10px;
+}
+.category-title h1 { min-width: 0; }
+.category-badge {
+  display: inline-block; flex: none; width: fit-content; max-width: 100%; border-radius: 12px;
+  padding: 2px 8px; color: #585c70; background: #f0f1f5; font-size: 12px; line-height: 1.5;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.category-badge.accent { color: #4a49ba; background: #eeedff; }
+.category-badge.model { color: #137457; background: #e6f5ef; }
+.category-badge.awaiting { color: #964900; background: #fff0df; }
+.doc-row-main .category-badge { display: block; margin: 3px 0; }
+#classification-card {
+  flex: none; margin: 8px 16px; padding: 12px 16px; overflow-y: auto; max-height: 42vh;
+  border: 1px solid #f1cfab; border-radius: 12px; background: #fffaf4; color: #202642;
+}
+.classify-heading { align-items: baseline; justify-content: space-between; overflow-wrap: anywhere; }
+.classify-heading small { flex: none; color: #646b82; }
+#classification-card p, #classification-card small { font-size: 12px; color: #60687e; }
+#classification-card p { margin: 3px 0 10px; }
+.classify-options, .classify-batch { flex-wrap: wrap; align-items: stretch; gap: 8px; }
+.classify-options.full { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+.classify-options.full .classify-action { grid-column: 1/-1; }
+.classify-action, .classify-option, .classify-batch select, .classify-options textarea {
+  padding: 8px 12px; border-radius: 9px; border: 1px solid #dde0ed; background: #fff; color: #252943; font: inherit; font-size: 13px;
+}
+.classify-action:enabled:hover, .classify-option:enabled:hover, .classify-option.preferred { border-color: #6264ee; }
+.classify-option { text-align: left; max-width: 100%; overflow-wrap: anywhere; }
+.classify-option small { display: block; margin-top: 2px; }
+.classify-options textarea { flex: 0 0 100%; min-height: 68px; resize: vertical; }
+.classify-batch { margin-top: 8px; }
+.classify-option:disabled, .classify-action:disabled { opacity: .6; cursor: default; }
+#upload-note { flex: 1 1 160px; min-width: 0; max-width: 360px; padding: 8px; border-radius: 8px; border: 1px solid #dde0ed; font: inherit; }
+@media (max-width: 760px) {
+  #classification-card { max-height: none; margin: 8px; }
+  .category-title { flex-wrap: wrap; gap: 4px; }
+  .classify-option { flex: 1 1 100%; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pending-scan {
     animation: none;

@@ -267,6 +267,24 @@ test('save passes validated payload, reset and model test remain separate operat
  nodes.find(n=>n.tagName==='button'&&n.attrs['aria-label']==='恢复默认').click();
  await nodes.find(n=>n.attrs['aria-label']==='系统设置').handlers.submit({preventDefault(){}});assert.deepEqual(saved[0].reset,['timeout_seconds']);h.management.hide();
 });
+test('选用外网分类模型时先提示首页去向，取消后保留设置',async()=>{
+ const saved=[],questions=[];
+ const items=[{key:'classify_model_id',group:'classify',value:-1,type:'integer',min:-1,max:99,editable:true},
+  {key:'classify_enabled',group:'classify',value:true,type:'boolean',editable:true}];
+ const h=harness('admin',{getSettings:async()=>({settings:{items}}),
+  listModels:async()=>({items:[{id:0,name:'行内模型',active:true,external:false},{id:1,name:'测试外网模型',external:true}]}),
+  updateSettings:async payload=>saved.push(payload)});
+ h.management.showSettings();await settle();findTest(h.nodes.settings,'admin-tab-settings').click();await settle();
+ const form=flat(h.nodes.settings).find(n=>n.attrs['aria-label']==='系统设置');
+ findTest(h.nodes.settings,'setting-classify_model_id').value='1';
+ window.confirm=message=>{questions.push(message);return false;};
+ await form.handlers.submit({preventDefault(){}});
+ assert.equal(saved.length,0);assert.match(questions[0],/首页图片将发往外网/);
+ window.confirm=()=>true;
+ await form.handlers.submit({preventDefault(){}});
+ assert.deepEqual(saved[0],{values:{classify_model_id:1},reset:[]});
+ h.management.hide();
+});
 test('user temporary password disappears on close and on hide',async()=>{
  const h=harness('admin',{createUser:async()=>({temporary_password:'FictionalOnly42'})});h.management.showSettings();await settle();
  flat(h.nodes.settings).find(n=>n.attrs['data-testid']==='admin-tab-users').click();await settle();

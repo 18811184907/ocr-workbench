@@ -20,6 +20,11 @@ DEFAULTS = dict(api_url='', api_key='', model='PaddleOCR-VL-1.6', prompt='OCR:',
                 service_user='ocr')
 DEFAULTS.update(pdf_long_edge=2000, image_long_edge=2560, image_retention_days=90,
                 session_idle_minutes=30, password_min_length=8, password_require_mix=True)
+DEFAULTS.update(classify_enabled=True, classify_model_id=-1, classify_threshold=80,
+                classify_option_min=10, classify_timeout=15, classify_await_minutes=0)
+CLASSIFY_LIMITS = {'classify_model_id': (-1, 2147483647), 'classify_threshold': (50, 99),
+                   'classify_option_min': (0, 50), 'classify_timeout': (5, 120),
+                   'classify_await_minutes': (0, 1440)}
 DEFAULTS.update(db_backend='sqlite', mysql_host='127.0.0.1', mysql_port=3306,
                 mysql_user='', mysql_password='', mysql_database='', mysql_ssl=True,
                 mysql_ssl_ca='', mysqldump_path='')
@@ -79,6 +84,10 @@ def load_config(path=None, environ=None):
             if isinstance(value, bool) or not math.isfinite(number):
                 raise ValueError()
             minimum = 0 if key in ('queue_wait_seconds', 'upstream_retries') else 1e-9
+            if key in CLASSIFY_LIMITS:
+                minimum, maximum = CLASSIFY_LIMITS[key]
+                if number > maximum:
+                    raise ValueError()
             if number < minimum:
                 raise ValueError()
             if key not in ('timeout_seconds', 'queue_wait_seconds'):
@@ -87,6 +96,8 @@ def load_config(path=None, environ=None):
                 number = int(number)
             values[key] = number
         except (ValueError, TypeError, OverflowError) as exc:
+            if key in CLASSIFY_LIMITS:
+                raise ValueError('{} 必须为 {}–{} 的整数'.format(key, *CLASSIFY_LIMITS[key])) from exc
             raise ValueError(key + ' 必须为有效的非负数（容量及超时必须大于零，计数必须为整数）') from exc
     if not 1 <= values['port'] <= 65535:
         raise ValueError('port 必须为 1–65535')
