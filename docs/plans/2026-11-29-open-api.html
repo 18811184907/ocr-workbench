@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>对外接口方案（第一版）</title>
+<style>
+  :root { --c: #535cf5; --c2: #3e46d6; --ink: #242943; --mute: #6b7088; --line: #e4e6ef; --bg: #f6f7fb; --ok: #1f9d6b; --warn: #d9822b; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.75 "PingFang SC", "Microsoft YaHei", sans-serif; }
+  main { max-width: 980px; margin: 32px auto; padding: 40px 48px; background: #fff; border: 1px solid var(--line); border-radius: 10px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .meta { color: var(--mute); font-size: 13px; margin-bottom: 28px; }
+  .meta b { color: var(--warn); font-weight: 600; }
+  h2 { font-size: 19px; margin: 36px 0 12px; padding-left: 10px; border-left: 4px solid var(--c); }
+  p, li { margin: 6px 0; }
+  code { background: #f1f2f8; padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  .lead { background: #f3f4ff; border: 1px solid #dcdffd; border-radius: 8px; padding: 16px 20px; }
+  table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 14px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #f6f7fb; font-weight: 600; }
+  tr.pick td { background: #f3f4ff; }
+  .tag { display: inline-block; font-size: 12px; padding: 0 8px; border-radius: 10px; background: var(--c); color: #fff; margin-left: 4px; }
+  .flow { display: flex; align-items: stretch; gap: 0; margin: 16px 0 8px; flex-wrap: wrap; }
+  .step { flex: 1 1 0; min-width: 130px; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: #fff; font-size: 13px; }
+  .step b { display: block; font-size: 14px; color: var(--c2); margin-bottom: 2px; }
+  .arrow { align-self: center; color: var(--mute); padding: 0 6px; font-size: 18px; }
+  .branches { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 10px 0 16px; }
+  .br { border-radius: 8px; padding: 10px 12px; font-size: 13px; border: 1px solid var(--line); }
+  .br b { display: block; font-size: 14px; }
+  .br.ok { border-color: #bfe5d4; background: #f1faf6; } .br.ok b { color: var(--ok); }
+  .br.wait { border-color: #f3d6b6; background: #fdf7f0; } .br.wait b { color: var(--warn); }
+  .br.off { background: #f7f7f9; } .br.off b { color: var(--mute); }
+  .phase td:first-child { font-weight: 700; color: var(--c2); white-space: nowrap; }
+  .src li { font-size: 13px; color: var(--mute); word-break: break-all; }
+  .src a { color: var(--c2); }
+  @media (max-width: 760px) { main { margin: 0; padding: 20px; border-radius: 0; } .branches { grid-template-columns: 1fr; } .arrow { transform: rotate(90deg); } }
+  @media print { body { background: #fff; } main { border: 0; margin: 0; padding: 0; } }
+  h3 { font-size: 16px; margin: 22px 0 8px; }
+  td:first-child { overflow-wrap: anywhere; min-width: 3em; }
+  .branches.two { grid-template-columns: 1fr 1fr; }
+  .mock { border: 1px dashed #c9ccf5; border-radius: 10px; padding: 14px 16px; margin: 6px 0 16px; background: #fafaff; }
+  .mock-title { font-size: 12px; color: var(--mute); margin-bottom: 6px; }
+  .mock-q { font-weight: 600; margin-bottom: 10px; }
+  .mock-opts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .opt { border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 6px 12px; font-size: 13px; }
+  .opt small { display: block; color: var(--mute); font-size: 12px; }
+  .opt.main { border-color: var(--c); color: var(--c2); font-weight: 600; }
+  .opt.ghost { color: var(--mute); align-self: center; }
+  td { overflow-wrap: anywhere; }
+  .branches.two { grid-template-columns: 1fr 1fr; }
+  .mock { border: 1px dashed #c9ccf5; border-radius: 10px; padding: 14px 16px; margin: 6px 0 16px; background: #fafaff; }
+  .mock-title { font-size: 12px; color: var(--mute); margin-bottom: 6px; }
+  .mock-q { font-weight: 600; margin-bottom: 10px; }
+  .mock-opts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .opt { border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 6px 12px; font-size: 13px; }
+  .opt small { display: block; color: var(--mute); font-size: 12px; }
+  .opt.main { border-color: var(--c); color: var(--c2); font-weight: 600; }
+  .opt.ghost { color: var(--mute); align-self: center; }
+  h3 { font-size: 16px; margin: 22px 0 8px; }
+  td { overflow-wrap: anywhere; }
+  pre { background: #f6f7fb; border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; overflow-x: auto; font-size: 13px; line-height: 1.5; }
+  pre code { background: none; padding: 0; }
+</style>
+</head>
+<body>
+<main>
+<h1>对外接口方案（第一版）</h1>
+<div class="meta">勘文·OCR · 2026-11-29　适用版本：2.5.0 之后</div>
+<h2>一、结论</h2>
+<div class="lead"><p>给勘文·OCR 加一套供行内其他系统调用的接口，路径统一放在 <code>/api/v1/</code> 下，和现有网页接口分开。</p>
+<ul>
+<li><b>身份</b>：管理员在后台为每个调用系统发一把接口密钥，调用时放在请求头里。不用经办人账号和密码，也没有会话过期的问题。</li>
+<li><b>调用方式</b>：提交一份材料（一页或多页图片），立即拿到任务号。之后可以等待结果（最长等 30 秒，单页材料通常一次就能拿到），也可以按任务号查询。第二期加回调，识别完成后系统主动通知对方。</li>
+<li><b>管控</b>：每把密钥可以限定来源 IP、每分钟请求数、每日页数和同时识别页数，可随时停用或更换。每次调用都记审计日志，日志里能看出是哪个系统。</li>
+<li><b>识别链路不变</b>：接口提交的材料走现有识别队列、模型配置和智能分类，管理员在后台改了模型或类别，接口调用同样生效。</li>
+</ul>
+<p>分三期做。第一期做到「能安全地调、能拿到结果」，约 1000 行代码加测试，交给 Codex 实现。</p>
+</div>
+<h2>二、现状和问题</h2>
+<p>现有接口都是给网页用的。其他系统要用，只能模仿浏览器：用经办人账号登录拿 Cookie，创建材料，逐页上传，反复查询结果。这样做有五个问题：</p>
+<ol>
+<li>对方系统要保存经办人的密码。密码改了或账号被锁，对接就断。会话 30 分钟无操作就过期。</li>
+<li>一份材料要调用「创建、逐页上传、反复查询」多个接口，对方开发量大。</li>
+<li>没有回调，只能轮询。</li>
+<li>不能按调用系统限流和限定来源，审计日志里也只能看到那个经办人账号。</li>
+<li>导出文件由浏览器生成，服务器端没有现成的「取整份识别结果」接口。</li>
+</ol>
+<h2>三、业界常见做法</h2>
+<p>公有云 OCR 服务和行内常见的能力平台，做法大体一致，本方案照此设计：</p>
+<table>
+<tr><th>做法</th><th>本方案</th></tr>
+<tr><td>密钥鉴权，按调用方发放，可停用、可更换</td><td>第一期</td></tr>
+<tr><td>单张图片同步返回；多页或 PDF 走异步任务，返回任务号</td><td>第一期用「提交后可等待」兼顾两种情况</td></tr>
+<tr><td>异步任务完成后回调，回调带签名防伪造</td><td>第二期</td></tr>
+<tr><td>调用方传业务流水号，重复提交返回同一任务（幂等）</td><td>第一期</td></tr>
+<tr><td>按调用方限流，超限返回 429 并告知多久后重试</td><td>第一期</td></tr>
+<tr><td>接口带版本号（v1），以后改动不影响老调用方</td><td>第一期</td></tr>
+</table>
+<h2>四、接口设计</h2>
+<h3>4.1 鉴权</h3>
+<ul>
+<li>管理员在「设置 → 对外接口」新建调用方，填系统名称，系统生成密钥，格式为 <code>ocrk_&lt;编号&gt;_&lt;随机串&gt;</code>。<b>密钥只在生成时显示一次</b>，库里只存它的 SHA-256 摘要。</li>
+<li>调用时带请求头 <code>Authorization: Bearer &lt;密钥&gt;</code>。</li>
+<li>用密钥调用时不需要 <code>X-OCR-Request</code> 头：CSRF 只针对浏览器自动带 Cookie 的情况，密钥请求不受影响。<code>/api/v1/</code> 不接受 Cookie。</li>
+<li>密钥可以设到期日。更换密钥时旧密钥可保留 24 小时过渡期，方便对方切换。</li>
+<li>应用日志不记录 <code>Authorization</code> 头。</li>
+</ul>
+<h3>4.2 接口清单</h3>
+<table>
+<tr><th>方法 路径</th><th>用途</th></tr>
+<tr><td><code>POST /api/v1/jobs</code></td><td>提交一份材料，返回任务</td></tr>
+<tr><td><code>GET /api/v1/jobs/{id}</code></td><td>查任务状态和结果；带 <code>?wait=30</code> 时最长等 30 秒，完成即返回</td></tr>
+<tr><td><code>GET /api/v1/jobs?external_id=…</code></td><td>按业务流水号查任务</td></tr>
+<tr><td><code>POST /api/v1/jobs/{id}/cancel</code></td><td>取消未完成的页</td></tr>
+<tr><td><code>DELETE /api/v1/jobs/{id}</code></td><td>删除任务及原件（对方用完结果后可主动删除）</td></tr>
+<tr><td><code>GET /api/v1/categories</code></td><td>列出启用的材料类别，供对方指定类别</td></tr>
+</table>
+<p>调用方只能看到、操作自己提交的任务，看别人的任务返回 404，不暴露是否存在。</p>
+<h3>4.3 提交材料</h3>
+<p>请求体为 JSON：</p>
+<pre><code>{
+  "name": "开户申请书-20261129-001.pdf",
+  "external_id": "CRM-20261129-001",
+  "category": "智能识别",
+  "pages": [
+    {"mime": "image/jpeg", "data": "&lt;Base64&gt;"},
+    {"mime": "image/png",  "data": "&lt;Base64&gt;"}
+  ]
+}</code></pre>
+<ul>
+<li><code>pages</code>：按页序排列的图片，支持 JPEG、PNG、WebP，单页和总量上限沿用管理员设置的页图大小、文件大小、页数上限。</li>
+<li><code>category</code>：可填启用的类别名、<code>"智能识别"</code> 或不填（不填等同「不指定类别」）。</li>
+<li><code>external_id</code>：可选，同一调用方内唯一。重复提交返回原任务，不重复识别。</li>
+<li>只传一页时，也可以直接把图片作为请求体发送：<code>Content-Type: image/jpeg</code>，名称等参数放在查询串里。这样省去 Base64 编码。</li>
+<li>返回 <code>{ok, job}</code>，<code>job</code> 结构见 4.4。</li>
+</ul>
+<p><b>PDF 暂不支持</b>。现在 PDF 是在浏览器里用 pdf.js 拆成页图的，后端只能用 Python 标准库，没法渲染 PDF。第一期要求对方先把 PDF 转成图片再提交。第二期支持一类常见情况：扫描件 PDF（每页就是一张 JPEG 图片），后端可以不渲染、直接取出每页图片。由文字和矢量图组成的 PDF 仍需对方转图。</p>
+<h3>4.4 任务和结果</h3>
+<pre><code>{
+  "id": 1024,
+  "external_id": "CRM-20261129-001",
+  "status": "done",
+  "category": "对公开户",
+  "classification": {"source": "model", "p": 0.94},
+  "pages": [
+    {"page_no": 1, "status": "done", "text": "……", "error_code": null},
+    {"page_no": 2, "status": "done", "text": "……", "error_code": null}
+  ],
+  "text": "第 1 页文本\n\n第 2 页文本",
+  "created_at": "2026-11-29T10:00:00+08:00",
+  "finished_at": "2026-11-29T10:00:12+08:00"
+}</code></pre>
+<p>任务状态：</p>
+<table>
+<tr><th>状态</th><th>含义</th></tr>
+<tr><td><code>queued</code></td><td>已接收，排队中</td></tr>
+<tr><td><code>classifying</code></td><td>智能识别正在判断类别</td></tr>
+<tr><td><code>running</code></td><td>正在识别</td></tr>
+<tr><td><code>done</code></td><td>全部页识别成功</td></tr>
+<tr><td><code>partial</code></td><td>已结束，但有页失败、截断或为空，见各页 <code>status</code></td></tr>
+<tr><td><code>failed</code></td><td>全部页失败</td></tr>
+<tr><td><code>cancelled</code></td><td>已取消</td></tr>
+</table>
+<p>返回的是模型识别出的原文（Markdown 文本，含表格）。网页上的字段提取、表格导出、脱敏导出都在浏览器端生成，接口第一期不提供。</p>
+<h3>4.5 智能识别遇到把握不足时</h3>
+<p>网页上，智能体把握不足 80% 时会弹出确认卡片让经办人选择，但接口调用方没有人来回答。默认处理：<b>把握不足时直接用通用模型识别</b>，结果里 <code>classification.source</code> 记为 <code>fallback</code>，并给出智能体倾向的类别和概率，对方可以据此决定是否人工复核。</p>
+<p>第三期如果做「转人工核对」（见第六节），可以改为把这类材料交给经办人确认。</p>
+<h3>4.6 错误</h3>
+<p>沿用现有格式 <code>{ok:false, error:{code, message, retryable}}</code>，新增：</p>
+<table>
+<tr><th>状态码</th><th>code</th><th>含义</th></tr>
+<tr><td>401</td><td><code>API_KEY_INVALID</code></td><td>密钥缺失、错误、已停用或已过期</td></tr>
+<tr><td>403</td><td><code>IP_NOT_ALLOWED</code></td><td>来源 IP 不在该调用方允许范围</td></tr>
+<tr><td>429</td><td><code>RATE_LIMITED</code></td><td>超过每分钟请求数、每日页数或同时识别页数；响应头 <code>Retry-After</code> 给出秒数</td></tr>
+<tr><td>413</td><td><code>TOO_LARGE</code></td><td>沿用现有，超过页数或大小上限</td></tr>
+<tr><td>400</td><td><code>BAD_REQUEST</code></td><td>参数错误，如 Base64 无效、图片类型与内容不符、类别不存在</td></tr>
+</table>
+<h2>五、管控</h2>
+<table>
+<tr><th>项目</th><th>默认值</th><th>说明</th></tr>
+<tr><td>允许来源 IP</td><td>不限</td><td>可填多个 IP 或网段；经 Nginx 转发时按现有 <code>trusted_proxy</code> 取真实 IP</td></tr>
+<tr><td>每分钟请求数</td><td>60</td><td>超过返回 429</td></tr>
+<tr><td>每日页数</td><td>2000</td><td>防止单个系统占满模型额度</td></tr>
+<tr><td>同时识别页数</td><td>页识别并发数的一半</td><td>接口任务和经办人共用识别队列（并发默认 4），限住接口一方，避免经办人排长队</td></tr>
+<tr><td>密钥到期日</td><td>无</td><td>可选</td></tr>
+</table>
+<ul>
+<li>后台「对外接口」页可以新建、编辑、停用调用方，更换密钥；能看到每个调用方今天的调用次数、页数、失败数、最近调用时间。</li>
+<li>审计日志新增动作：<code>api_client_create</code>、<code>api_client_update</code>、<code>api_key_rotate</code>、<code>api_job_create</code>、<code>api_job_cancel</code>、<code>api_job_delete</code>，第二期加 <code>api_callback_failed</code>。操作人显示为「接口：系统名」。</li>
+<li>接口提交的材料出现在管理员的历史查询里，可以按调用方筛选。经办人看不到。</li>
+<li>原件和识别文本的保留期沿用现有清理规则。</li>
+<li>生产环境应经 Nginx 走 HTTPS（<code>deploy/nginx.conf.example</code> 已有示例），否则密钥在内网明文传输。</li>
+</ul>
+<h2>六、分期</h2>
+<h3>第一期：能安全地调、能拿到结果</h3>
+<ul>
+<li>调用方和密钥管理（数据表、后台页面、审计）。</li>
+<li>第四节全部接口：图片提交、等待和查询结果、业务流水号去重、取消、删除、类别列表。</li>
+<li>第五节全部管控：IP 限定、限流、每日页数、同时识别页数。</li>
+<li>接口说明文档，附 curl 和 Python 调用示例。</li>
+<li>每个调用方由系统建一个内部账号来归属材料。这个账号不能用密码登录，也不出现在用户管理里。</li>
+</ul>
+<p>预计约 1000 行（含测试），交给 Codex 实现，我负责验收：后端测试在 SQLite 和 MySQL 各跑一遍，并用示例脚本实际调用一遍。</p>
+<h3>第二期：回调和扫描件 PDF</h3>
+<ul>
+<li><b>回调</b>：管理员为调用方登记一个回调地址（只能由管理员在后台登记，不能由调用方在请求里随意指定，防止系统被用来访问内网其他地址）。任务结束后系统发 POST 到该地址，请求头带 HMAC-SHA256 签名，对方用回调密钥验签。失败按 1 分钟、5 分钟、30 分钟重试 3 次，仍失败则记审计，对方仍可按任务号查询。</li>
+<li><b>扫描件 PDF</b>：提交 <code>application/pdf</code> 时，后端检查每页是否只是一张 JPEG 图片，是就直接取出逐页识别；不是则返回 400，提示对方转成图片。</li>
+</ul>
+<p>预计约 600 行。</p>
+<h3>第三期（可选）：转人工核对</h3>
+<p>调用方提交时加 <code>"review": true</code>，材料进入指定经办人或经办组的作业台。经办人核对确认后，任务才算完成，对方拿到的是人工核对后的文本。适合需要人工把关的业务。这一期涉及派单规则和经办组，范围较大，等前两期用起来、确有业务需要时再定。</p>
+<h2>七、待确认（未答复时按默认值做）</h2>
+<table>
+<tr><th>问题</th><th>默认</th></tr>
+<tr><td>哪些系统会先接入、大概每天多少页</td><td>按每日 2000 页设默认额度，接入时再调</td></tr>
+<tr><td>对方要的是「同步拿结果」还是「异步回调」</td><td>第一期用「最长等待 30 秒」兼顾，第二期加回调</td></tr>
+<tr><td>是否必须支持 PDF</td><td>第一期只收图片，第二期支持扫描件 PDF</td></tr>
+<tr><td>智能识别把握不足时</td><td>用通用模型识别，并在结果里注明</td></tr>
+<tr><td>是否需要转人工核对</td><td>暂不做，列为第三期</td></tr>
+</table>
+</main>
+</body>
+</html>
