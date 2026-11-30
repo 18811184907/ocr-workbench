@@ -163,13 +163,13 @@ class Security:
         reservation = self._reserve_login(ip)
         if not isinstance(username, str) or not isinstance(password, str) or len(password) > 1024:
             raise ServiceError('BAD_CREDENTIALS', '用户名或密码错误', 401)
-        snapshot = self.db.one('SELECT * FROM users WHERE username=?', (username,))
+        snapshot = self.db.one("SELECT * FROM users WHERE username=? AND kind='person'", (username,))
         # PBKDF2 never runs under the connection/write lock, including locked users.
         valid = verify_password(password, snapshot['password_hash']
                                 if snapshot and not self._locked(snapshot) else self._dummy)
         failure, result = None, None
         with self.db.transaction():
-            user = self.db.one('SELECT * FROM users WHERE username=?', (username,))
+            user = self.db.one("SELECT * FROM users WHERE username=? AND kind='person'", (username,))
             failure = self._locked(user)
             if not failure and (not valid or not user or user['disabled'] or not snapshot
                                 or user['password_hash'] != snapshot['password_hash']):
@@ -253,7 +253,7 @@ class Security:
         password = temporary_password(self.config)
         encoded = hash_password(password)
         with self.db.transaction():
-            user = self.db.one('SELECT * FROM users WHERE id=?', (user_id,))
+            user = self.db.one("SELECT * FROM users WHERE id=? AND kind='person'", (user_id,))
             if not user:
                 raise ServiceError('NOT_FOUND', '账号不存在', 404)
             validate_password(user['username'], password, self.config)
@@ -268,7 +268,7 @@ class Security:
         if not isinstance(values, dict) or set(values) - {'display_name', 'role', 'disabled'}:
             raise ServiceError('BAD_REQUEST', '账号修改字段无效', 400)
         with self.db.transaction():
-            user = self.db.one('SELECT * FROM users WHERE id=?', (user_id,))
+            user = self.db.one("SELECT * FROM users WHERE id=? AND kind='person'", (user_id,))
             if not user:
                 raise ServiceError('NOT_FOUND', '账号不存在', 404)
             display = values.get('display_name', user['display_name'])
@@ -278,7 +278,7 @@ class Security:
                     or role not in ('operator', 'admin') or type(disabled) is not bool):
                 raise ServiceError('BAD_REQUEST', '账号修改内容无效', 400)
             if user['role'] == 'admin' and not user['disabled'] and (disabled or role != 'admin'):
-                count = self.db.one("SELECT COUNT(*) AS n FROM users WHERE role='admin' AND disabled=0")['n']
+                count = self.db.one("SELECT COUNT(*) AS n FROM users WHERE role='admin' AND kind='person' AND disabled=0")['n']
                 if count <= 1:
                     raise ServiceError('LAST_ADMIN', '不能停用最后一个启用的管理员或修改其管理员角色', 409)
             self.db.execute('UPDATE users SET display_name=?,role=?,disabled=? WHERE id=?',
@@ -287,4 +287,4 @@ class Security:
                 self.db.execute('DELETE FROM sessions WHERE user_id=?', (user_id,))
             audit.write(self.db, 'user_update', actor, ip,
                         detail={'user_id': user_id, 'fields': sorted(values)})
-            return public_user(self.db.one('SELECT * FROM users WHERE id=?', (user_id,)))
+            return public_user(self.db.one("SELECT * FROM users WHERE id=? AND kind='person'", (user_id,)))

@@ -2,11 +2,11 @@
   "use strict";
   if(typeof module === "object" && module.exports)
     module.exports = factory(require('./management-common.js'), require('./management-models.js'),
-      require('./management-categories.js'));
+      require('./management-categories.js'), require('./management-api-clients.js'));
   else
-    root.OCRManagementAdmin = factory(root.OCRManagementCommon, root.OCRManagementModels, root.OCRManagementCategories);
+    root.OCRManagementAdmin = factory(root.OCRManagementCommon, root.OCRManagementModels, root.OCRManagementCategories, root.OCRManagementApiClients);
 })(typeof globalThis !== "undefined" ? globalThis : this, function(OCRManagementCommon, OCRManagementModels,
-  OCRManagementCategories) {
+  OCRManagementCategories, OCRManagementApiClients) {
   "use strict";
   var common = OCRManagementCommon;
   var { ACTIONS, settingLabel, isBytes, displayValue, actionLabel, localTime,
@@ -42,6 +42,7 @@
     host.appendChild(status);
     var panes = {}, tabButtons = {};
     [["models", "模型配置", "ti-cpu"], ["categories", "材料类别", "ti-tags"],
+      ["api-clients", "对外接口", "ti-plug-connected"],
       ["settings", "运行参数", "ti-adjustments-horizontal"],
       ["users", "账号管理", "ti-users"], ["audit", "审计日志", "ti-file-text"], ["stats", "运行状态", "ti-activity"]].forEach(
       function(pair) {
@@ -77,6 +78,9 @@
 
     var models = OCRManagementModels.mount(panes.models, options);
     var categories = OCRManagementCategories.mount(panes.categories, options);
+    var clients = OCRManagementApiClients.mount(panes['api-clients'], api, function(key) {
+      showSecret(key, true);
+    });
 
     // 整页只留一个 h1：当前分页的栏目标题为 h1，隐藏分页的标题降为 h2。
     function child(node, cls) {
@@ -113,7 +117,7 @@
       }
     }
 
-    function temporaryPassword(password) {
+    function showSecret(password, isApiKey) {
       if(!active)
         return;
       if(closeSecret)
@@ -122,15 +126,16 @@
       overlay.setAttribute("data-testid", "admin-secret-dialog");
       overlay.setAttribute("role", "dialog");
       overlay.setAttribute("aria-modal", "true");
-      overlay.setAttribute("aria-label", "一次性临时密码");
+      var label = isApiKey ? "接口密钥" : "临时密码";
+      overlay.setAttribute("aria-label", "一次性" + label);
       var panel = el("section", undefined, "card");
-      panel.appendChild(el("h2", "临时密码"));
-      panel.appendChild(el("p", "仅显示一次，请通过行内认可的方式交给使用者。"));
+      panel.appendChild(el("h2", label));
+      panel.appendChild(el("p", isApiKey ? "关闭后无法再次查看，请复制并妥善保存密钥。" : "仅显示一次，请通过行内认可的方式交给使用者。"));
       var output = el("input");
       output.type = "text";
       output.readOnly = true;
       output.value = password || "";
-      output.setAttribute("aria-label", "临时密码");
+      output.setAttribute("aria-label", label);
       output.autocomplete = "off";
       panel.appendChild(output);
       var notice = el("p", "", "v2Status");
@@ -192,7 +197,7 @@
           createForm.reset();
           await loadUsers();
           status.textContent = "账号已创建";
-          temporaryPassword(response.temporary_password);
+          showSecret(response.temporary_password);
         }
         finally {
           create.disabled = false;
@@ -255,7 +260,7 @@
           guard(async function() {
             var result = await api.resetPassword(item.id);
             status.textContent = "密码已重置";
-            temporaryPassword(result.temporary_password);
+            showSecret(result.temporary_password);
             if(options.onUserChanged)
               await options.onUserChanged(item.id, "reset-password");
             if(active)
@@ -784,6 +789,10 @@
         models.hide();
       if(name !== selected && selected === 'categories')
         categories.hide();
+      if(name !== selected && selected === 'api-clients') {
+        clients.hide();
+        if(closeSecret) closeSecret();
+      }
       selected = name;
       stopStats();
       Object.keys(panes).forEach(function(key) {
@@ -796,6 +805,7 @@
       var loader = {
         models: models.load,
         categories: categories.load,
+        'api-clients': clients.load,
         users: loadUsers,
         audit: async function() {
           if(!users.length)
@@ -821,6 +831,7 @@
       },
       hide: function() {
         active = false;
+        clients.hide();
         models.hide();
         host.hidden = true;
         stopStats();
@@ -829,6 +840,7 @@
           closeSecret();
       },
       destroy: function() {
+        clients.hide();
         models.hide();
         if(typeof window !== 'undefined' && window.removeEventListener)
           window.removeEventListener('beforeunload', beforeUnload);

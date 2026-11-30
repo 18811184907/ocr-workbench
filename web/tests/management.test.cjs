@@ -155,13 +155,65 @@ function harness(role,overrides){
  global.document={getElementById:k=>nodes[k],createElement:t=>new Element(t),body:new Element('body')};
  const removed=[];global.window={confirm:()=>true,addEventListener(){},removeEventListener(name){removed.push(name);}};
  const calls=[];
- const api=Object.assign({health:async()=>({db:'sqlite'}),listDocuments:async q=>{calls.push(q);return {items:[{id:3,name:'<img onerror=bad>',category:'合同',page_count:1,recognition:'done',review_status:'reviewed'}],total:51};},listUsers:async()=>({items:[]}),getSettings:async()=>({settings:{items:[]}})},overrides);
+ const clientApi={listApiClients:async()=>({items:[]})};
+ const api=Object.assign(clientApi,{health:async()=>({db:'sqlite'}),listDocuments:async q=>{calls.push(q);return {items:[{id:3,name:'<img onerror=bad>',category:'合同',page_count:1,recognition:'done',review_status:'reviewed'}],total:51};},listUsers:async()=>({items:[]}),getSettings:async()=>({settings:{items:[]}})},overrides);
  const el=(t,s,c)=>{const n=new Element(t);if(s!==undefined)n.textContent=s;if(c)n.className=c;return n;};
  const button=(s,f,c)=>{const n=el('button',s,c);n.type='button';n.addEventListener('click',f);return n;};
  const core=Object.assign({},require('../core.js'));
  const opened=[];const management=require('../management.js').create({api,core,el,button,user:{role},onOpen:id=>opened.push(id),toast(){}});
  return {management,nodes,calls,opened,core,removed};
 }
+
+test('管理员在经办人下拉框里按网页或调用方筛选历史材料，经办人没有该筛选',async()=>{
+ const h=harness('admin',{listUsers:async()=>({items:[{id:2,display_name:'张三'}]}),listApiClients:async()=>({items:[{id:4,name:'档案系统'}]})});
+ await h.management.showHistory();
+ const select=flat(h.nodes.history).find(n=>n.name==='user_id');
+ assert.ok(select,'经办人筛选');assert.deepEqual(select.children.map(n=>n.textContent),['全部','网页上传','张三','接口：档案系统']);
+ const form=flat(h.nodes.history).find(n=>n.attrs['aria-label']==='历史查询条件');
+ for(const [value,source,user] of [['web',0,undefined],['c:4',4,undefined],['2',undefined,2]]){
+  select.value=value;await form.handlers.submit({preventDefault(){}});
+  assert.equal(h.calls.at(-1).api_client_id,source,value);assert.equal(h.calls.at(-1).user_id,user,value);
+ }
+ assert.equal(flat(h.nodes.history).some(n=>n.name==='api_client_id'),false,'不再单独设来源框');
+ const op=harness('operator');assert.equal(flat(op.nodes.history).some(n=>n.name==='user_id'),false);
+});
+
+test('对外接口页签显示调用统计，编辑失败保留输入',async()=>{
+ const h=harness('admin',{listApiClients:async()=>({items:[{id:4,name:'档案系统',enabled:true,requests:17,pages:9,failures:2}]}),
+  updateApiClient:async()=>{throw new Error('名称重复');}});
+ h.management.showSettings();
+ const tab=findTest(h.nodes.settings,'admin-tab-api-clients');assert.ok(tab,'对外接口页签');
+ tab.click();await settle();
+ const pane=h.nodes.settings.querySelector('[aria-label="对外接口"]');
+ const row=flat(pane).find(n=>n.tagName==='tr'&&n.textContent.includes('档案系统'));
+ assert.deepEqual(row.children.slice(0,5).map(n=>n.textContent),['档案系统','启用','17','9','2']);
+ flat(row).find(n=>n.textContent==='编辑').click();
+ const form=flat(pane).find(n=>n.tagName==='form');
+ const name=form.elements.find(n=>n.name==='api_name');name.value='新名称';
+ await form.onsubmit({preventDefault(){}});await settle();
+ assert.match(pane.textContent,/名称重复/);assert.equal(name.value,'新名称');
+});
+
+test('保存期间刷新页签仍能领取一次性密钥，关闭后移除明文',async()=>{
+ let finish,posted;
+ const h=harness('admin',{createApiClient:data=>{posted=data;return new Promise(resolve=>finish=resolve);}});
+ h.management.showSettings();
+ const tab=findTest(h.nodes.settings,'admin-tab-api-clients');
+ tab.click();await settle();
+ const pane=h.nodes.settings.querySelector('[aria-label="对外接口"]');
+ flat(pane).find(n=>n.tagName==='button'&&n.textContent==='新建调用方').click();
+ const form=flat(pane).find(n=>n.tagName==='form');
+ form.elements.find(n=>n.name==='api_name').value=' 档案系统 ';
+ const saved=form.onsubmit({preventDefault(){}});
+ assert.deepEqual(posted,{name:'档案系统',allowed_ips:'',rate_per_minute:60,daily_pages:2000,max_inflight_pages:0,enabled:true,note:'',expires_at:null});
+ tab.click();await settle();
+ finish({api_key:'mock-secret'});await saved;
+ const dialog=findTest(document.body,'admin-secret-dialog');assert.ok(dialog,'保存响应仍显示');
+ const key=flat(dialog).find(n=>n.tagName==='input');assert.equal(key.value,'mock-secret');
+ assert.match(dialog.textContent,/关闭后无法再次查看/);
+ findTest(dialog,'admin-secret-close').click();
+ assert.equal(key.value,'');assert.equal(findTest(document.body,'admin-secret-dialog'),undefined);
+});
 
 test('运行状态从健康接口显示数据库类型及读取失败',async()=>{
  for(const backend of ['sqlite','mysql']){

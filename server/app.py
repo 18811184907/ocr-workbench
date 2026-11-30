@@ -2,6 +2,7 @@
 import argparse
 import errno
 import json
+from io import BytesIO
 import logging
 import signal
 import socket
@@ -15,6 +16,8 @@ from urllib.parse import unquote, urlsplit
 import webbrowser
 
 if __package__:
+    from .api_clients import add_usage
+    from .db import now
     from .config import load_config
     from .api import Application, route_exists
     from .ocr_client import ServiceError
@@ -25,6 +28,8 @@ else:
     for _directory in (_HERE, str(Path(_HERE).parent)):
         if _directory not in sys.path:
             sys.path.insert(0, _directory)
+    from server.api_clients import add_usage
+    from server.db import now
     from server.config import load_config
     from server.api import Application, route_exists
     from server.ocr_client import ServiceError
@@ -144,6 +149,8 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
                 self.send_header('Content-Type', mime)
                 self.send_header('Content-Length', str(len(body)))
                 self.send_header('Cache-Control', cache or ('no-store' if urlsplit(self.path).path.startswith('/api/') else 'no-cache'))
+                if getattr(self, 'retry_after', None) is not None:
+                    self.send_header('Retry-After', str(self.retry_after))
                 if cookie is not None:
                     value = 'ocr_sid={}; HttpOnly; SameSite=Strict; Path=/'.format(cookie)
                     if not cookie:
@@ -192,7 +199,7 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
                                    '请求体超过大小限制', oversize_status)
             deadline = time.monotonic() + getattr(config, 'body_timeout_seconds', 60)
             try:
-                chunks, received = [], 0
+                buffer, received = BytesIO(), 0
                 while received < size:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
@@ -201,9 +208,10 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
                     chunk = self.rfile.read1(min(65536, size - received))
                     if not chunk:
                         break
-                    chunks.append(chunk)
+                    buffer.write(chunk)
                     received += len(chunk)
-                raw = b''.join(chunks)
+                raw = buffer.getvalue()
+                buffer.close()
             except socket.timeout:
                 raise ServiceError('REQUEST_TIMEOUT', '请求体接收超时', 408)
             except OSError:
@@ -234,14 +242,63 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
             except (ValueError, UnicodeError, RecursionError):
                 raise ServiceError('BAD_REQUEST', 'JSON 必须为有效对象', 400)
 
+        def source_ip(self):
+            ip = self.client_address[0]
+            if config.trusted_proxy:
+                ip = self.headers.get('X-Forwarded-For', ip).split(',')[0].strip()[:128]
+            return ip
+
+        def handle_v1(self, path):
+            auth = self.headers.get_all('Authorization', [])
+            day = now()[:10]
+            try:
+                client = app.admin.clients.authenticate(auth[0] if len(auth) == 1 else '')
+            except ServiceError as exc:
+                known = getattr(exc, 'attributed_client', None)
+                if known:
+                    self.api_username = 'api:' + known['name']
+                    add_usage(app.db, known['id'], requests=1, failures=1, day=day)
+                raise
+            self.api_username = 'api:' + client['name']
+            add_usage(app.db, client['id'], requests=1, day=day)
+            try:
+                ip = self.source_ip()
+                app.admin.clients.authorize(client, ip)
+                if not route_exists(self.command, path):
+                    raise ServiceError('NOT_FOUND', '接口不存在', 404)
+                self.body_size()
+                submit = path == '/api/v1/jobs' and self.command == 'POST'
+                mime = self.headers.get_content_type()
+                image = submit and mime.startswith('image/')
+                limit = 4096
+                if submit:
+                    if image:
+                        limit = min(config.max_file_bytes, config.max_image_bytes)
+                    else:
+                        total = min(config.max_file_bytes, config.max_pages * config.max_image_bytes)
+                        limit = 4 * ((total + 2) // 3) + 128 * config.max_pages + 65536
+                data, raw = self.body(image, limit) if self.command not in ('GET', 'HEAD') else ({}, b'')
+                if mime == 'application/json':
+                    raw = b''  # The parsed fields own the Base64 data during staging.
+                method = 'GET' if self.command == 'HEAD' else self.command
+                result = app.v1_jobs.dispatch(method, self.path, data, raw, mime, client, ip)
+            except Exception:
+                add_usage(app.db, client['id'], failures=1, day=day)
+                raise
+            self.send_json(200, result)
+
         def handle_request(self):
             started, username = time.monotonic(), ''
             self.status_code = 500
+            self.retry_after = None
+            self.api_username = ''
             path = unquote(urlsplit(self.path).path)
             try:
                 if server.stopping.is_set():
                     raise ServiceError('BUSY', '服务正在关闭', 503, True)
-                if path.startswith('/api/'):
+                if path.startswith('/api/v1/'):
+                    self.handle_v1(urlsplit(self.path).path)
+                elif path.startswith('/api/'):
                     if self.command not in ('GET', 'HEAD') and self.headers.get('X-OCR-Request') != '1':
                         raise ServiceError('CSRF', '缺少有效请求校验头', 403)
                     if not route_exists(self.command, urlsplit(self.path).path):
@@ -276,9 +333,7 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
                         limit = 4 * ((config.max_image_bytes + 2) // 3) * 4 + 65536
                     data, raw = self.body(image, limit, 400 if material_json and not public else 413) \
                         if self.command not in ('GET', 'HEAD') else ({}, b'')
-                    ip = self.client_address[0]
-                    if config.trusted_proxy:
-                        ip = self.headers.get('X-Forwarded-For', ip).split(',')[0].strip()[:128]
+                    ip = self.source_ip()
                     result, new_cookie, user = app.dispatch(self.command, self.path, data, raw,
                                                            self.headers.get_content_type(), sid, ip,
                                                            self.headers.get('User-Agent', ''))
@@ -302,6 +357,7 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
                 else:
                     raise ServiceError('NOT_FOUND', '接口不存在', 404)
             except ServiceError as exc:
+                self.retry_after = getattr(exc, 'retry_after', None)
                 value = exc.response()
                 if hasattr(exc, 'document'):
                     value['document'] = exc.document
@@ -309,6 +365,7 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
             except Exception:
                 self.send_json(500, ServiceError('INTERNAL', '服务内部错误', 500).response())
             finally:
+                username = (self.api_username or username).replace('\r', '').replace('\n', '')
                 safe_path = path.replace('\r', '').replace('\n', '')
                 for secret in (config.api_key, getattr(config, 'mysql_password', '')):
                     if secret:

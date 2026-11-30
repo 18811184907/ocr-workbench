@@ -45,8 +45,8 @@ async function mobileFlow(b,p){
         }
         if(view==='settings'){
           assert.ok(await b.evaluate(`(()=>{const t=Array.from(document.querySelectorAll('#settings .v2AdminTab')).map(e=>e.getBoundingClientRect().top);
-            return t.length===6&&t.every(v=>Math.abs(v-t[0])<2)})()`),'mobile settings nav is one row');
-          for(const tab of ['users','audit','models','settings']){
+            return t.length===7&&t.every(v=>Math.abs(v-t[0])<2)})()`),'mobile settings nav is one row');
+          for(const tab of ['users','audit','models','api-clients','settings']){
             await b.click('[data-testid="admin-tab-'+tab+'"]');
             await wait(async()=>!/正在处理/.test(await b.text('#settings>.v2Status')),'mobile settings '+tab);
             assert.ok(await b.evaluate('document.documentElement.scrollWidth<=innerWidth'),'settings '+tab+' overflow '+width);

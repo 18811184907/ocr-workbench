@@ -45,7 +45,7 @@ else:
     from .maintenance import maintenance_lock
 
 
-TABLES = ('users', 'sessions', 'batches', 'documents', 'pages', 'favorites',
+TABLES = ('users', 'api_clients', 'api_usage', 'sessions', 'batches', 'documents', 'pages', 'favorites',
           'audit_log', 'settings', 'model_profiles', 'categories', 'category_feedback')
 
 
@@ -85,7 +85,7 @@ def read_password_stdin(stream=None, fallback_encoding=None):
 
 
 def initialize(db, security, args):
-    if db.one("SELECT id FROM users WHERE role='admin' AND disabled=0"):
+    if db.one("SELECT id FROM users WHERE role='admin' AND kind='person' AND disabled=0"):
         print('通过：数据库已初始化，管理员已存在')
         return
     username = args.admin_username or input('管理员用户名：').strip()

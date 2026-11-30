@@ -206,21 +206,25 @@ class Classifier:
                     items, question = self._common(), QUESTION
                 top = items[0] if items else {}
                 auto = top.get('p') is not None and top['p'] >= cfg.classify_threshold / 100
+                fallback = not auto and doc['api_client_id'] is not None
+                awaiting = not (auto or fallback)
                 number = previous.get('round', 1)
                 owner = self.db.one('SELECT id,username FROM users WHERE id=?', (doc['user_id'],))
-                result = dict(candidates=items if auto else [c for c in items if c['p'] is None or
+                result = dict(candidates=items if not awaiting else [c for c in items if c['p'] is None or
                                                              c['p'] >= cfg.classify_option_min / 100],
-                              question=None if auto else question or QUESTION, round=number, full_list=not auto and number >= 2)
-                if not auto:
+                              question=(question or QUESTION) if awaiting else None, round=number, full_list=awaiting and number >= 2)
+                if awaiting:
                     result['awaiting_since'] = now()
                 self.db.execute('UPDATE documents SET classify_result=?,classify_ms=? WHERE id=?',
                                 (dump(result), int((time.monotonic() - started) * 1000), doc['id']))
                 if auto:
                     self._route(doc, top['category'], 'model')
+                elif fallback:
+                    self._route(doc, '未分类', 'fallback')
                 else:
                     self.db.execute("UPDATE documents SET category_status='awaiting',version=version+1,updated_at=? "
                                     "WHERE id=?", (now(), doc['id']))
-                self.docs.event('classify_auto' if auto else 'classify_awaiting', doc, owner, '',
+                self.docs.event('classify_awaiting' if awaiting else 'classify_auto', doc, owner, '',
                                 detail={'candidates': [dict(category=c['category'], p=c['p']) for c in items]})
 
     def _route(self, doc, category, source):

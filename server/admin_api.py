@@ -14,6 +14,7 @@ from .security import public_user
 from .model_probe import probe_model
 from .model_profiles import ModelProfiles, invalid
 from .categories import Categories
+from .api_clients import ApiClients
 
 
 def pagination(query):
@@ -45,6 +46,7 @@ class AdminAPI:
         self.test_lock = threading.Lock()
         self.models = ModelProfiles(self.config)
         self.categories = Categories(self.config)
+        self.clients = ApiClients(self.db)
 
     def settings(self):
         return dict(items=self.config.items(), upstream_configured=bool(self.config.snapshot().api_url),
@@ -77,6 +79,18 @@ class AdminAPI:
         if user['role'] != 'admin':
             fail('FORBIDDEN', '需要管理员权限', 403)
         resource = parts[0] if parts else ''
+        if resource == 'api-clients':
+            if parts == ['api-clients']:
+                if method == 'GET':
+                    return self.clients.listing()
+                if method == 'POST':
+                    return self.clients.save(data, actor=user, ip=ip)
+            if len(parts) >= 2 and parts[1].isdigit():
+                client_id = int(parts[1])
+                if len(parts) == 2 and method == 'PUT':
+                    return self.clients.save(data, client_id, user, ip)
+                if parts[2:] == ['rotate'] and method == 'POST':
+                    return self.clients.rotate(client_id, user, ip)
         if resource == 'categories':
             if parts == ['categories']:
                 if method == 'GET':
@@ -137,7 +151,7 @@ class AdminAPI:
                 return dict(
                     ok=True, items=[dict(public_user(u), disabled=bool(u['disabled']), failed_count=u['failed_count'],
                                         locked_until=u['locked_until'], created_at=u['created_at'], last_login_at=u['last_login_at'])
-                                    for u in self.db.query('SELECT * FROM users ORDER BY id')])
+                                    for u in self.db.query("SELECT * FROM users WHERE kind='person' ORDER BY id")])
             if method == 'POST' and len(parts) == 1:
                 for key in ('username', 'display_name', 'role'):
                     if not isinstance(data.get(key), str):
@@ -194,7 +208,7 @@ class AdminAPI:
                 return self.db.one(sql, args)['n']
             root = Path(self.config.data_dir)
             images = root / 'images'
-            return dict(ok=True, users=count('SELECT COUNT(*) n FROM users'),
+            return dict(ok=True, users=count("SELECT COUNT(*) n FROM users WHERE kind='person'"),
                         documents_total=count('SELECT COUNT(*) n FROM documents WHERE deleted_at IS NULL'),
                         documents_today=count('SELECT COUNT(*) n FROM documents WHERE created_at LIKE ?', (today + '%',)),
                         pages_today=count('SELECT COUNT(*) n FROM pages p JOIN documents d ON d.id=p.document_id WHERE d.created_at LIKE ?', (today + '%',)),

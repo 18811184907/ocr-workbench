@@ -171,6 +171,10 @@ class MysqlManageTest(unittest.TestCase):
 
     def test_migration_preserves_all_rows_ids_and_next_insert(self):
         source, sqlite = self.source()
+        from server.api_clients import ApiClients, add_usage
+        client = ApiClients(sqlite).save(dict(name='迁移测试'))['item']
+        add_usage(sqlite, client['id'], requests=3, failures=1)
+        sqlite.execute("UPDATE documents SET api_client_id=?, external_id='migration' WHERE id=61", (client['id'],))
         sqlite.execute("UPDATE documents SET category_source='answered',category_status='routed', "
                        "classify_result='{}',classify_ms=105,user_note='测试说明' WHERE id=61")
         sqlite.execute("INSERT INTO category_feedback(id,document_id,candidates,question,answer,final,created_at) "
@@ -181,7 +185,7 @@ class MysqlManageTest(unittest.TestCase):
         existing = self.image()
         self.assertEqual(self.cli('migrate-to-mysql', '--from', str(source)), 0)
         for table in ('users', 'sessions', 'batches', 'documents', 'pages', 'favorites',
-                      'audit_log', 'settings', 'model_profiles', 'category_feedback'):
+                      'audit_log', 'settings', 'model_profiles', 'category_feedback', 'api_clients', 'api_usage'):
             columns = [row['name'] for row in sqlite.query('PRAGMA table_info(`' + table + '`)')]
             sql = 'SELECT ' + ','.join('`' + col + '`' for col in columns) + ' FROM `' + table + '`'
             self.assertEqual(sqlite.query(sql + ' ORDER BY 1'), self.db.query(sql + ' ORDER BY 1'), table)
@@ -224,7 +228,7 @@ class MysqlManageTest(unittest.TestCase):
         self.assertEqual(self.cli('migrate-to-mysql', '--from', str(source)), 0)
         self.assertEqual(self.db.one('SELECT COUNT(*) AS n FROM users')['n'], 1)
         self.assertEqual((source / 'images/example.png').read_bytes(), b'source')
-        self.assertEqual(sqlite.one('SELECT version FROM schema_version')['version'], 6)
+        self.assertEqual(sqlite.one('SELECT version FROM schema_version')['version'], 7)
 
     def test_migration_rejects_future_source_and_maintenance_lock(self):
         source, sqlite = self.source()

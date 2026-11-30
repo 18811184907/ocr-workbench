@@ -77,6 +77,12 @@
 
     category_change: "修改类别",
     category_create: "新增材料类别",
+    api_client_create: "新建接口调用方",
+    api_client_update: "修改接口调用方",
+    api_key_rotate: "更换接口密钥",
+    api_job_create: "接口提交材料",
+    api_job_cancel: "接口取消任务",
+    api_job_delete: "接口删除任务",
     category_update: "修改材料类别",
     category_delete: "删除材料类别",
     classify_auto: "智能分类自动路由",

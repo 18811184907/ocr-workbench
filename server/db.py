@@ -232,7 +232,7 @@ MYSQL_CATEGORIES = """CREATE TABLE IF NOT EXISTS categories(id INTEGER PRIMARY K
 MYSQL_SCHEMA = [sql + ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci'
                 for sql in MYSQL_SCHEMA]
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 CLASSIFY_COLUMNS = (('category_source', 'VARCHAR(16)'), ('category_status', 'VARCHAR(16)'),
                     ('classify_result', 'TEXT'), ('classify_ms', 'INTEGER'), ('user_note', 'TEXT'))
 
@@ -272,7 +272,7 @@ class Database:
                     self.execute(statement)
                 self.execute('INSERT INTO schema_version VALUES(3)')
                 version = 3
-            elif version not in (3, 4, 5, 6):
+            elif version not in (3, 4, 5, 6, 7):
                 raise ValueError('Unsupported MySQL schema version')
             if version < 4:
                 # MySQL DDL commits implicitly: tolerate a restart after ADD COLUMN.
@@ -284,6 +284,8 @@ class Database:
                 self.execute('UPDATE schema_version SET version=5')
             if version < 6:
                 self._migrate_classification()
+            if version < 7:
+                self._migrate_api_clients()
             return
         with self.transaction():
             self.conn.execute('CREATE TABLE IF NOT EXISTS schema_version(version INTEGER NOT NULL)')
@@ -318,6 +320,37 @@ class Database:
                 self.execute('UPDATE schema_version SET version=5')
             if version < 6:
                 self._migrate_classification()
+            if version < 7:
+                self._migrate_api_clients()
+
+    def _migrate_api_clients(self):
+        mysql = self.backend == 'mysql'
+        id_type = 'INTEGER PRIMARY KEY' + (' AUTO_INCREMENT' if mysql else '')
+        options = ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4' if mysql else ''
+        self.execute("""CREATE TABLE IF NOT EXISTS api_clients(
+            id {}, name VARCHAR(50) NOT NULL UNIQUE, key_id VARCHAR(8) NOT NULL UNIQUE,
+            key_hash VARCHAR(64) NOT NULL, prev_key_hash VARCHAR(64), prev_key_expires_at VARCHAR(40),
+            user_id INTEGER NOT NULL UNIQUE, allowed_ips TEXT NOT NULL, rate_per_minute INTEGER NOT NULL DEFAULT 60,
+            daily_pages INTEGER NOT NULL DEFAULT 2000, max_inflight_pages INTEGER NOT NULL DEFAULT 0,
+            expires_at VARCHAR(40), enabled INTEGER NOT NULL DEFAULT 1, note TEXT NOT NULL,
+            created_at VARCHAR(40) NOT NULL, updated_at VARCHAR(40) NOT NULL, last_used_at VARCHAR(40),
+            FOREIGN KEY(user_id) REFERENCES users(id)){}""".format(id_type, options))
+        self.execute("""CREATE TABLE IF NOT EXISTS api_usage(
+            client_id INTEGER NOT NULL, day VARCHAR(10) NOT NULL, requests INTEGER NOT NULL DEFAULT 0,
+            pages INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(client_id,day),
+            FOREIGN KEY(client_id) REFERENCES api_clients(id)){}""".format(options))
+        for table, column, definition in (
+                ('users', 'kind', "VARCHAR(10) NOT NULL DEFAULT 'person'"),
+                ('documents', 'api_client_id', 'INTEGER'),
+                ('documents', 'external_id', 'VARCHAR(100)' + (' COLLATE utf8mb4_bin' if mysql else ''))):
+            exists = (self.one('SHOW COLUMNS FROM ' + table + ' LIKE ?', (column,)) if mysql
+                      else any(row['name'] == column for row in self.query('PRAGMA table_info(' + table + ')')))
+            if not exists:
+                self.execute('ALTER TABLE {} ADD COLUMN {} {}'.format(table, column, definition))
+        if not mysql or not self.one("SHOW INDEX FROM documents WHERE Key_name='ix_document_external'"):
+            self.execute('CREATE UNIQUE INDEX ' + ('' if mysql else 'IF NOT EXISTS ') +
+                         'ix_document_external ON documents(api_client_id,external_id)')
+        self.execute('UPDATE schema_version SET version=7')
 
     def _migrate_classification(self):
         # MySQL commits each ALTER separately. A restart must resume at the first missing column.

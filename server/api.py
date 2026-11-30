@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import audit
+from .api_v1 import Jobs
 from .admin_api import AdminAPI, pagination
 from .db import Database, now
 from .documents import ABNORMAL_STATES, KIND_SQL, RECOGNITION_SQL, Documents, fail
@@ -32,15 +33,15 @@ from .runtime_settings import RuntimeSettings
 ROUTES = {
     'GET': (r'health', r'auth/me', r'batches/current', r'documents', r'documents/\d+', r'pages/\d+/image',
             r'admin/users', r'admin/audit', r'admin/audit/export', r'admin/settings', r'admin/stats', r'admin/models',
-            r'categories', r'admin/categories'),
+            r'categories', r'admin/categories', r'admin/api-clients', r'v1/categories', r'v1/jobs', r'v1/jobs/\d+'),
     'POST': (r'auth/login', r'auth/logout', r'auth/password', r'batches/\d+/close', r'documents',
              r'documents/\d+/(cancel|review|export|recognize|classification)', r'documents/classification/batch',
              r'documents/\d+/pages/\d+/(restore|retry|region|split)',
              r'admin/users', r'admin/users/\d+/reset-password', r'admin/settings/test-model', r'admin/models', r'admin/models/test',
-             r'admin/categories'),
+             r'admin/categories', r'admin/api-clients', r'admin/api-clients/\d+/rotate', r'v1/jobs', r'v1/jobs/\d+/cancel'),
     'PUT': (r'documents/\d+', r'documents/\d+/(order|favorite)', r'documents/\d+/pages/\d+/(image|text)', r'admin/users/\d+', r'admin/settings', r'admin/models/active', r'admin/models/\d+',
-            r'admin/categories/\d+'),
-    'DELETE': (r'documents/\d+', r'admin/models/\d+', r'admin/categories/\d+'),
+            r'admin/categories/\d+', r'admin/api-clients/\d+'),
+    'DELETE': (r'documents/\d+', r'admin/models/\d+', r'admin/categories/\d+', r'v1/jobs/\d+'),
 }
 
 
@@ -61,6 +62,7 @@ class Application:
         self.documents = Documents(self.db, self.worker)
         self.classifier = Classifier(self.worker)
         self.admin = AdminAPI(self)
+        self.v1_jobs = Jobs(self)
         self.retention = Retention(self.db, self.storage, config)
         self.history_views = {}
         self.worker.start()
@@ -350,18 +352,9 @@ class Application:
                 page = self.documents.page(doc, parts[3])
                 self.check_upload_state(page)
                 old_path = page['image_path']
-                routed = doc['category_status'] in (None, 'routed')
-                new_cover = page['page_no'] == 1 and sha != page['image_sha256']
-                if doc['category_status'] == 'awaiting' and new_cover:
-                    self.db.execute("UPDATE documents SET category_status='classifying',classify_result=NULL,"
-                                    "version=version+1,updated_at=? WHERE id=?", (now(), doc['id']))
-                    doc['category_status'] = 'classifying'
-                self.db.execute("UPDATE pages SET image_path=?,image_mime=?,image_bytes=?,image_sha256=?,image_purged_at=NULL,"
-                                "status=?,version=version+1,updated_at=? WHERE id=?",
-                                (path, mime, len(raw), sha, 'queued' if routed else 'waiting', now(), page['id']))
-                self.documents.reset_review(doc, user, ip)
-                self.documents.event('page_upload', doc, user, ip, page)
-                self.storage.commit(temporary, path)
+                routed = self.documents.store_page(doc, page, raw_size=len(raw), mime=mime,
+                                                   staged=(temporary, path, sha), storage=self.storage,
+                                                   user=user, ip=ip)
                 result = dict(ok=True, page=self.documents.page_detail(self.documents.page(doc, page['page_no'])))
             committed = True
         finally:
@@ -451,6 +444,15 @@ class Application:
         if user['role'] == 'admin' and query.get('user_id'):
             clauses.append('d.user_id=?')
             params.append(query['user_id'])
+        if user['role'] == 'admin' and 'api_client_id' in query:
+            source_id = query['api_client_id']
+            if source_id == '0':
+                clauses.append('d.api_client_id IS NULL')
+            elif re.fullmatch(r'[1-9][0-9]{0,17}', source_id):
+                clauses.append('d.api_client_id=?')
+                params.append(int(source_id))
+            else:
+                fail()
         if query.get('favorite') == '1':
             clauses.append('EXISTS(SELECT 1 FROM favorites fav WHERE fav.document_id=d.id AND fav.user_id=?)')
             params.append(user['id'])
@@ -482,7 +484,8 @@ class Application:
         total = self.db.one(prefix + 'SELECT COUNT(*) n' + source, params)['n']
         page, size = pagination(query)
         order = query.get('order', 'desc').upper()
-        rows = self.db.query(prefix + 'SELECT d.id' + source + ' ORDER BY d.created_at ' + order + ',d.id ' + order + ' LIMIT ? OFFSET ?',
+        rows = self.db.query(prefix + 'SELECT d.id,(SELECT c.name FROM api_clients c WHERE c.id=d.api_client_id) api_client' + source + ' ORDER BY d.created_at ' + order + ',d.id ' + order + ' LIMIT ? OFFSET ?',
                              params + [size, (page - 1) * size])
-        items = [self.documents.summary(self.documents.get(r['id'], user), user) for r in rows]
+        items = [dict(self.documents.summary(self.documents.get(r['id'], user), user), api_client=r['api_client'])
+                 for r in rows]
         return dict(ok=True, items=items, total=total, page=page, page_size=size)

@@ -355,6 +355,18 @@
       listAdminCategories: function() {
         return get('/admin/categories');
       },
+      listApiClients: function() {
+        return get('/admin/api-clients');
+      },
+      createApiClient: function(data) {
+        return send('/admin/api-clients', 'POST', data);
+      },
+      updateApiClient: function(clientId, data) {
+        return send('/admin/api-clients/' + id(clientId), 'PUT', data);
+      },
+      rotateApiKey: function(clientId) {
+        return send('/admin/api-clients/' + id(clientId) + '/rotate', 'POST', {});
+      },
 
       createCategory: function(data) {
         return send('/admin/categories', 'POST', data);

@@ -2352,6 +2352,24 @@
   font-size: 15px;
 }
 
+.api-client-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  margin-bottom: 16px;
+}
+
+.api-client-form[hidden] {
+  display: none;
+}
+
+.api-client-form h3, .api-client-form .category-actions {
+  grid-column: 1 / -1;
+}
+
+#history select[name=user_id] {
+  max-width: 16ch;
+}
+
 .category-form textarea {
   width: 100%;
   box-sizing: border-box;

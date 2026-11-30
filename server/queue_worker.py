@@ -5,6 +5,7 @@ import threading
 import time
 import logging
 import json
+from collections import deque
 from contextlib import nullcontext
 from concurrent.futures import ThreadPoolExecutor
 
@@ -54,6 +55,10 @@ class QueueWorker:
     def __init__(self, db, storage, config):
         self.db, self.storage, self.config = db, storage, config
         self.queue = queue.Queue()
+        # Access under db.lock so a completion cannot race a deferred claim.
+        self.deferred = {}
+        self.reservations = {}
+        self.next_deferred_check = 0.0
         self.stopping = threading.Event()
         self.closed = threading.Event()
         self.threads = []
@@ -82,6 +87,25 @@ class QueueWorker:
     def enqueue(self, page_id):
         if not self.stopping.is_set():
             self.queue.put(page_id)
+
+    def _client_capacity(self, client_id):
+        client = self.db.one('SELECT max_inflight_pages FROM api_clients WHERE id=?', (client_id,))
+        limit = client['max_inflight_pages'] or max(1, self.config.max_concurrency // 2)
+        active = self.db.one("SELECT COUNT(*) n FROM pages p JOIN documents d ON d.id=p.document_id "
+                             "WHERE d.api_client_id=? AND p.status='recognizing'", (client_id,))
+        reserved = sum(owner == client_id for owner in self.reservations.values())
+        return limit - active['n'] - reserved
+
+    def _release_deferred(self, client_id):
+        pending = self.deferred.get(client_id)
+        if pending:
+            for _ in range(min(len(pending), self._client_capacity(client_id))):
+                page_id = pending.popleft()
+                # Another worker may already hold a newer page from this client.
+                self.reservations[page_id] = client_id
+                self.enqueue(page_id)
+            if not pending:
+                del self.deferred[client_id]
 
     def stop(self, timeout=10):
         self.stopping.set()
@@ -167,6 +191,15 @@ class QueueWorker:
             try:
                 page_id = self.queue.get(timeout=0.1)
             except queue.Empty:
+                if self.deferred and time.monotonic() >= self.next_deferred_check:
+                    with self.db.lock:
+                        if time.monotonic() >= self.next_deferred_check:
+                            self.next_deferred_check = time.monotonic() + .5
+                            try:
+                                for client_id in list(self.deferred):
+                                    self._release_deferred(client_id)
+                            except OperationalError:
+                                pass  # A subsequent pass retries the durable queued pages.
                 continue
             terminal_only = self.lock_failures.get(page_id, 0) >= 5
             try:
@@ -209,6 +242,7 @@ class QueueWorker:
 
     def _fail_internal(self, page_id):
         with self.db.transaction():
+            self.reservations.pop(page_id, None)
             page = self.db.one('SELECT p.*,d.user_id,d.batch_id FROM pages p '
                                'JOIN documents d ON d.id=p.document_id WHERE p.id=?', (page_id,))
             if not page or page['status'] not in ('queued', 'recognizing'):
@@ -232,16 +266,22 @@ class QueueWorker:
 
     def _process(self, page_id):
         with self.db.transaction():
+            reserved_client = self.reservations.pop(page_id, None)
             with self.activity:
                 if page_id in self.recovering:
                     self.db.execute("UPDATE pages SET status='queued' WHERE id=? AND status='recognizing'", (page_id,))
                     self.recovering.discard(page_id)
-            page = self.db.one('SELECT p.*,d.name,d.page_count,d.user_id,d.batch_id,d.category FROM pages p '
+            page = self.db.one('SELECT p.*,d.name,d.page_count,d.user_id,d.batch_id,d.category,d.api_client_id FROM pages p '
                                'JOIN documents d ON d.id=p.document_id '
                                "WHERE p.id=? AND p.status='queued' AND d.deleted_at IS NULL "
                                "AND COALESCE(d.category_status,'routed')='routed'",
                                (page_id,))
             if not page:
+                self._release_deferred(reserved_client)
+                return
+            client_id = page['api_client_id']
+            if client_id is not None and self._client_capacity(client_id) <= 0:
+                self.deferred.setdefault(client_id, deque()).append(page_id)
                 return
             # 按材料类别选模型和提示词；类别未配置或已停用时用当前启用模型。
             config = Categories(self.config).route(page['category'])
@@ -279,6 +319,7 @@ class QueueWorker:
             self.finish(page_id, page, attempt, started, error, text if not error else None,
                         finish if not error else None, status if not error else None,
                         regions if not error else None)
+            self._release_deferred(page['api_client_id'])
 
     def finish(self, page_id, page, attempt, started, error, text, finish, status, regions=None):
         with self.db.transaction():

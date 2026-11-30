@@ -314,3 +314,13 @@ PageDetail      = {id,page_no,status,text,model_text,model_text_changed:bool,fin
   - **运行状态**：`GET /api/admin/stats` 增加 `classification: {days:30, awaiting, items:[{category, auto, answered, corrected}]}`。auto、answered 按近 30 天新建且来源为 model、answered 的材料计数；corrected 按近 30 天 classify_corrected 的 from_category 计数；awaiting 为当前待确认类别的材料数。运行状态页在统计卡片下方显示「智能分类（近 30 天）」表，改正率 = corrected /（auto + answered）。
   - **审计名称**：界面为 category_create/update/delete 与 classify_auto/awaiting/answer/timeout/corrected 显示中文动作名。
   - **评测脚本**：`python qa/classify/bench.py --samples <目录> [--config 配置] [--threshold 80] [--out 报告.md]`。样本目录下每个子目录名为启用类别名，放该类首页图片；只读数据库，调用管理员配置的分类模型（与线上相同的提示词、解析和一次重试），输出每类准确率、混淆、平均耗时、自动路由准确率、提问比例和区分度，并按方案第六节门槛给结论。样本与报告目录 `qa/classify/samples/`、`qa/classify/out/` 不入库。
+
+### 2026-11-29 修订 19　接口密钥与材料识别接口
+
+调用端的请求、返回字段、状态、错误及调用示例见 [OCR 对外接口 v1](API-v1.md)。
+
+- **路由和身份**。六个对外入口为 `POST /api/v1/jobs`、`GET /api/v1/jobs/{id}`、`GET /api/v1/jobs?external_id=…`、`POST /api/v1/jobs/{id}/cancel`、`DELETE /api/v1/jobs/{id}`、`GET /api/v1/categories`。v1 使用 Bearer 密钥，来源地址沿用 trusted_proxy 规则。同一调用方可按业务流水号重复提交并取回原任务。跨调用方访问返回 404。网页接口继续使用原有会话及写请求校验头。
+- **管理员接口**。在 `/api/admin/api-clients` 上 GET 列表、POST 新建，在 `/{id}` 上 PUT 更新，在 `/{id}/rotate` 上 POST 换钥。列表 items 含 name、key_id、allowed_ips、rate_per_minute、daily_pages、max_inflight_pages、expires_at、enabled、note、时间字段和当日 requests/pages/failures。新建与换钥额外返回一次性 api_key。允许 IP 可用逗号或换行分隔，支持单地址和 CIDR。每分钟请求数范围 1–6000，每日页数范围 1–1000000，同时识别页数范围 0–16。默认值分别为 60、2000、0。0 表示页识别并发数的一半，至少 1。
+- **存储与归属**。schema_version 升至 7。新增 api_clients 和按调用方、自然日统计的 api_usage。documents 增加可空 api_client_id 与 external_id，两列组成唯一索引。users.kind 缺省为 person。每个调用方绑定一个 role=operator、kind=service 的内部账号，用于作业归属和审计。其作业每天首次提交时轮换；上一天的未完成页继续识别。服务账号使用调用方的日页额度。旧密钥宽限 24 小时。停用即时生效。
+- **识别结果**。材料和页图沿用网页的存储与入队逻辑。接口材料分类低于阈值或分类失败时转通用模型，保留候选并记 fallback。网页材料沿用修订 17 的确认流程。达到调用方并发上限时，待识别页保持 queued，让出识别位。按任务号查询支持最长 30 秒等待，同时等待上限为每调用方 10 个请求。
+- **历史与审计**。`GET /api/documents` 的列表项增加 api_client（系统名或 null）。管理员可用 api_client_id 过滤，省略表示全部，0 表示网页，正整数表示指定调用方。新增审计动作 api_client_create、api_client_update、api_key_rotate、api_job_create、api_job_cancel、api_job_delete。任务操作归属于内部账号。查询只累计用量。可归属的失败计入 failures，日志与审计详情省略凭据、图片及识别正文。

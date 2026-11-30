@@ -135,7 +135,7 @@ class MigrationTests(unittest.TestCase):
             db.execute("INSERT INTO settings(`key`,value) VALUES('grounding-migration','kept')")
             db.migrate()
             db.migrate()
-            self.assertEqual(db.one('SELECT version FROM schema_version')['version'], 6)
+            self.assertEqual(db.one('SELECT version FROM schema_version')['version'], 7)
             self.assertEqual(db.one('SELECT text,regions FROM pages WHERE id=1'), dict(text='kept', regions=None))
             value = [dict(bbox=[0, 0, 1, 1], start=0, end=4)]
             db.execute('UPDATE pages SET regions=? WHERE id=1', (json.dumps(value),))

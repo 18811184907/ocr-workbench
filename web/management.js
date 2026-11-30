@@ -266,7 +266,7 @@
     }
 
     function operator(item) {
-      return item.display_name || item.username || '—';
+      return item.api_client || item.display_name || item.username || '—';
     }
 
     function tableRow(item) {
@@ -375,13 +375,19 @@
       if(!isAdmin)
         delete q.user_id;
       else {
-        var id = Number(q.user_id);
-        if(Number.isSafeInteger(id) && id > 0)
+        // 「经办人」下拉框兼作来源筛选：web = 网页上传，c:<id> = 某个接口调用方，数字 = 经办人。
+        var who = String(q.user_id || ''), client = /^c:(\d+)$/.exec(who);
+        var source = who === 'web' ? 0 : (client ? Number(client[1]) : null);
+        var id = Number(who);
+        if(/^\d+$/.test(who) && Number.isSafeInteger(id) && id > 0)
           q.user_id = id;
         else
           delete q.user_id;
       }
-      return core.listQuery(q);
+      var result = core.listQuery(q);
+      if(isAdmin && source !== null && Number.isSafeInteger(source))
+        result.api_client_id = source;
+      return result;
     }
 
     async function load() {
@@ -456,17 +462,18 @@
         settings.hidden = true;
         if(isAdmin) {
           try {
-            var response = await api.listUsers();
+            var results = await Promise.all([api.listUsers(), api.listApiClients()]);
             if(!active)
               return;
-            var selected = userSelect.value;
+            var response = results[0], selected = userSelect.value;
             userSelect.textContent = '';
-            var all = make('option', '全部');
-            all.value = '';
-            userSelect.appendChild(all);
-            (response.items || response.users || []).forEach(function(user) {
-              var option = make('option', user.display_name || user.username);
-              option.value = String(user.id);
+            [['', '全部'], ['web', '网页上传']].concat((response.items || response.users || []).map(function(user) {
+              return [String(user.id), user.display_name || user.username];
+            }), ((results[1] && results[1].items) || []).map(function(item) {
+              return ['c:' + item.id, '接口：' + item.name];
+            })).forEach(function(pair) {
+              var option = make('option', pair[1]);
+              option.value = pair[0];
               userSelect.appendChild(option);
             });
             userSelect.value = selected;

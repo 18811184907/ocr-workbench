@@ -81,10 +81,15 @@ class Documents:
                       image_purged=bool(page['image_purged_at']))
         return result
 
-    def current(self, user, ip):
+    def current(self, user, ip, stamp=None):
+        stamp = stamp or now()
         batch = self.db.one("SELECT * FROM batches WHERE user_id=? AND status='open' ORDER BY id DESC LIMIT 1", (user['id'],))
+        if batch and user.get('kind') == 'service' and batch['created_at'][:10] != stamp[:10]:
+            self.db.execute("UPDATE batches SET status='closed',closed_at=? WHERE id=?", (stamp, batch['id']))
+            audit.write(self.db, 'batch_close', user, ip, batch_id=batch['id'])
+            batch = None
         if not batch:
-            cursor = self.db.execute("INSERT INTO batches(user_id,status,created_at) VALUES(?,'open',?)", (user['id'], now()))
+            cursor = self.db.execute("INSERT INTO batches(user_id,status,created_at) VALUES(?,'open',?)", (user['id'], stamp))
             batch = self.db.one('SELECT * FROM batches WHERE id=?', (cursor.lastrowid,))
             audit.write(self.db, 'batch_open', user, ip, batch_id=batch['id'])
         return batch
@@ -114,7 +119,22 @@ class Documents:
             if touch:
                 self.touch(doc)
 
-    def create(self, data, user, ip, config):
+    def store_page(self, doc, page, raw_size, mime, staged, storage, user, ip):
+        temporary, path, sha = staged
+        routed = doc['category_status'] in (None, 'routed')
+        if doc['category_status'] == 'awaiting' and page['page_no'] == 1 and sha != page['image_sha256']:
+            self.db.execute("UPDATE documents SET category_status='classifying',classify_result=NULL,"
+                            "version=version+1,updated_at=? WHERE id=?", (now(), doc['id']))
+            doc['category_status'] = 'classifying'
+        self.db.execute("UPDATE pages SET image_path=?,image_mime=?,image_bytes=?,image_sha256=?,image_purged_at=NULL,"
+                        "status=?,version=version+1,updated_at=? WHERE id=?",
+                        (path, mime, raw_size, sha, 'queued' if routed else 'waiting', now(), page['id']))
+        self.reset_review(doc, user, ip)
+        self.event('page_upload', doc, user, ip, page)
+        storage.commit(temporary, path)
+        return routed
+
+    def create(self, data, user, ip, config, api_client_id=None, external_id=None):
         if hasattr(config, 'snapshot'):
             config = config.snapshot()
         count = data.get('page_count')
@@ -136,23 +156,26 @@ class Documents:
                 category = data.get('file_category') or '未分类'
                 if not isinstance(category, str) or not category.strip() or len(category) > 256 or category == '智能识别':
                     fail()
-        batch = self.current(user, ip)
         stamp = now()
-        usage = self.db.one('SELECT COUNT(*) n,COALESCE(SUM(page_count),0) pages FROM documents '
-                            'WHERE user_id=? AND substr(created_at,1,10)=? AND deleted_at IS NULL',
-                            (user['id'], stamp[:10]))
-        if usage['n'] >= config.max_documents_per_batch or usage['pages'] + count > config.max_pages_per_batch:
-            fail('QUOTA_EXCEEDED', '今日新建材料份数或页数超过限制，请明日重试或联系管理员', 413)
+        batch = self.current(user, ip, stamp)
+        if user.get('kind') != 'service':
+            usage = self.db.one('SELECT COUNT(*) n,COALESCE(SUM(page_count),0) pages FROM documents '
+                                'WHERE user_id=? AND substr(created_at,1,10)=? AND deleted_at IS NULL',
+                                (user['id'], stamp[:10]))
+            if usage['n'] >= config.max_documents_per_batch or usage['pages'] + count > config.max_pages_per_batch:
+                fail('QUOTA_EXCEEDED', '今日新建材料份数或页数超过限制，请明日重试或联系管理员', 413)
         cursor = self.db.execute('INSERT INTO documents(batch_id,user_id,name,category,page_count,created_at,updated_at,'
-                                 'category_status,category_source,user_note) VALUES(?,?,?,?,?,?,?,?,?,?)',
+                                 'category_status,category_source,user_note,api_client_id,external_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
                                  (batch['id'], user['id'], name, category, count, stamp, stamp, category_status,
-                                  'user' if category_status == 'routed' else None, note.strip() or None))
+                                  'user' if category_status == 'routed' else None, note.strip() or None, api_client_id, external_id))
         document_id = cursor.lastrowid
         for number in range(1, count + 1):
             self.db.execute("INSERT INTO pages(document_id,page_no,status,updated_at) VALUES(?,?,'waiting',?)",
                             (document_id, number, stamp))
         doc = self.get(document_id, user)
-        self.event('document_create', doc, user, ip)
+        self.event('api_job_create' if api_client_id is not None else 'document_create', doc, user, ip)
+        if api_client_id is not None:
+            return doc
         return self.summary(doc, user, True)
 
     def update(self, doc, data, user, ip):
