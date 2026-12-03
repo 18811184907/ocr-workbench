@@ -17,6 +17,9 @@
     ['Google Gemini（OpenAI 兼容）', 'openai', 'https://generativelanguage.googleapis.com/v1beta/openai', 'gemini-2.5-flash'],
     ['Anthropic Claude', 'anthropic', 'https://api.anthropic.com', 'claude-haiku-5-5'],
     ['Ollama 本机', 'openai', 'http://127.0.0.1:11434/v1', 'qwen2.5vl:7b', '无需密钥'],
+    // 契约修订 23：复杂版面模式用的 PaddleOCR-VL 产线服务，部署见 docs/deploy-layout-service.md。
+    ['PaddleOCR 版面分析服务（本地部署）', 'paddlex_layout', '', 'PaddleOCR-VL-1.6',
+      '填产线服务根地址，如 http://10.x.x.x:8090；用于复杂版面，不能作识别模型或分类模型'],
     ['自定义 OpenAI 兼容接口', 'openai', '', '']
   ].map(p => Object.freeze({
     label: p[0], protocol: p[1], base_url: p[2], model: p[3],
@@ -29,6 +32,8 @@
     const value = String(base || '').replace(/\/+$/, '');
     if(!value)
       return '';
+    if(protocol === 'paddlex_layout')
+      return value.endsWith('/layout-parsing') ? value : value + '/layout-parsing';
     if(protocol !== 'anthropic')
       return value.endsWith('/chat/completions') ? value : value + '/chat/completions';
     if(value.endsWith('/messages'))
@@ -138,7 +143,7 @@
         const maximum = {name: 50, base_url: 500, model: 100, prompt: 2000}[field];
         if(maximum && ((!value && !(builtin && field === 'base_url')) || value.length > maximum))
           fail(field, '该项不能为空，且最长 ' + maximum + ' 字');
-        if(field === 'protocol' && !['openai', 'anthropic'].includes(value))
+        if(field === 'protocol' && !['openai', 'anthropic', 'paddlex_layout'].includes(value))
           fail(field, '请选择支持的协议');
         if(field === 'base_url' && value) {
           try {

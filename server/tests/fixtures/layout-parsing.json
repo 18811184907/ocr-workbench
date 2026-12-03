@@ -1,0 +1,689 @@
+{
+ "logId": "72b8e3b9-3ee8-405d-9df2-dcbc01843481",
+ "result": {
+  "layoutParsingResults": [
+   {
+    "prunedResult": {
+     "page_count": null,
+     "width": 1220,
+     "height": 1000,
+     "model_settings": {
+      "use_doc_preprocessor": false,
+      "use_layout_detection": true,
+      "use_chart_recognition": false,
+      "use_seal_recognition": false,
+      "use_ocr_for_image_block": false,
+      "format_block_content": false,
+      "merge_layout_blocks": true,
+      "use_layout_deform": false,
+      "markdown_ignore_labels": [
+       "number",
+       "footnote",
+       "header",
+       "header_image",
+       "footer",
+       "footer_image",
+       "aside_text"
+      ],
+      "return_layout_polygon_points": true
+     },
+     "parsing_res_list": [
+      {
+       "block_label": "doc_title",
+       "block_content": "虚构单位银行结算账户开户申请书",
+       "block_bbox": [
+        377,
+        40,
+        842,
+        74
+       ],
+       "block_id": 0,
+       "block_order": 1,
+       "group_id": 0,
+       "block_polygon_points": [
+        [
+         377.0,
+         40.0
+        ],
+        [
+         842.0,
+         40.0
+        ],
+        [
+         842.0,
+         74.0
+        ],
+        [
+         377.0,
+         74.0
+        ]
+       ]
+      },
+      {
+       "block_label": "text",
+       "block_content": "申请编号：XG-2026-0001 申请日期：2026年12月3日",
+       "block_bbox": [
+        55,
+        92,
+        551,
+        118
+       ],
+       "block_id": 1,
+       "block_order": 2,
+       "group_id": 1,
+       "block_polygon_points": [
+        [
+         55.0,
+         92.0
+        ],
+        [
+         551.0,
+         92.0
+        ],
+        [
+         551.0,
+         118.0
+        ],
+        [
+         55.0,
+         118.0
+        ]
+       ]
+      },
+      {
+       "block_label": "paragraph_title",
+       "block_content": "一、申请人基本情况",
+       "block_bbox": [
+        56,
+        144,
+        266,
+        170
+       ],
+       "block_id": 2,
+       "block_order": 3,
+       "group_id": 2,
+       "block_polygon_points": [
+        [
+         56.0,
+         144.0
+        ],
+        [
+         266.0,
+         144.0
+        ],
+        [
+         266.0,
+         170.0
+        ],
+        [
+         56.0,
+         170.0
+        ]
+       ]
+      },
+      {
+       "block_label": "text",
+       "block_content": "本页全部内容为虚构样例，仅用于测试版面分析服务的返回格式，不对应任何真实单位或个人。左栏为第一段说明文字。\n右栏为第二段说明文字，用于检验双栏排版时的阅读顺序是否先左后右，以及坐标是否落在对应区域内。",
+       "block_bbox": [
+        54,
+        187,
+        583,
+        257
+       ],
+       "block_id": 3,
+       "block_order": 4,
+       "group_id": 3,
+       "block_polygon_points": [
+        [
+         54.0,
+         187.0
+        ],
+        [
+         583.0,
+         187.0
+        ],
+        [
+         583.0,
+         257.0
+        ],
+        [
+         54.0,
+         257.0
+        ]
+       ]
+      },
+      {
+       "block_label": "text",
+       "block_content": "",
+       "block_bbox": [
+        625,
+        186,
+        1152,
+        235
+       ],
+       "block_id": 4,
+       "block_order": 5,
+       "group_id": 3,
+       "block_polygon_points": [
+        [
+         625.0,
+         186.0
+        ],
+        [
+         1152.0,
+         186.0
+        ],
+        [
+         1152.0,
+         235.0
+        ],
+        [
+         625.0,
+         235.0
+        ]
+       ]
+      },
+      {
+       "block_label": "paragraph_title",
+       "block_content": "二、账户信息",
+       "block_bbox": [
+        57,
+        283,
+        198,
+        310
+       ],
+       "block_id": 5,
+       "block_order": 6,
+       "group_id": 5,
+       "block_polygon_points": [
+        [
+         57.0,
+         283.0
+        ],
+        [
+         198.0,
+         283.0
+        ],
+        [
+         198.0,
+         310.0
+        ],
+        [
+         57.0,
+         310.0
+        ]
+       ]
+      },
+      {
+       "block_label": "table",
+       "block_content": "<table><tr><td rowspan=\"2\">账户类型</td><td colspan=\"2\">币种</td><td rowspan=\"2\">备注</td></tr><tr><td>人民币</td><td>外币</td></tr><tr><td>基本存款账户</td><td>是</td><td>否</td><td>虚构</td></tr><tr><td>一般存款账户</td><td>否</td><td>是</td><td>样例</td></tr></table>",
+       "block_bbox": [
+        56,
+        327,
+        1159,
+        490
+       ],
+       "block_id": 6,
+       "block_order": null,
+       "group_id": 6,
+       "block_polygon_points": [
+        [
+         56.0,
+         327.0
+        ],
+        [
+         1159.0,
+         327.0
+        ],
+        [
+         1159.0,
+         490.0
+        ],
+        [
+         56.0,
+         490.0
+        ]
+       ]
+      },
+      {
+       "block_label": "paragraph_title",
+       "block_content": "三、声明",
+       "block_bbox": [
+        57,
+        517,
+        154,
+        543
+       ],
+       "block_id": 7,
+       "block_order": 7,
+       "group_id": 7,
+       "block_polygon_points": [
+        [
+         57.0,
+         517.0
+        ],
+        [
+         154.0,
+         517.0
+        ],
+        [
+         154.0,
+         543.0
+        ],
+        [
+         57.0,
+         543.0
+        ]
+       ]
+      },
+      {
+       "block_label": "text",
+       "block_content": "申请人承诺所填信息真实有效。计算示例： $ E = mc^2 $。",
+       "block_bbox": [
+        56,
+        564,
+        516,
+        592
+       ],
+       "block_id": 8,
+       "block_order": 8,
+       "group_id": 8,
+       "block_polygon_points": [
+        [
+         56.0,
+         564.0
+        ],
+        [
+         516.0,
+         564.0
+        ],
+        [
+         516.0,
+         592.0
+        ],
+        [
+         56.0,
+         592.0
+        ]
+       ]
+      }
+     ],
+     "layout_det_res": {
+      "boxes": [
+       {
+        "cls_id": 6,
+        "label": "doc_title",
+        "score": 0.8870303630828857,
+        "coordinate": [
+         377,
+         40,
+         842,
+         74
+        ],
+        "order": 1,
+        "polygon_points": [
+         [
+          377.0,
+          40.0
+         ],
+         [
+          842.0,
+          40.0
+         ],
+         [
+          842.0,
+          74.0
+         ],
+         [
+          377.0,
+          74.0
+         ]
+        ]
+       },
+       {
+        "cls_id": 22,
+        "label": "text",
+        "score": 0.3572985529899597,
+        "coordinate": [
+         56,
+         93,
+         281,
+         118
+        ],
+        "order": 2,
+        "polygon_points": [
+         [
+          56.0,
+          93.0
+         ],
+         [
+          281.0,
+          93.0
+         ],
+         [
+          281.0,
+          118.0
+         ],
+         [
+          56.0,
+          118.0
+         ]
+        ]
+       },
+       {
+        "cls_id": 22,
+        "label": "text",
+        "score": 0.619117796421051,
+        "coordinate": [
+         55,
+         92,
+         551,
+         118
+        ],
+        "order": 3,
+        "polygon_points": [
+         [
+          55.0,
+          92.0
+         ],
+         [
+          551.0,
+          92.0
+         ],
+         [
+          551.0,
+          118.0
+         ],
+         [
+          55.0,
+          118.0
+         ]
+        ]
+       },
+       {
+        "cls_id": 22,
+        "label": "text",
+        "score": 0.3612745702266693,
+        "coordinate": [
+         318,
+         92,
+         551,
+         117
+        ],
+        "order": 4,
+        "polygon_points": [
+         [
+          318.0,
+          92.0
+         ],
+         [
+          551.0,
+          92.0
+         ],
+         [
+          551.0,
+          117.0
+         ],
+         [
+          318.0,
+          117.0
+         ]
+        ]
+       },
+       {
+        "cls_id": 17,
+        "label": "paragraph_title",
+        "score": 0.8646358251571655,
+        "coordinate": [
+         56,
+         144,
+         266,
+         170
+        ],
+        "order": 5,
+        "polygon_points": [
+         [
+          56.0,
+          144.0
+         ],
+         [
+          266.0,
+          144.0
+         ],
+         [
+          266.0,
+          170.0
+         ],
+         [
+          56.0,
+          170.0
+         ]
+        ]
+       },
+       {
+        "cls_id": 22,
+        "label": "text",
+        "score": 0.9362683892250061,
+        "coordinate": [
+         54,
+         187,
+         583,
+         257
+        ],
+        "order": 6,
+        "polygon_points": [
+         [
+          54.0,
+          187.0
+         ],
+         [
+          583.0,
+          187.0
+         ],
+         [
+          583.0,
+          257.0
+         ],
+         [
+          54.0,
+          257.0
+         ]
+        ]
+       },
+       {
+        "cls_id": 22,
+        "label": "text",
+        "score": 0.9137088060379028,
+        "coordinate": [
+         625,
+         186,
+         1152,
+         235
+        ],
+        "order": 7,
+        "polygon_points": [
+         [
+          625.0,
+          186.0
+         ],
+         [
+          1152.0,
+          186.0
+         ],
+         [
+          1152.0,
+          235.0
+         ],
+         [
+          625.0,
+          235.0
+         ]
+        ]
+       },
+       {
+        "cls_id": 17,
+        "label": "paragraph_title",
+        "score": 0.8741434812545776,
+        "coordinate": [
+         57,
+         283,
+         198,
+         310
+        ],
+        "order": 8,
+        "polygon_points": [
+         [
+          57.0,
+          283.0
+         ],
+         [
+          198.0,
+          283.0
+         ],
+         [
+          198.0,
+          310.0
+         ],
+         [
+          57.0,
+          310.0
+         ]
+        ]
+       },
+       {
+        "cls_id": 21,
+        "label": "table",
+        "score": 0.9689934253692627,
+        "coordinate": [
+         56,
+         327,
+         1159,
+         490
+        ],
+        "order": null,
+        "polygon_points": [
+         [
+          56.0,
+          327.0
+         ],
+         [
+          1159.0,
+          327.0
+         ],
+         [
+          1159.0,
+          490.0
+         ],
+         [
+          56.0,
+          490.0
+         ]
+        ]
+       },
+       {
+        "cls_id": 17,
+        "label": "paragraph_title",
+        "score": 0.8602901101112366,
+        "coordinate": [
+         57,
+         517,
+         154,
+         543
+        ],
+        "order": 9,
+        "polygon_points": [
+         [
+          57.0,
+          517.0
+         ],
+         [
+          154.0,
+          517.0
+         ],
+         [
+          154.0,
+          543.0
+         ],
+         [
+          57.0,
+          543.0
+         ]
+        ]
+       },
+       {
+        "cls_id": 22,
+        "label": "text",
+        "score": 0.8654728531837463,
+        "coordinate": [
+         56,
+         564,
+         516,
+         592
+        ],
+        "order": 10,
+        "polygon_points": [
+         [
+          56.0,
+          564.0
+         ],
+         [
+          516.0,
+          564.0
+         ],
+         [
+          516.0,
+          592.0
+         ],
+         [
+          56.0,
+          592.0
+         ]
+        ]
+       },
+       {
+        "cls_id": 15,
+        "label": "inline_formula",
+        "score": 0.8574414849281311,
+        "coordinate": [
+         436,
+         564,
+         513,
+         589
+        ],
+        "order": 11,
+        "polygon_points": [
+         [
+          436.0,
+          564.0
+         ],
+         [
+          436.0,
+          588.0
+         ],
+         [
+          512.0,
+          588.0
+         ],
+         [
+          512.0,
+          564.0
+         ]
+        ]
+       }
+      ]
+     }
+    },
+    "markdown": {
+     "text": "# 虚构单位银行结算账户开户申请书\n\n申请编号：XG-2026-0001 申请日期：2026年12月3日\n\n## 一、 申请人基本情况\n\n本页全部内容为虚构样例，仅用于测试版面分析服务的返回格式，不对应任何真实单位或个人。左栏为第一段说明文字。\n\n右栏为第二段说明文字，用于检验双栏排版时的阅读顺序是否先左后右，以及坐标是否落在对应区域内。\n\n\n\n## 二、 账户信息\n\n\n<table border=1 style='margin: auto; word-wrap: break-word;'><tr><td rowspan=\"2\">账户类型</td><td colspan=\"2\">币种</td><td rowspan=\"2\">备注</td></tr><tr><td style='text-align: center; word-wrap: break-word;'>人民币</td><td style='text-align: center; word-wrap: break-word;'>外币</td></tr><tr><td style='text-align: center; word-wrap: break-word;'>基本存款账户</td><td style='text-align: center; word-wrap: break-word;'>是</td><td style='text-align: center; word-wrap: break-word;'>否</td><td style='text-align: center; word-wrap: break-word;'>虚构</td></tr><tr><td style='text-align: center; word-wrap: break-word;'>一般存款账户</td><td style='text-align: center; word-wrap: break-word;'>否</td><td style='text-align: center; word-wrap: break-word;'>是</td><td style='text-align: center; word-wrap: break-word;'>样例</td></tr></table>\n\n## 三、 声明\n\n申请人承诺所填信息真实有效。计算示例： $ E = mc^2 $。"
+    }
+   }
+  ],
+  "dataInfo": {
+   "width": 1220,
+   "height": 1000,
+   "type": "image"
+  }
+ },
+ "errorCode": 0,
+ "errorMsg": "Success"
+}

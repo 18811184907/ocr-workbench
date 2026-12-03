@@ -1,0 +1,252 @@
+"""契约修订 23：复杂版面模式（版面分析服务、类别默认值、回退与迁移）。只连本机桩服务。"""
+import json
+import sqlite3
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+import test_v2
+from dbfixture import database, sqlite_only
+from test_models import upstream
+from server import layout_client
+from server.grounding import render
+from server.ocr_client import ServiceError, recognize
+
+
+def layout_reply(blocks=None, width=1000, height=2000, error=0):
+    blocks = blocks if blocks is not None else [
+        dict(block_label='doc_title', block_bbox=[100, 100, 900, 200], block_order=1, block_content='虚构标题'),
+        dict(block_label='table', block_bbox=[100, 1000, 900, 1400], block_order=None,
+             block_content='<table><tr><th>项目</th><th>金额</th></tr><tr><td>甲</td><td>1.00</td></tr></table>'),
+        dict(block_label='number', block_bbox=[480, 1950, 520, 1990], block_order=None, block_content='3'),
+    ]
+    return dict(logId='x', errorCode=error, errorMsg='Success' if not error else 'bad',
+                result=dict(layoutParsingResults=[dict(
+                    prunedResult=dict(width=width, height=height, parsing_res_list=blocks),
+                    markdown=dict(text='产线 Markdown', images={}))]))
+
+
+class LayoutConversionTest(unittest.TestCase):
+    def test_blocks_order_tables_titles_and_regions(self):
+        text, regions = render(layout_client.to_grounded(layout_reply()['result']))
+        self.assertEqual(text, '# 虚构标题\n\n| 项目 | 金额 |\n| --- | --- |\n| 甲 | 1.00 |')
+        self.assertNotIn('3', text)
+        self.assertEqual(len(regions), 2)
+        self.assertEqual(text[regions[0]['start']:regions[0]['end']], '# 虚构标题')
+        self.assertAlmostEqual(regions[0]['bbox'][1], round(100 / 2000 * 999) / 999)
+        self.assertAlmostEqual(regions[1]['bbox'][3], round(1400 / 2000 * 999) / 999)
+
+    def test_invalid_box_keeps_text_and_missing_blocks_use_markdown(self):
+        reply = layout_reply([dict(block_label='text', block_bbox=[1, 2], block_content='无坐标文字')])
+        text, regions = render(layout_client.to_grounded(reply['result']))
+        self.assertEqual((text, regions or None), ('无坐标文字', None))
+        reply = layout_reply([])
+        self.assertEqual(layout_client.to_grounded(reply['result']), '产线 Markdown')
+        reply['result']['layoutParsingResults'][0]['markdown']['text'] = (
+            '前文\n\n<table border=1><tr><td>甲</td><td>乙</td></tr></table>\n\n后文')
+        self.assertEqual(layout_client.to_grounded(reply['result']), '前文\n\n| 甲 | 乙 |\n| --- | --- |\n\n后文')
+        with self.assertRaises(ValueError):
+            layout_client.to_grounded({})
+
+    def test_real_service_sample(self):
+        # 2026-12-03 用真实服务对虚构样页抓取的返回（不含密钥）：表格 block_order 为 None，
+        # 双栏正文并入同组首块、右栏块内容为空。
+        sample = Path(__file__).with_name('fixtures') / 'layout-parsing.json'
+        reply = json.loads(sample.read_text(encoding='utf-8'))
+        text, regions = render(layout_client.to_grounded(reply['result']))
+        order = ['# 虚构单位', '## 一、', '右栏为第二段', '## 二、', '| 账户类型 | 币种 | 币种 | 备注 |',
+                 '| 基本存款账户 | 是 | 否 | 虚构 |', '## 三、', 'E = mc^2']
+        positions = [text.find(part) for part in order]
+        self.assertTrue(all(p >= 0 for p in positions), positions)
+        self.assertEqual(positions, sorted(positions))
+        self.assertEqual(len(regions), 8)
+        located = {text[r['start']:r['end']].split('\n')[0][:6]: r['bbox'] for r in regions}
+        # 双栏块的框合并到右栏右边界（1152/1220）。
+        self.assertGreater(located['本页全部内容'][2], 0.9)
+        self.assertAlmostEqual(located['| 账户类型'][1], round(327 / 1000 * 999) / 999)
+
+    def test_merged_cells_expand(self):
+        table = layout_client.html_table('<table><tr><td rowspan="2">甲</td><td colspan="2">乙|丙</td></tr>'
+                                         '<tr><td>丁</td><td>戊</td></tr></table>')
+        self.assertEqual(table, '| 甲 | 乙\\|丙 | 乙\\|丙 |\n| --- | --- | --- |\n| 甲 | 丁 | 戊 |')
+
+    def test_transport_body_and_service_error(self):
+        image = 'data:image/png;base64,' + __import__('base64').b64encode(test_v2.PNG).decode('ascii')
+        config = SimpleNamespace(api_url='', api_key='k-fictional', model='x', prompt='OCR:', max_tokens=64,
+                                 timeout_seconds=5, upstream_retries=0, protocol='paddlex_layout',
+                                 temperature=0, extra_headers={}, extra_body={'layoutThreshold': .4, 'file': 'x'})
+        with upstream(message=layout_reply()) as (url, calls):
+            config.api_url = url + '/layout-parsing'
+            text, finish, usage = recognize(dict(image=image, filename='a.png', page=1, pages=1), 10, config)
+        path, headers, body = calls[0]
+        self.assertEqual(path, '/layout-parsing')
+        self.assertEqual(headers['Authorization'], 'Bearer k-fictional')
+        self.assertEqual((body['fileType'], body['useDocUnwarping'], body['layoutThreshold']), (1, False, .4))
+        self.assertNotIn('messages', body)
+        self.assertNotIn('temperature', body)
+        self.assertNotEqual(body['file'], 'x')
+        self.assertIn('<|det|>', text)
+        self.assertEqual((finish, usage), ('stop', None))
+        with upstream(message=layout_reply(error=500)) as (url, calls):
+            config.api_url = url + '/layout-parsing'
+            with self.assertRaises(ServiceError) as caught:
+                recognize(dict(image=image, filename='a.png', page=1, pages=1), 10, config)
+        self.assertEqual(caught.exception.code, 'UPSTREAM_BAD_RESPONSE')
+
+
+class LayoutHTTPTest(unittest.TestCase):
+    request = test_v2.V2Test.request
+    login = test_v2.V2Test.login
+    call = test_v2.V2Test.call
+    get_document = test_v2.V2Test.get_document
+    upload = test_v2.V2Test.upload
+
+    def setUp(self):
+        test_v2.V2Test.setUp(self)
+        self.admin_cookie = self.login('admin')
+
+    def adm(self, method, path, data=None, expect=200):
+        status, body, _ = self.call(method, path, data, cookie=self.admin_cookie)
+        self.assertEqual(status, expect, body)
+        return body
+
+    def register(self, layout_url, ocr_url):
+        layout = self.adm('POST', '/api/admin/models', dict(
+            name='版面分析服务', protocol='paddlex_layout', base_url=layout_url, model='PaddleOCR-VL-1.6'))['model']
+        self.assertTrue(layout['endpoint'].endswith('/layout-parsing'))
+        normal = self.adm('POST', '/api/admin/models', dict(
+            name='常规模型', protocol='openai', base_url=ocr_url, model='fictional'))['model']
+        self.adm('PUT', '/api/admin/models/active', dict(id=normal['id']))
+        self.adm('PUT', '/api/admin/settings', dict(values=dict(layout_model_id=layout['id']), reset=[]))
+        self.adm('POST', '/api/admin/categories', dict(name='报表', layout_mode=True))
+        self.adm('POST', '/api/admin/categories', dict(name='证件'))
+        self.server.application.config.base.mock = False
+        return layout, normal
+
+    def create(self, name, category, **extra):
+        status, body, _ = self.call('POST', '/api/documents', dict(name=name, category=category, page_count=1, **extra))
+        self.assertEqual(status, 200, body)
+        return body['document']
+
+    def settle(self, doc):
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            doc = self.get_document(doc)
+            if doc['pages'][0]['status'] not in ('waiting', 'queued', 'recognizing'):
+                return doc
+            time.sleep(.03)
+        self.fail(doc['pages'])
+
+    def test_category_default_user_override_and_regions(self):
+        with upstream(message=layout_reply()) as (layout_url, layout_calls), upstream() as (ocr_url, ocr_calls):
+            layout, _ = self.register(layout_url, ocr_url)
+            listing = self.adm('GET', '/api/admin/models')
+            self.assertEqual(listing['layout_model_id'], layout['id'])
+            self.assertEqual([i['id'] for i in listing['items'] if i['layout']], [layout['id']])
+            public = self.call('GET', '/api/categories')[1]['items']
+            self.assertEqual({c['name']: c['layout_mode'] for c in public}, {'报表': True, '证件': False})
+
+            report = self.create('report.png', '报表')
+            self.assertEqual((report['layout_mode'], report['layout_source']), (True, 'category'))
+            self.upload(report)
+            report = self.settle(report)
+            page = report['pages'][0]
+            self.assertEqual(page['status'], 'done', page)
+            self.assertTrue(page['model_label'].startswith('版面分析 · '))
+            self.assertEqual(len(page['regions']), 2)
+            self.assertEqual(len(layout_calls), 1)
+            self.assertEqual(len(ocr_calls), 0)
+
+            plain = self.create('plain.png', '报表', layout=False)
+            forced = self.create('forced.png', '证件', layout=True)
+            self.assertEqual((plain['layout_mode'], plain['layout_source']), (False, 'user'))
+            self.assertEqual((forced['layout_mode'], forced['layout_source']), (True, 'user'))
+            for doc, status in ((plain, 'truncated'), (forced, 'done')):  # 常规桩返回 length
+                self.upload(doc)
+                self.assertEqual(self.settle(doc)['pages'][0]['status'], status)
+            self.assertEqual(self.settle(forced)['pages'][0]['model_label'][:4], '版面分析')
+            self.assertEqual((len(layout_calls), len(ocr_calls)), (2, 1))
+            self.assertEqual(self.call('POST', '/api/documents', dict(name='x.png', category='报表', page_count=1,
+                                                                    layout='yes'))[0], 400)
+
+    def test_fallback_and_disabled_fallback(self):
+        with upstream(status=500, message={'errorCode': 500, 'errorMsg': 'down'}) as (layout_url, layout_calls), \
+                upstream() as (ocr_url, ocr_calls):
+            self.register(layout_url, ocr_url)
+            doc = self.create('fallback.png', '报表')
+            self.upload(doc)
+            page = self.settle(doc)['pages'][0]
+            self.assertEqual((page['status'], page['finish_reason']), ('truncated', 'length'))
+            self.assertIn('版面分析失败，已按常规识别', page['model_label'])
+            self.adm('PUT', '/api/admin/settings', dict(values=dict(layout_fallback=False), reset=[]))
+            doc = self.create('strict.png', '报表')
+            self.upload(doc)
+            page = self.settle(doc)['pages'][0]
+            self.assertEqual((page['status'], page['error_code']), ('failed', 'UPSTREAM_HTTP'))
+            self.assertEqual(len(ocr_calls), 1)
+
+    def test_guards(self):
+        with upstream(message=layout_reply()) as (layout_url, _), upstream() as (ocr_url, _):
+            layout, normal = self.register(layout_url, ocr_url)
+            self.adm('PUT', '/api/admin/models/active', dict(id=layout['id']), expect=400)
+            self.adm('PUT', '/api/admin/settings', dict(values=dict(classify_model_id=layout['id']), reset=[]),
+                       expect=400)
+            self.adm('PUT', '/api/admin/settings', dict(values=dict(layout_model_id=normal['id']), reset=[]),
+                       expect=400)
+            self.adm('POST', '/api/admin/categories', dict(name='错配', model_id=layout['id']), expect=400)
+            self.adm('PUT', '/api/admin/models/{}'.format(layout['id']), dict(protocol='openai'), expect=400)
+            self.adm('PUT', '/api/admin/models/{}'.format(normal['id']), dict(protocol='paddlex_layout'),
+                       expect=400)
+            body = self.adm('DELETE', '/api/admin/models/{}'.format(layout['id']), expect=409)
+            self.assertEqual(body['error']['code'], 'MODEL_IN_USE')
+            self.adm('PUT', '/api/admin/settings', dict(values=dict(layout_model_id=-1), reset=[]))
+            self.adm('DELETE', '/api/admin/models/{}'.format(layout['id']))
+
+    def test_mock_mode_layout(self):
+        layout = self.adm('POST', '/api/admin/models', dict(
+            name='版面分析服务', protocol='paddlex_layout', base_url='http://127.0.0.1:9', model='x'))['model']
+        self.adm('PUT', '/api/admin/settings', dict(values=dict(layout_model_id=layout['id']), reset=[]))
+        doc = self.create('mock.png', '未分类', layout=True)
+        self.upload(doc)
+        page = self.settle(doc)['pages'][0]
+        self.assertEqual(page['model_label'], '模拟模式 · 版面分析')
+        self.assertEqual(len(page['regions']), 3)
+
+
+class LayoutMigrationTest(unittest.TestCase):
+    @sqlite_only
+    def test_v9_sqlite_rebuilds_protocol_check_and_keeps_rows(self):
+        with tempfile.TemporaryDirectory() as folder:
+            database(self, folder).close()
+            conn = sqlite3.connect(str(Path(folder) / 'ocr.db'))
+            sql = conn.execute("SELECT sql FROM sqlite_master WHERE name='model_profiles'").fetchone()[0]
+            old = sql.replace("'anthropic','paddlex_layout'", "'anthropic'").replace('model_profiles', 'mp_old', 1)
+            conn.execute(old)
+            conn.execute('DROP TABLE model_profiles')
+            conn.execute('ALTER TABLE mp_old RENAME TO model_profiles')
+            for table, column in (('categories', 'layout_mode'), ('documents', 'layout_mode'),
+                                  ('documents', 'layout_source')):
+                conn.execute('ALTER TABLE {} DROP COLUMN {}'.format(table, column))
+            conn.execute("INSERT INTO model_profiles(id,name,protocol,base_url,model,prompt,max_tokens) "
+                         "VALUES(7,'旧模型','openai','http://127.0.0.1:1','m','p',64)")
+            conn.execute('UPDATE schema_version SET version=9')
+            conn.commit()
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute("UPDATE model_profiles SET protocol='paddlex_layout' WHERE id=7")
+            conn.close()
+            for _ in range(2):
+                db = database(self, folder)
+                try:
+                    self.assertEqual(db.one('SELECT version FROM schema_version')['version'], 10)
+                    self.assertEqual(db.one('SELECT name FROM model_profiles WHERE id=7')['name'], '旧模型')
+                    db.execute("UPDATE model_profiles SET protocol='paddlex_layout' WHERE id=7")
+                    db.execute("UPDATE model_profiles SET protocol='openai' WHERE id=7")
+                    self.assertIn('layout_mode', {r['name'] for r in db.query('PRAGMA table_info(categories)')})
+                finally:
+                    db.close()
+
+
+if __name__ == '__main__':
+    unittest.main()

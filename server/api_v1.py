@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from .categories import Categories
 from .db import now
-from .documents import fail
+from .documents import fail, layout_state
 from .maintenance import operation_guard
 from .ocr_client import ServiceError
 
@@ -56,7 +56,7 @@ class Jobs:
         classification = dict(source=doc['category_source'], candidates=candidates,
                               p=candidates[0].get('p') if candidates else None)
         return dict(id=doc['id'], name=doc['name'], external_id=doc['external_id'], category=doc['category'],
-                    classification=classification, pages=pages, text='\n\n'.join(p['text'] for p in pages),
+                    layout_mode=layout_state(self.db, doc)['layout_mode'], classification=classification, pages=pages, text='\n\n'.join(p['text'] for p in pages),
                     status=status, created_at=doc['created_at'],
                     finished_at=max(p['updated_at'] for p in rows) if status in TERMINAL else None)
 
@@ -149,6 +149,16 @@ class Jobs:
                 fail(message='请选择启用的类别')
         return category
 
+    @staticmethod
+    def layout(fields):
+        """契约修订 23：可选 layout，JSON 为布尔值，查询串为 true/false/1/0；省略时跟随类别默认值。"""
+        value = fields.get('layout')
+        if isinstance(value, str):
+            value = {'true': True, '1': True, 'false': False, '0': False}.get(value.lower(), value)
+        if value is not None and type(value) is not bool:
+            fail(message='layout 须为布尔值')
+        return value
+
     def submit_pdf(self, fields, upload, client, ip):
         # 契约修订 20：整份 PDF 由服务器拆页，拆出一页识别一页。
         from .api_clients import charge_pages
@@ -156,6 +166,7 @@ class Jobs:
         if not pdf.available():
             fail('PDF_NOT_SUPPORTED', '服务器未安装 PDF 拆分组件')
         reference = external_id(fields['external_id']) if 'external_id' in fields else None
+        layout = self.layout(fields)
         with self.db.lock:
             found = self.existing(client, reference)
         if found:
@@ -174,7 +185,7 @@ class Jobs:
                 category = self.category(fields, 'PDF 文档')
                 user = self.db.one('SELECT id,username,role,kind FROM users WHERE id=?', (client['user_id'],))
                 doc = docs.create(dict(name=fields.get('name'), category=category, file_category='PDF 文档',
-                                       server_split=True), user, ip, config, client['id'], reference)
+                                       server_split=True, layout=layout), user, ip, config, client['id'], reference)
                 pdf.attach(doc, upload, count, user, ip, config,
                            charge=lambda pages: charge_pages(self.db, client, pages))
                 job = self.project(self.find(client, doc['id']))
@@ -186,6 +197,7 @@ class Jobs:
         if mime == 'application/pdf':
             return self.submit_pdf(fields, raw, client, ip)
         reference = external_id(fields['external_id']) if 'external_id' in fields else None
+        layout = self.layout(fields)
         with self.db.lock:
             found = self.existing(client, reference)
         if found:
@@ -208,7 +220,7 @@ class Jobs:
                     charge_pages(self.db, client, len(staged))
                     user = self.db.one('SELECT id,username,role,kind FROM users WHERE id=?', (client['user_id'],))
                     doc = docs.create(dict(name=fields.get('name'), category=category, file_category='图片',
-                                           page_count=len(staged)),
+                                           page_count=len(staged), layout=layout),
                                       user, ip, config, client['id'], reference)
                     rows = self.db.query('SELECT * FROM pages WHERE document_id=? ORDER BY page_no', (doc['id'],))
                     for page, (item, kind, size) in zip(rows, staged):

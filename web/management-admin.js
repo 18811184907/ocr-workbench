@@ -461,8 +461,9 @@
       settingItems = ((response.settings || response).items || []).filter(function(item) {
         if(item.key === 'classify_model_id')
           classifyModelId = item.value;
-        // 分类模型改在「模型配置」页单独指定（契约修订 21）。
-        return !['api_url', 'api_key', 'model', 'prompt', 'max_tokens', 'classify_model_id'].includes(item.key);
+        // 分类模型、复杂版面服务改在「模型配置」页单独指定（契约修订 21、23）。
+        return !['api_url', 'api_key', 'model', 'prompt', 'max_tokens', 'classify_model_id',
+          'layout_model_id'].includes(item.key);
       });
       renderSettings();
     }

@@ -107,14 +107,14 @@ test('内置模型只显示五项，锁定项只读且不提交，新增有预�
  assert.deepEqual(h.saved[0],{id:0,body:{prompt:'新提示词'}});
  await findTest(h.host,'model-add').click();
  const preset=findTest(h.host,'model-preset');
- assert.equal(preset.children.length,11);
+ assert.equal(preset.children.length,12);
  preset.value=String(require('../core.js').MODEL_PRESETS.findIndex(p=>p.protocol==='anthropic'));preset.handlers.change();
  assert.equal(findTest(h.host,'model-field-protocol').value,'anthropic');
  assert.match(findTest(h.host,'model-endpoint').textContent,/\/v1\/messages$/);
  assert.match(findTest(h.host,'model-external-warning').textContent,/材料图片会发送到该外部服务/);
 });
 
-test('外部模型设为识别用需确认，正用于识别或分类的模型不能删除，测试成功展示耗时及样例',async()=>{
+test('外部模型设为识别模型需确认，正用于识别或分类的模型不能删除，测试成功展示耗时及样例',async()=>{
  let activated=0,deleted=0,question='';
  const builtin={...profile,id:0,name:'默认模型',active:true};
  const ext={...profile,external:true,base_url:'https://example.com/v1'};
@@ -455,7 +455,7 @@ test('运行参数行内标记、开关与底部保存栏',async()=>{
  assert.equal(findTest(h.nodes.settings,'settings-dirty-summary').textContent,'没有未保存的修改');
  h.management.hide();
 });
-test('模型配置：分类用下拉改动即保存，标出用于分类的模型，外网先确认，环境变量锁定时只读',async()=>{
+test('模型配置：分类模型下拉改动即保存，标出用于分类的模型，外网先确认，环境变量锁定时只读',async()=>{
  const active={...profile,id:0,name:'识别模型',active:true,external:false};
  const vision={...profile,id:3,name:'通用视觉',model:'qwen-vl',external:true};
  let listing={items:[{...active,classify:true},{...vision,classify:false}],active_id:0,classify_model_id:-1,
@@ -480,7 +480,36 @@ test('模型配置：分类用下拉改动即保存，标出用于分类的模�
  assert.equal(findTest(h.host,'classify-model').disabled,true);
  assert.match(h.host.textContent,/已由环境变量设定/);
 });
-test('模型配置：上方识别用、分类用两张卡片，下方模型库表格标用途、类别与参数',async()=>{
+test('模型配置：版面分析服务只进复杂版面下拉，选中即保存，在用不可删；表单隐藏提示词等参数',async()=>{
+ const active={...profile,id:0,name:'识别模型',active:true,classify:true};
+ const layout={...profile,id:4,name:'版面分析',protocol:'paddlex_layout',endpoint:'http://localhost:8090/layout-parsing'};
+ let listing={items:[active,{...layout,layout:false}],active_id:0,classify_model_id:-1,layout_model_id:-1};
+ const updates=[];
+ const h=modelHarness(profile,{listModels:async()=>listing,updateSettings:async p=>{updates.push(p);
+  listing={...listing,layout_model_id:4,items:[active,{...layout,layout:true}]};}});
+ await h.models.load();
+ const values=id=>findTest(h.host,id).children.map(o=>o.value);
+ assert.deepEqual(values('recognize-model'),['0']);
+ assert.deepEqual(values('classify-model'),['-1','0']);
+ assert.deepEqual(values('layout-model'),['-1','4']);
+ const select=findTest(h.host,'layout-model');select.value='4';await select.handlers.change();await settle();
+ assert.deepEqual(updates[0],{values:{layout_model_id:4},reset:[]});
+ assert.equal(findTest(h.host,'layout-model').value,'4');
+ assert.match(findTest(h.host,'model-card-4').textContent,/复杂版面/);
+ assert.equal(findTest(h.host,'model-delete-4').disabled,true);
+ await findTest(h.host,'model-add').click();
+ const preset=findTest(h.host,'model-preset');
+ preset.value=String(require('../core.js').MODEL_PRESETS.findIndex(p=>p.protocol==='paddlex_layout'));
+ preset.handlers.change();
+ const row=key=>findTest(h.host,'model-field-'+key).parent;
+ assert.equal(findTest(h.host,'model-field-protocol').value,'paddlex_layout');
+ assert.equal(row('prompt').hidden,true);assert.equal(row('max_tokens').hidden,true);assert.equal(row('temperature').hidden,true);
+ findTest(h.host,'model-field-base_url').value='http://10.0.0.12:8090';findTest(h.host,'model-field-base_url').handlers.input();
+ assert.match(findTest(h.host,'model-endpoint').textContent,/8090\/layout-parsing$/);
+ const protocol=findTest(h.host,'model-field-protocol');protocol.value='openai';protocol.handlers.change();
+ assert.equal(row('prompt').hidden,false);
+});
+test('模型配置：上方分类模型、识别模型、版面分析模型三张卡片（依此顺序），下方模型库表格标用途、类别与参数',async()=>{
  const active={...profile,id:2,name:'当前模型',active:true,classify:true,prompt:'<|grounding|>OCR',
   timeout_seconds:60,max_concurrency:8};
  const h=modelHarness(profile,{listModels:async()=>({items:[active,profile],active_id:2,classify_model_id:-1}),
@@ -489,9 +518,11 @@ test('模型配置：上方识别用、分类用两张卡片，下方模型库�
    {id:2,name:'停用类',model_id:1,enabled:false}]})});
  await h.models.load();
  const cards=flat(h.host).filter(n=>/model-purpose-card/.test(n.className||''));
- assert.equal(cards.length,2);
- assert.match(cards[0].textContent,/识别用.*内网超时 60 秒并发 4/);
- assert.match(cards[1].textContent,/分类用.*PaddleOCR-VL 不能用于分类/);
+ assert.equal(cards.length,3);
+ assert.match(cards[2].textContent,/版面分析模型.*模型库中还没有版面分析服务/);
+ assert.equal(findTest(h.host,'layout-model').value,'-1');
+ assert.match(cards[1].textContent,/识别模型.*内网超时 60 秒并发 4/);
+ assert.match(cards[0].textContent,/分类模型.*PaddleOCR-VL 不能用于分类/);
  assert.equal(findTest(h.host,'recognize-model').value,'2');
  assert.match(findTest(h.host,'model-card-2').textContent,/识别分类带坐标定位/);
  assert.match(findTest(h.host,'model-card-2').textContent,/超时 60 秒 · 并发 4/);

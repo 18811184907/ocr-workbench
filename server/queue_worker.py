@@ -15,6 +15,8 @@ from .ocr_client import ServiceError, recognize
 from .tidy import tidy, join_strips
 from .grounding import render
 from .categories import Categories
+from .documents import layout_state
+from .model_profiles import ModelProfiles
 
 
 NEAR_LIMIT_RATIO = 0.85
@@ -352,7 +354,8 @@ class QueueWorker:
                 if page_id in self.recovering:
                     self.db.execute("UPDATE pages SET status='queued' WHERE id=? AND status='recognizing'", (page_id,))
                     self.recovering.discard(page_id)
-            page = self.db.one('SELECT p.*,d.name,d.page_count,d.user_id,d.batch_id,d.category,d.api_client_id FROM pages p '
+            page = self.db.one('SELECT p.*,d.name,d.page_count,d.user_id,d.batch_id,d.category,d.api_client_id,'
+                               'd.layout_mode,d.layout_source FROM pages p '
                                'JOIN documents d ON d.id=p.document_id '
                                "WHERE p.id=? AND p.status='queued' AND d.deleted_at IS NULL "
                                "AND COALESCE(d.category_status,'routed')='routed'",
@@ -366,6 +369,9 @@ class QueueWorker:
                 return
             # 按材料类别选模型和提示词；类别未配置或已停用时用当前启用模型。
             config = Categories(self.config).route(page['category'])
+            fallback = self._layout_config(page, config)
+            if fallback is not None:
+                config, fallback = fallback, config
             model_id, model_limit = model_key(config)
             if not self.model_slots.acquire(model_id, model_limit):
                 with self.model_lock:
@@ -385,7 +391,15 @@ class QueueWorker:
             raw = self.storage.read(page['image_path'])
             data = dict(image='data:{};base64,{}'.format(page['image_mime'], base64.b64encode(raw).decode('ascii')),
                         filename=page['name'], page=page['page_no'], pages=page['page_count'], request_id=str(page_id))
-            text, finish, usage = self._recognize(data, len(raw), self.slots, admitted=True, config=config, raw=True)
+            try:
+                text, finish, usage = self._recognize(dict(data), len(raw), self.slots, admitted=True,
+                                                      config=config, raw=True)
+            except ServiceError:
+                if fallback is None or not getattr(config, 'layout_fallback', True):
+                    raise
+                # 契约修订 23：版面分析失败时本页改用常规识别一次，并在结束原因中留下标记。
+                config, fallback = fallback, None
+                text, finish, usage = self._fallback_recognize(data, len(raw), config, page_id)
             text, regions = render(text)
             if regions is None and not config.mock:
                 text = tidy(text)
@@ -409,6 +423,35 @@ class QueueWorker:
                         finish if not error else None, status if not error else None,
                         regions if not error else None)
             self._release_deferred(page['api_client_id'])
+
+    def _layout_config(self, page, routed):
+        """复杂版面材料的调用配置；未启用、服务被删除或材料不走复杂版面时返回 None。"""
+        if not hasattr(self.config, 'snapshot') or getattr(routed, 'layout_model_id', -1) == -1:
+            return None
+        if not layout_state(self.db, page)['layout_mode']:
+            return None
+        try:
+            profile = ModelProfiles(self.config).get(routed.layout_model_id)
+        except ServiceError:
+            return None
+        if profile['protocol'] != 'paddlex_layout':
+            return None
+        config = self.config.snapshot(profile)
+        config.model_label = '版面分析 · ' + profile['name'] if not config.mock else '模拟模式 · 版面分析'
+        return config
+
+    def _fallback_recognize(self, data, size, config, page_id):
+        model_id, model_limit = model_key(config)
+        if not self.model_slots.acquire(model_id, model_limit, timeout=self.config.queue_wait_seconds):
+            raise ServiceError('BUSY', '识别服务繁忙，请稍后重试', 429, True)
+        try:
+            label = getattr(config, 'model_label', '默认模型 · ' + config.model) + '（版面分析失败，已按常规识别）'
+            with self.db.transaction():
+                self.db.execute('UPDATE pages SET model_label=? WHERE id=?', (label, page_id))
+            text, finish, usage = self._recognize(data, size, self.slots, admitted=True, config=config, raw=True)
+        finally:
+            self._release_model(model_id)
+        return text, 'layout_fallback' if finish == 'stop' else finish, usage
 
     def finish(self, page_id, page, attempt, started, error, text, finish, status, regions=None):
         with self.db.transaction():

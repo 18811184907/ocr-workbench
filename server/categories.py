@@ -10,7 +10,7 @@ else:
     from model_profiles import ModelProfiles
     import audit
 
-FIELDS = ('name', 'description', 'model_id', 'prompt', 'enabled', 'sort')
+FIELDS = ('name', 'description', 'model_id', 'prompt', 'enabled', 'sort', 'layout_mode')
 
 
 def invalid(field):
@@ -40,8 +40,9 @@ def validate(values, creating):
     if 'model_id' in values and values['model_id'] is not None and (
             type(values['model_id']) is not int or values['model_id'] < 0):
         invalid('model_id')
-    if 'enabled' in values and type(values['enabled']) is not bool:
-        invalid('enabled')
+    for field in ('enabled', 'layout_mode'):
+        if field in values and type(values[field]) is not bool:
+            invalid(field)
     if 'sort' in values and (type(values['sort']) is not int or not -100000 <= values['sort'] <= 100000):
         invalid('sort')
     return values
@@ -62,6 +63,7 @@ class Categories:
     def public(row, names=None):
         result = {key: row[key] for key in ('id', 'name', 'description', 'model_id', 'prompt', 'sort', 'updated_at')}
         result['enabled'] = bool(row['enabled'])
+        result['layout_mode'] = bool(row.get('layout_mode'))
         if names is not None:
             result['model_name'] = names.get(row['model_id']) if row['model_id'] is not None else None
         return result
@@ -70,7 +72,8 @@ class Categories:
         rows = self.db.query('SELECT * FROM categories' + (' WHERE enabled=1' if enabled_only else '')
                              + ' ORDER BY sort,id')
         if enabled_only:
-            return dict(ok=True, items=[{k: r[k] for k in ('id', 'name', 'description')} for r in rows])
+            return dict(ok=True, items=[dict({k: r[k] for k in ('id', 'name', 'description')},
+                                             layout_mode=bool(r.get('layout_mode'))) for r in rows])
         names = {0: '默认模型'}
         names.update({r['id']: r['name'] for r in self.db.query('SELECT id,name FROM model_profiles')})
         return dict(ok=True, items=[self.public(r, names) for r in rows])
@@ -79,11 +82,13 @@ class Categories:
         validate(values, category_id is None)
         with self.db.transaction():
             if values.get('model_id') is not None:
-                ModelProfiles(self.settings).get(values['model_id'])
+                if ModelProfiles(self.settings).get(values['model_id'])['protocol'] == 'paddlex_layout':
+                    invalid('model_id')
             row = self.get(category_id) if category_id is not None else dict(
-                description='', model_id=None, prompt='', enabled=1, sort=0)
+                description='', model_id=None, prompt='', enabled=1, sort=0, layout_mode=0)
             row.update(values)
             row['enabled'] = 1 if row['enabled'] else 0
+            row['layout_mode'] = 1 if row.get('layout_mode') else 0
             row['updated_at'] = now()
             fields = FIELDS + ('updated_at',)
             args = [row[k] for k in fields]

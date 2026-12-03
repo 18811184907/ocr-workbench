@@ -23,7 +23,7 @@
     }
   }
 
-  // 契约修订 22：页面分两层——上方按用途（识别、分类）各选一个模型，下方模型库登记与编辑，编辑在右侧抽屉。
+  // 契约修订 22：页面分两层——上方按用途（识别、分类、复杂版面，修订 23）各选一个模型，下方模型库登记与编辑，编辑在右侧抽屉。
   function mount(host, options) {
     const api = options.api, core = options.core;
     let serial = 0, editing = null, initial = '', controls = {}, fieldErrors = {};
@@ -32,7 +32,7 @@
     const testButtons = [];
     const head = el('div', undefined, 'v2PaneHead'), headText = el('div', undefined, 'v2PaneTitle');
     headText.appendChild(el('h2', '模型配置'));
-    headText.appendChild(el('p', '先在下方模型库登记模型，再在上方为「识别」「分类」各选一个。改动立即生效。',
+    headText.appendChild(el('p', '先在下方模型库登记模型，再在上方按用途各选一个；复杂版面可不启用。改动立即生效。',
       'v2PaneDesc'));
     head.appendChild(headText);
     host.appendChild(head);
@@ -246,7 +246,10 @@
 
     function renderPurpose(listing) {
       purpose.textContent = '';
-      const items = listing.items || [], current = items.find(item => item.active);
+      const all = listing.items || [], current = all.find(item => item.active);
+      // 版面分析服务只能用于复杂版面，不出现在识别模型、分类模型下拉里（契约修订 23）。
+      const items = all.filter(item => item.protocol !== 'paddlex_layout');
+      const services = all.filter(item => item.protocol === 'paddlex_layout');
       const classifyId = typeof listing.classify_model_id === 'number' ? listing.classify_model_id : -1;
       const recognize = modelSelect('recognize-model', '识别用模型', items, current ? current.id : 0);
       recognize.addEventListener('change', async () => {
@@ -269,8 +272,8 @@
           recognize.value = String(current ? current.id : 0);
         }
       });
-      purpose.appendChild(purposeCard('recognize', '识别用', '逐页识别文字。材料类别单独指定了模型的，按类别走。',
-        recognize, current));
+      const recognizeCard = purposeCard('recognize', '识别模型', '逐页识别文字。材料类别单独指定了模型的，按类别走。',
+        recognize, current);
       const classify = modelSelect('classify-model', '智能分类模型', items, classifyId,
         '跟随识别模型（当前：' + (current ? current.name : '未设置') + '）');
       const classifyItem = classifyId === -1 ? current : items.find(item => item.id === classifyId);
@@ -295,9 +298,39 @@
         }
       });
       classify.disabled = !!listing.classify_locked;
-      purpose.appendChild(purposeCard('classify', '分类用',
-        '智能识别时看首页判断材料类别。须用能按指令作答的通用视觉模型，PaddleOCR-VL 不能用于分类。',
-        classify, classifyItem, listing.classify_locked ? '已由环境变量设定，界面不可修改。' : ''));
+      const classifyCard = purposeCard('classify', '分类模型',
+        '智能识别时看首页判断材料类别。须用通用视觉模型，PaddleOCR-VL 不能用于分类。',
+        classify, classifyItem, listing.classify_locked ? '已由环境变量设定，界面不可修改。' : '');
+      const layoutId = typeof listing.layout_model_id === 'number' ? listing.layout_model_id : -1;
+      const layout = modelSelect('layout-model', '复杂版面服务', services, layoutId, '不启用');
+      const layoutItem = services.find(item => item.id === layoutId);
+      layout.addEventListener('change', async () => {
+        const id = Number(layout.value);
+        const chosen = services.find(item => item.id === id);
+        if(chosen && chosen.external && !window.confirm('复杂版面材料的页图将发送到 ' + hostOf(chosen.base_url) +
+          '。确定使用？')) {
+          layout.value = String(layoutId);
+          return;
+        }
+        layout.disabled = true;
+        try {
+          await api.updateSettings({values: {layout_model_id: id}, reset: []});
+          await load();
+          notice.textContent = '已保存，立即生效';
+        }
+        catch(error) {
+          markError(error);
+          layout.disabled = false;
+          layout.value = String(layoutId);
+        }
+      });
+      layout.disabled = !!listing.layout_locked;
+      const layoutCard = purposeCard('layout', '版面分析模型',
+        '复杂版面的材料先做版面分析再逐块识别，可精确定位原文。',
+        layout, layoutItem, listing.layout_locked ? '已由环境变量设定，界面不可修改。' :
+          services.length ? '' : '模型库中还没有版面分析服务，请先新增，协议选「PaddleOCR 版面分析服务」。');
+      // 卡片顺序：分类模型、识别模型、版面分析模型（与处理先后一致）。
+      [classifyCard, recognizeCard, layoutCard].forEach(card => purpose.appendChild(card));
     }
 
     function renderList(items, categories) {
@@ -342,6 +375,8 @@
         uses.appendChild(el('span', '识别', 'model-tag model-tag-active'));
       if(item.classify)
         uses.appendChild(el('span', '分类', 'model-tag model-tag-classify'));
+      if(item.layout)
+        uses.appendChild(el('span', '复杂版面', 'model-tag model-tag-layout'));
       categories.filter(c => c.model_id === item.id).forEach(c => {
         uses.appendChild(el('span', '类别：' + c.name, 'model-tag model-tag-category'));
       });
@@ -360,7 +395,7 @@
       edit.setAttribute('data-testid', 'model-edit-' + item.id);
       actions.appendChild(edit);
       if(item.id !== 0) {
-        const busy = item.active || item.classify;
+        const busy = item.active || item.classify || item.layout;
         const remove = button('删除', async () => {
           if(!window.confirm('确定删除模型「' + item.name + '」？'))
             return;
@@ -379,7 +414,8 @@
         remove.setAttribute('data-testid', 'model-delete-' + item.id);
         remove.disabled = !!busy;
         remove.title = item.active ? '正用于识别，请先更换识别模型' :
-          item.classify ? '正用于分类，请先更换分类模型' : '删除';
+          item.classify ? '正用于分类，请先更换分类模型' :
+            item.layout ? '正用于复杂版面，请先更换或停用' : '删除';
         actions.appendChild(remove);
       }
       row.appendChild(actions);
@@ -461,12 +497,27 @@
         fieldErrors[key] = issue;
         row.appendChild(issue);
         parent.appendChild(row);
+        rows[key] = row;
         control.addEventListener('input', () => {
           issue.textContent = '';
           control.setAttribute('aria-invalid', 'false');
           updateAddress();
         });
         return control;
+      }
+
+      const rows = {};
+      const layoutNote = el('p', '版面分析服务只收页图，不用提示词、输出上限和温度；超时建议 120 秒以上。',
+        'model-help model-wide');
+
+      // 契约修订 23：版面分析服务隐藏对它无意义的参数。
+      function syncProtocol() {
+        const layout = !!controls.protocol && controls.protocol.value === 'paddlex_layout';
+        ['prompt', 'max_tokens', 'temperature'].forEach(k => {
+          if(rows[k])
+            rows[k].hidden = layout;
+        });
+        layoutNote.hidden = !layout;
       }
 
       const basic = group('基本');
@@ -491,13 +542,16 @@
       if(!builtin) {
         field(basic, 'name', '名称', 'text', defaults.name);
         const protocol = field(basic, 'protocol', '协议', 'select', defaults.protocol);
-        [['openai', 'OpenAI 兼容'], ['anthropic', 'Anthropic']].forEach(pair => {
+        [['openai', 'OpenAI 兼容'], ['anthropic', 'Anthropic'], ['paddlex_layout', 'PaddleOCR 版面分析服务']].forEach(pair => {
           const option = el('option', pair[1]);
           option.value = pair[0];
           protocol.appendChild(option);
         });
         protocol.value = defaults.protocol;
-        protocol.addEventListener('change', updateAddress);
+        protocol.addEventListener('change', () => {
+          updateAddress();
+          syncProtocol();
+        });
       }
       field(basic, 'base_url', '接口地址', 'text', defaults.base_url);
       field(basic, 'model', '模型名称', 'text', defaults.model);
@@ -517,6 +571,7 @@
         clear.disabled = key.readOnly;
       }
       const params = group('调用参数');
+      params.appendChild(layoutNote);
       field(params, 'prompt', '提示词', 'textarea', defaults.prompt, '只用于识别；分类时使用系统内置的分类提示词。', true);
       field(params, 'max_tokens', '输出上限（token）', 'number', defaults.max_tokens);
       if(!builtin) {
@@ -602,10 +657,14 @@
           updateAddress();
         };
         preset.value = '0';
-        preset.addEventListener('change', applyPreset);
+        preset.addEventListener('change', () => {
+          applyPreset();
+          syncProtocol();
+        });
         applyPreset();
       }
       updateAddress();
+      syncProtocol();
       initial = JSON.stringify(rawValues());
       const first = controls.name || controls.base_url;
       first.focus();

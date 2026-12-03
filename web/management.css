@@ -2001,12 +2001,22 @@
 /* 契约修订 22：上方按用途选模型，下方模型库表格，编辑在右侧抽屉。 */
 #settings .model-purpose {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
 }
 
+@media (max-width: 1180px) {
+  #settings .model-purpose {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+#settings .model-purpose-layout .model-dot {
+  color: #d97706;
+}
+
 #settings .model-purpose-card {
-  /* 两张卡等高；说明文字撑满剩余高度，下拉框始终落在同一水平线上。 */
+  /* 卡片等高；说明文字固定占三行高，下拉框落在同一水平线上，多出的高度留给下方参数行。 */
   display: flex;
   flex-direction: column;
   padding: 18px 20px;
@@ -2041,8 +2051,10 @@
 
 #settings .model-purpose-meta {
   display: flex;
+  flex: 1 0 auto;
   flex-wrap: wrap;
   align-items: center;
+  align-content: flex-start;
   gap: 6px 16px;
   margin-top: 12px;
   font-size: 12px;
@@ -2050,8 +2062,7 @@
 }
 
 #settings .model-purpose-title+.model-purpose-hint {
-  flex: 1 0 auto;
-  min-height: 36px;
+  min-height: 54px;
 }
 
 #settings .model-purpose-meta+.model-purpose-hint {
@@ -2229,6 +2240,11 @@
 #settings .model-tag-classify {
   background: #e9f7ef;
   color: #1d6b3f;
+}
+
+#settings .model-tag-layout {
+  background: #fff4e5;
+  color: #a35a00;
 }
 
 #settings .model-tag-category {
@@ -2641,6 +2657,20 @@
   align-items: center;
   gap: 8px;
   font-size: 13px;
+}
+
+.category-check input {
+  flex: none;
+}
+
+.category-tag-layout {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #fff4e5;
+  color: #a35a00;
+  font-size: 12px;
 }
 
 .category-actions {

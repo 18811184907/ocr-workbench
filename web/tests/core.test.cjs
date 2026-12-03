@@ -39,10 +39,12 @@ test('修订9 地址解析、外部判定与预设',()=>{
  for(const host of ['example.com','8.8.8.8','100.64.0.1','[2606:4700::1111]','[::ffff:8.8.8.8]'])
   a.equal(c.isExternalModel('https://'+host),true,host);
  a.equal(c.isExternalModel(''),false);
- a.equal(c.MODEL_PRESETS.length,11);
+ a.equal(c.MODEL_PRESETS.length,12);
+ a.equal(c.modelEndpoint('http://10.0.0.12:8090/','paddlex_layout',3),'http://10.0.0.12:8090/layout-parsing');
+ a.deepEqual(c.validateModel({protocol:'paddlex_layout'},null),{protocol:'paddlex_layout'});
  c.MODEL_PRESETS.forEach(p=>{
   for(const key of ['label','protocol','base_url','model','prompt','description'])a.equal(typeof p[key],'string');
-  a.ok(['openai','anthropic'].includes(p.protocol));
+  a.ok(['openai','anthropic','paddlex_layout'].includes(p.protocol));
  });
  a.equal(c.MODEL_PRESETS[0].prompt,'OCR:');
  a.equal(c.MODEL_PRESETS.find(p=>p.label==='Anthropic Claude').protocol,'anthropic');

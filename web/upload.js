@@ -43,6 +43,30 @@
     }
     ui.$('upload-note').addEventListener('input', updateNote);
 
+    // 契约修订 23：复选框默认跟随所选类别；经办人改过才随材料发送 layout，固定为本份材料的设定。
+    let layoutTouched = false;
+    function updateLayout() {
+      const settings = options.settings() || {};
+      const available = !!(settings.capabilities && settings.capabilities.layout);
+      ui.$('upload-layout-row').hidden = !available;
+      if(!available || layoutTouched)
+        return;
+      const chosen = ui.$('upload-category').value;
+      const item = categories.find(c => c.name === chosen);
+      ui.$('upload-layout').checked = !!(item && item.layout_mode);
+      ui.$('upload-layout-hint').textContent = chosen === '智能识别' ? '默认按分类结果对应类别的设置' :
+        item && item.layout_mode ? '该类别默认开启' : '';
+    }
+    ui.$('upload-layout').addEventListener('change', () => {
+      layoutTouched = true;
+      ui.$('upload-layout-hint').textContent = '本次手动设定';
+    });
+
+    function layoutChoice() {
+      return layoutTouched && !ui.$('home').hidden && !ui.$('upload-layout-row').hidden ?
+        ui.$('upload-layout').checked : null;
+    }
+
     // 首页与工作台各有一个类别下拉框，选择互相同步；没有启用类别时隐藏。
     async function refreshCategories() {
       restoreBatches();
@@ -87,6 +111,7 @@
       ui.$('upload-category-row').hidden = !items.length;
       ui.$('upload-category-work').hidden = !items.length;
       updateNote();
+      updateLayout();
       if(work.refreshClassification)
         work.refreshClassification();
     }
@@ -96,6 +121,7 @@
         for(const other of pickers)
           ui.$(other).value = event.target.value;
         updateNote();
+        updateLayout();
       });
 
     async function uploadPages(doc, total, produce) {
@@ -197,6 +223,7 @@
         await loadingCategories;
         const chosen = ui.$('upload-category').value;
         const note = chosen === '智能识别' && !ui.$('home').hidden ? (ui.$('upload-note').value || '').trim() : '';
+        const layout = layoutChoice();
         await work.flush();
         for(const file of selected) {
           try {
@@ -212,6 +239,7 @@
                 category: chosen || fileCategory,
                 page_count: total
               };
+              if(layout !== null) body.layout = layout;
               if(chosen === '智能识别') {
                 body.file_category = fileCategory;
                 if(note) body.note = note;
@@ -229,6 +257,7 @@
                 category: chosen || 'PDF 文档',
                 server_split: true
               };
+              if(layout !== null) body.layout = layout;
               if(chosen === '智能识别') {
                 body.file_category = 'PDF 文档';
                 if(note) body.note = note;
@@ -264,6 +293,8 @@
         if(!errors.length) {
           ui.$('upload-note').value = '';
           updateNote();
+          layoutTouched = false;
+          updateLayout();
         }
         renderRetry();
       }
@@ -330,6 +361,7 @@
         refreshSerial++;
         selection = null;
         ui.$('upload-note').value = '';
+        layoutTouched = false;
       }
     };
   }

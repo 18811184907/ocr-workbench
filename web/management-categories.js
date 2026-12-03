@@ -18,6 +18,7 @@
       model_id: model === '' ? null : Number(model),
       prompt: form.prompt.value,
       enabled: form.enabled.checked,
+      layout_mode: !!(form.layout && form.layout.checked),
       sort: Number(form.sort.value) || 0
     };
   }
@@ -41,7 +42,7 @@
     host.appendChild(layout);
     const list = el('div', undefined, 'table-card management-table category-list');
     const tableNode = el('table', undefined, 'v2Table'), thead = el('thead'), headRow = el('tr');
-    ['类别', '说明', '识别模型', '启用', '操作'].forEach(text => headRow.appendChild(el('th', text)));
+    ['类别', '说明', '识别方式', '启用', '操作'].forEach(text => headRow.appendChild(el('th', text)));
     thead.appendChild(headRow);
     const body = el('tbody');
     body.setAttribute('data-testid', 'category-table');
@@ -81,6 +82,15 @@
     const sort = field('排序', el('input'), '数字小的排前面。');
     sort.name = 'category_sort';
     sort.type = 'number';
+    // 契约修订 23：复杂类别默认先做版面分析再识别；上传时经办人可对单份材料改。
+    const layoutWrap = el('label', undefined, 'category-check');
+    const layoutMode = el('input');
+    layoutMode.type = 'checkbox';
+    layoutMode.name = 'category_layout';
+    layoutMode.setAttribute('data-testid', 'category-layout');
+    layoutWrap.appendChild(layoutMode);
+    layoutWrap.appendChild(el('span', '复杂版面：默认先做版面分析再识别（表格多、多栏、表单类材料）'));
+    form.appendChild(layoutWrap);
     const enabledWrap = el('label', undefined, 'category-check');
     const enabled = el('input');
     enabled.type = 'checkbox';
@@ -106,7 +116,7 @@
       const follow = el('option', '跟随当前启用模型');
       follow.value = '';
       model.appendChild(follow);
-      models.forEach(item => {
+      models.filter(item => item.protocol !== 'paddlex_layout').forEach(item => {
         const option = el('option', item.name + (item.active ? '（当前启用）' : ''));
         option.value = String(item.id);
         model.appendChild(option);
@@ -122,6 +132,7 @@
       prompt.value = item ? item.prompt : '';
       sort.value = String(item ? item.sort : (items.length ? items[items.length - 1].sort + 1 : 0));
       enabled.checked = item ? item.enabled : true;
+      layoutMode.checked = !!(item && item.layout_mode);
       fillModels(item ? item.model_id : null);
       form.hidden = false;
       name.focus();
@@ -133,7 +144,7 @@
     }
 
     async function submit() {
-      const values = formValues({name, description, model, prompt, enabled, sort});
+      const values = formValues({name, description, model, prompt, enabled, sort, layout: layoutMode});
       if(!values.name) {
         status.textContent = '请填写类别名称';
         name.focus();
@@ -172,7 +183,11 @@
         const desc = el('td', item.description || '—', 'category-desc');
         desc.title = item.description;
         row.appendChild(desc);
-        row.appendChild(el('td', item.model_id === null ? '跟随当前启用模型' : (item.model_name || '模型已删除')));
+        const how = el('td');
+        how.appendChild(el('span', item.model_id === null ? '跟随当前启用模型' : (item.model_name || '模型已删除')));
+        if(item.layout_mode)
+          how.appendChild(el('span', '复杂版面', 'category-tag-layout'));
+        row.appendChild(how);
         row.appendChild(el('td', item.enabled ? '启用' : '停用', item.enabled ? '' : 'muted'));
         const ops = el('td', undefined, 'category-ops');
         ops.appendChild(button('编辑', () => open(item), 'btn link'));

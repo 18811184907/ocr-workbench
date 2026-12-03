@@ -349,3 +349,15 @@ PageDetail      = {id,page_no,status,text,model_text,model_text_changed:bool,fin
 - **生效规则**。识别、分类、带坐标定位和拆分前的调用都用所选模型自己的超时（为空时用全局 `timeout_seconds`）。并发按模型计数：同一模型同时进行的调用数不超过 min(模型并发上限, 全局 `max_concurrency`)。某模型满额时，其待识别页挂起等待，不占全局识别位，其他模型的页照常调度。分类、定位等直接调用先等模型名额再等全局名额，超过时限返回 BUSY。修改后对新调用立即生效。
 - **页面**。「设置 → 模型配置」改为上下两部分：上方「识别用」「分类用」两张卡片，各用一个下拉选择模型，改动即保存（外部服务先确认），下方显示该模型的内网或外部、超时、并发；下方「模型库」表格列出名称、模型名、接口、用途（识别、分类、类别：名称、带坐标定位）和操作（测试连接、编辑、删除），正被识别或分类使用的模型不可删除。新增和编辑在右侧抽屉中进行，分基本、调用参数（提示词、输出上限、温度、超时、并发）、高级三组；手机上抽屉占满全屏。原「设为当前使用」按钮取消，改用「识别用」下拉。
 - **删除**。删除被某材料类别单独指定的模型时，该类别改回跟随识别用模型（`categories.model_id` 置空）。
+
+### 2026-12-03 修订 23　复杂版面模式（版面分析）
+
+- **两种模式**。常规模式不变，整页图片发给识别模型。复杂版面模式把整页图片发给 PaddleOCR-VL 产线服务的 `/layout-parsing`，由服务先做版面分析（PP-DocLayoutV3）再逐块识别，返回各区块内容和坐标。服务部署见 [部署说明](deploy-layout-service.md)。
+- **服务登记**。`model_profiles.protocol` 增加 `paddlex_layout`，调用地址为 `base_url` 加 `/layout-parsing`。请求体为 `{file:<页图 base64>, fileType:1, useDocOrientationClassify:false, useDocUnwarping:false, useLayoutDetection:true, prettifyMarkdown:true, returnMarkdownImages:false, visualize:false}`，`extra_body` 的键并入请求体（`file` 除外）。不发送模型名、提示词、输出上限和温度。密钥非空时以 `Authorization: Bearer` 发送。超时、并发上限按修订 22 的按模型参数计。测试连接的超时上限为 60 秒，结果另含 `blocks`（区块数）。此协议的模型不能作识别模型、分类模型或类别指定模型，相关接口返回 400；在用模型不能改成另一类协议。
+- **选择服务**。新运行参数 `layout_model_id`（-1 未启用，默认）只能取 `paddlex_layout` 协议的模型 id，在「模型配置」页第三张卡片「版面分析模型」中选择，运行参数页不显示；环境变量 `OCR_LAYOUT_MODEL_ID` 设定时只读。`GET /api/admin/models` 增加 `layout_model_id`、`layout_locked`，每项增加布尔 `layout`。删除在用服务返回 409 `MODEL_IN_USE`。`GET /api/auth/me` 的 `settings.capabilities.layout` 表示已启用。上方三张卡片依次为「分类模型」「识别模型」「版面分析模型」（取代修订 22 的「识别用」「分类用」名称与顺序）。
+- **类别默认值**。`categories` 增加 `layout_mode`（布尔，默认否）。管理员接口读写同名字段，`GET /api/categories` 每项返回 `layout_mode`。「未分类」与不在类别表中的类别视为否。
+- **本份材料的模式**。`POST /api/documents` 接受可选布尔 `layout`。给出时固定为用户设定（`layout_source:"user"`）；省略时跟随类别（`layout_source:"category"`），识别时按材料当时的类别判断，因此智能识别分类完成或改类别后自动跟随新类别。材料摘要和详情返回 `layout_mode`（实际采用的模式）与 `layout_source`。对外接口见 API-v1。上传界面在类别下方显示「复杂版面」复选框，随所选类别预填，经办人改过才随材料发送。
+- **识别与结果**。复杂版面页按 `parsing_res_list` 原顺序（服务已按阅读顺序排列；表格等区块的 `block_order` 为空，不据此排序）输出区块；同一 `group_id` 中内容为空的区块（双栏正文被并入首块时出现）不单独输出，其框并入该组首块。表格的 HTML 转为 Markdown 表格（合并单元格展开填入同一文字），文档标题、段落标题加 `#`、`##`，公式包在 `$$` 中，页码区块与页眉页脚装饰图不计入正文。各区块的 `block_bbox` 按 `prunedResult.width/height` 归一化后走修订 15 的坐标处理，生成 `regions`，原件精确定位直接可用。缺区块列表时用服务返回的整页 Markdown，不带坐标。页的 `model_label` 为「版面分析 · 服务名」。
+- **失败回退**。新运行参数 `layout_fallback`（布尔，默认开，模型组）。版面分析调用最终失败时，本页改用常规识别一次，`model_label` 末尾加「（版面分析失败，已按常规识别）」，`finish_reason` 为 `layout_fallback`（常规识别被截断时仍为 `length`）。关闭时本页按上游错误失败。服务被删除或改为未启用时，复杂版面材料按常规识别。
+- **存储**。schema_version 升至 10：`categories.layout_mode`、`documents.layout_mode`（可空）、`documents.layout_source`；`model_profiles.protocol` 检查约束放宽为含 `paddlex_layout`（SQLite 重建该表并保留全部行和 id，MySQL 替换检查约束）。
+- **模拟模式**。复杂版面页返回固定的三块内容（标题、正文、表格）和坐标；文件名含 `layout-broken` 时模拟版面分析超时，用于走查回退。

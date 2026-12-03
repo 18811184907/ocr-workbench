@@ -10,6 +10,11 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 
+if __package__:
+    from . import layout_client
+else:
+    import layout_client
+
 
 class ServiceError(Exception):
     def __init__(self, code, message, status=502, retryable=False, details=None):
@@ -65,9 +70,15 @@ def validate_page(data, config):
 def recognize(data, size, config, mock=False):
     if hasattr(config, 'snapshot'):
         config = config.snapshot()
+    protocol = getattr(config, 'protocol', 'openai')
     if mock:
         if 'classify_mock' in data:
             return data['classify_mock'], 'stop', {}
+        if protocol == 'paddlex_layout':
+            time.sleep(random.uniform(0.3, 1.2))
+            if 'layout-broken' in data['filename']:
+                raise ServiceError('UPSTREAM_TIMEOUT', '模拟版面分析超时', 504, True)
+            return layout_client.to_grounded(layout_client.mock_result(data['filename'])), 'stop', None
         time.sleep(random.uniform(0.3, 1.2))
         name = data['filename']
         if 'fail' in name:
@@ -89,13 +100,17 @@ def recognize(data, size, config, mock=False):
         return ('' if 'blank' in name else text, 'length' if 'long' in name else 'stop', None)
     if not config.api_url:
         raise ServiceError('NOT_CONFIGURED', '尚未配置模型接口地址', 503)
-    protocol = getattr(config, 'protocol', 'openai')
     payload = dict(model=config.model, max_tokens=config.max_tokens, stream=False,
                    messages=[dict(role='user', content=[
                        dict(type='image_url', image_url=dict(url=data['image'])),
                        dict(type='text', text=config.prompt)])])
     headers = {'Content-Type': 'application/json'}
-    if protocol == 'anthropic':
+    if protocol == 'paddlex_layout':
+        # 契约修订 23：版面分析服务只收页图和开关，不发提示词、温度和附加参数。
+        payload = layout_client.request_body(data)
+        if config.api_key:
+            headers['Authorization'] = 'Bearer ' + config.api_key
+    elif protocol == 'anthropic':
         mime, encoded = data['image'].split(';base64,', 1)
         payload.pop('stream')
         payload['messages'][0]['content'][0] = dict(type='image', source=dict(
@@ -106,12 +121,12 @@ def recognize(data, size, config, mock=False):
     elif config.api_key:
         headers['Authorization'] = 'Bearer ' + config.api_key
     temperature = getattr(config, 'temperature', 0)
-    if temperature is not None:
+    if temperature is not None and protocol != 'paddlex_layout':
         payload['temperature'] = temperature
     for key, value in getattr(config, 'extra_body', {}).items():
         if value is None:
             payload.pop(key, None)
-        else:
+        elif key != 'file':
             payload[key] = value
     # Header names are case insensitive, including custom overrides.
     headers = {key.lower(): value for key, value in headers.items()}
@@ -162,6 +177,10 @@ def recognize(data, size, config, mock=False):
             raise ServiceError('UPSTREAM_UNREACHABLE', '无法连接模型服务', 502, True) from exc
     try:
         result = json.loads(body)
+        if protocol == 'paddlex_layout':
+            if result.get('errorCode') not in (0, None):
+                raise ValueError('layout service error')
+            return layout_client.to_grounded(result['result']), 'stop', None
         if protocol == 'anthropic':
             text = result['content']
             finish = 'length' if result.get('stop_reason') == 'max_tokens' else 'stop'

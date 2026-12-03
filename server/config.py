@@ -25,7 +25,9 @@ DEFAULTS.update(classify_enabled=True, classify_model_id=-1, classify_threshold=
                 classify_option_min=10, classify_timeout=15, classify_await_minutes=0)
 CLASSIFY_LIMITS = {'classify_model_id': (-1, 2147483647), 'classify_threshold': (50, 99),
                    'classify_option_min': (0, 50), 'classify_timeout': (5, 120),
-                   'classify_await_minutes': (0, 1440)}
+                   'classify_await_minutes': (0, 1440), 'layout_model_id': (-1, 2147483647)}
+# 契约修订 23：复杂版面模式所用的版面分析服务（-1 未启用）与失败回退。
+DEFAULTS.update(layout_model_id=-1, layout_fallback=True)
 DEFAULTS.update(db_backend='sqlite', mysql_host='127.0.0.1', mysql_port=3306,
                 mysql_user='', mysql_password='', mysql_database='', mysql_ssl=True,
                 mysql_ssl_ca='', mysqldump_path='')

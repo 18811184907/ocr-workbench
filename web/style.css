@@ -470,6 +470,26 @@ footer button {
   font-size: 12px;
 }
 
+/* 契约修订 23：复杂版面开关，位于类别下拉下方。 */
+.upload-layout {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 10px auto 0;
+  font-size: 13px;
+  color: #575c73;
+}
+
+.upload-layout[hidden] {
+  display: none;
+}
+
+.upload-layout small {
+  color: #9ba4ba;
+  font-size: 12px;
+}
+
 .sidebar-foot {
   gap: 8px;
 }

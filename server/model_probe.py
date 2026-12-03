@@ -1,6 +1,7 @@
 """Bounded connectivity probe shared by the CLI and administrator API."""
 import base64
 import json
+import re
 import struct
 import time
 import zlib
@@ -49,7 +50,9 @@ def probe_model(config, transport=None):
         config = config.snapshot()
     probe = SimpleNamespace(**vars(config))
     probe.max_tokens, probe.upstream_retries = 64, 0
-    probe.timeout_seconds = min(15, config.timeout_seconds)
+    layout = getattr(config, 'protocol', '') == 'paddlex_layout'
+    # 版面分析服务首次调用要加载两个模型，给足一分钟（契约修订 23）。
+    probe.timeout_seconds = min(60 if layout else 15, config.timeout_seconds)
     probe.extra_body = dict(getattr(probe, 'extra_body', {}))
     probe.extra_body.pop('max_tokens', None)
     if 'max_completion_tokens' in probe.extra_body:
@@ -60,6 +63,10 @@ def probe_model(config, transport=None):
     try:
         text, _, _ = (transport or recognize)(dict(image=image, filename='connectivity.png', page=1, pages=1,
                                      request_id='check'), len(raw), probe, False)
+        if layout:
+            # 只为展示去掉坐标标签；独立运行的管理脚本也能用，不依赖包内模块。
+            result['blocks'] = text.count('<|det|>')
+            text = re.sub(r'<\|ref\|>.*?<\|/ref\|>|<\|det\|>.*?<\|/det\|>\n?', '', text, flags=re.S).strip()
         result.update(passed=True, sample_text=scrub(text, config, 200))
     except ServiceError as exc:
         result['code'] = exc.code
@@ -68,7 +75,7 @@ def probe_model(config, transport=None):
             body = exc.upstream_body.decode('utf-8', errors='replace')
             try:
                 value = json.loads(body)
-                body = (value.get('error', {}).get('message') if isinstance(value.get('error'), dict) else None) or value.get('message') or body
+                body = (value.get('error', {}).get('message') if isinstance(value.get('error'), dict) else None) or value.get('message') or value.get('errorMsg') or body
             except (ValueError, AttributeError):
                 pass
             result['upstream_message'] = scrub(body, config, 300)

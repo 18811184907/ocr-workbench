@@ -38,6 +38,9 @@ SPECS = {
                              *CLASSIFY_LIMITS['classify_timeout'], unit='秒'),
     'classify_await_minutes': spec('classify', '待确认时限（0 表示一直等待）', 'integer',
                                    *CLASSIFY_LIMITS['classify_await_minutes'], unit='分钟'),
+    'layout_model_id': spec('model', '复杂版面服务 ID（-1 未启用）', 'integer',
+                            *CLASSIFY_LIMITS['layout_model_id']),
+    'layout_fallback': spec('model', '版面分析失败时改用常规识别', 'boolean'),
     'api_url': spec('model', '模型接口地址', 'string', 0, 500),
     'model': spec('model', '模型名称', 'string', 1, 100),
     'api_key': spec('model', '模型密钥', 'string', 0, 16384),
@@ -169,8 +172,11 @@ class RuntimeSettings:
                 invalid(key)
         for key, value in values.items():
             validate(key, value)
-            if (key == 'classify_model_id' and value > 0
-                    and not self.db.one('SELECT id FROM model_profiles WHERE id=?', (value,))):
+            if (key == 'classify_model_id' and value > 0 and not self.db.one(
+                    "SELECT id FROM model_profiles WHERE id=? AND protocol<>'paddlex_layout'", (value,))):
+                invalid(key)
+            if (key == 'layout_model_id' and value != -1 and not self.db.one(
+                    "SELECT id FROM model_profiles WHERE id=? AND protocol='paddlex_layout'", (value,))):
                 invalid(key)
 
     def preview(self, values):

@@ -217,7 +217,7 @@ MYSQL_SCHEMA = [
     PRIMARY KEY(user_id,document_id), FOREIGN KEY(user_id) REFERENCES users(id),
     FOREIGN KEY(document_id) REFERENCES documents(id))""",
     """CREATE TABLE model_profiles(id INTEGER PRIMARY KEY AUTO_INCREMENT, name VARCHAR(255) UNIQUE NOT NULL,
-    protocol VARCHAR(16) NOT NULL CHECK(protocol IN('openai','anthropic')), base_url MEDIUMTEXT NOT NULL,
+    protocol VARCHAR(16) NOT NULL CHECK(protocol IN('openai','anthropic','paddlex_layout')), base_url MEDIUMTEXT NOT NULL,
     api_key MEDIUMTEXT NOT NULL DEFAULT (''), model MEDIUMTEXT NOT NULL, prompt MEDIUMTEXT NOT NULL,
     max_tokens INTEGER NOT NULL, temperature DOUBLE, extra_headers_json MEDIUMTEXT NOT NULL DEFAULT ('{}'),
     extra_body_json MEDIUMTEXT NOT NULL DEFAULT ('{}'), timeout_seconds INTEGER NULL, max_concurrency INTEGER NULL,
@@ -233,7 +233,7 @@ MYSQL_CATEGORIES = """CREATE TABLE IF NOT EXISTS categories(id INTEGER PRIMARY K
 MYSQL_SCHEMA = [sql + ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci'
                 for sql in MYSQL_SCHEMA]
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 CLASSIFY_COLUMNS = (('category_source', 'VARCHAR(16)'), ('category_status', 'VARCHAR(16)'),
                     ('classify_result', 'TEXT'), ('classify_ms', 'INTEGER'), ('user_note', 'TEXT'))
 
@@ -273,7 +273,7 @@ class Database:
                     self.execute(statement)
                 self.execute('INSERT INTO schema_version VALUES(3)')
                 version = 3
-            elif version not in (3, 4, 5, 6, 7, 8, 9):
+            elif version not in (3, 4, 5, 6, 7, 8, 9, 10):
                 raise ValueError('Unsupported MySQL schema version')
             if version < 4:
                 # MySQL DDL commits implicitly: tolerate a restart after ADD COLUMN.
@@ -291,6 +291,8 @@ class Database:
                 self._migrate_pdf()
             if version < 9:
                 self._migrate_model_profiles()
+            if version < 10:
+                self._migrate_layout()
             return
         with self.transaction():
             self.conn.execute('CREATE TABLE IF NOT EXISTS schema_version(version INTEGER NOT NULL)')
@@ -310,7 +312,7 @@ class Database:
             if version < 3:
                 self.conn.execute("""CREATE TABLE model_profiles(
                     id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL,
-                    protocol TEXT NOT NULL CHECK(protocol IN('openai','anthropic')),
+                    protocol TEXT NOT NULL CHECK(protocol IN('openai','anthropic','paddlex_layout')),
                     base_url TEXT NOT NULL, api_key TEXT NOT NULL DEFAULT '', model TEXT NOT NULL,
                     prompt TEXT NOT NULL, max_tokens INTEGER NOT NULL, temperature REAL,
                     extra_headers_json TEXT NOT NULL DEFAULT '{}',
@@ -332,6 +334,41 @@ class Database:
                 self._migrate_pdf()
             if version < 9:
                 self._migrate_model_profiles()
+            if version < 10:
+                self._migrate_layout()
+
+    def _columns(self, table):
+        if self.backend == 'mysql':
+            return {row['Field'] for row in self.query('SHOW COLUMNS FROM ' + table)}
+        return {row['name'] for row in self.query('PRAGMA table_info(' + table + ')')}
+
+    def _migrate_layout(self):
+        """契约修订 23：复杂版面模式。类别默认值、材料本次模式，以及版面分析服务协议。"""
+        for table, name, definition in (('categories', 'layout_mode', 'INTEGER NOT NULL DEFAULT 0'),
+                                        ('documents', 'layout_mode', 'INTEGER NULL'),
+                                        ('documents', 'layout_source', 'VARCHAR(16) NULL')):
+            if name not in self._columns(table):
+                self.execute('ALTER TABLE {} ADD COLUMN {} {}'.format(table, name, definition))
+        allowed = "CHECK(protocol IN('openai','anthropic','paddlex_layout'))"
+        if self.backend == 'mysql':
+            # MySQL DDL 会隐式提交：先删旧检查约束再加新约束，重启后可重复执行。
+            for row in self.query("SELECT CONSTRAINT_NAME AS name FROM information_schema.TABLE_CONSTRAINTS "
+                                  "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='model_profiles' "
+                                  "AND CONSTRAINT_TYPE='CHECK'"):
+                self.execute('ALTER TABLE model_profiles DROP CHECK `' + row['name'] + '`')
+            self.execute('ALTER TABLE model_profiles ADD CONSTRAINT model_profiles_protocol ' + allowed)
+        else:
+            sql = self.one("SELECT sql FROM sqlite_master WHERE type='table' AND name='model_profiles'")['sql']
+            if 'paddlex_layout' not in sql:
+                # SQLite 不能修改检查约束，按原定义重建表并保留全部数据和 id。
+                columns = ','.join(row['name'] for row in self.query('PRAGMA table_info(model_profiles)'))
+                rebuilt = sql.replace("CHECK(protocol IN('openai','anthropic'))", allowed, 1)
+                rebuilt = rebuilt.replace('model_profiles', 'model_profiles_v10', 1)
+                self.execute(rebuilt)
+                self.execute('INSERT INTO model_profiles_v10({0}) SELECT {0} FROM model_profiles'.format(columns))
+                self.execute('DROP TABLE model_profiles')
+                self.execute('ALTER TABLE model_profiles_v10 RENAME TO model_profiles')
+        self.execute('UPDATE schema_version SET version=10')
 
     def _migrate_model_profiles(self):
         mysql = self.backend == 'mysql'

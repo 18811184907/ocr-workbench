@@ -79,6 +79,12 @@ class Application:
         self.worker.stop(10)
         self.db.close()
 
+    def layout_available(self):
+        """契约修订 23：管理员已选定版面分析服务时，上传界面才显示「复杂版面」开关。"""
+        layout_id = getattr(self.config, 'layout_model_id', -1)
+        return layout_id != -1 and self.db.one(
+            "SELECT id FROM model_profiles WHERE id=? AND protocol='paddlex_layout'", (layout_id,)) is not None
+
     def event(self, action, user, ip, detail=None):
         audit.write(self.db, action, user, ip, detail=detail)
 
@@ -105,7 +111,7 @@ class Application:
                     model_label=self.config.snapshot().model_label,
                     classify_enabled=self.config.classify_enabled, classify_threshold=self.config.classify_threshold,
                     image_retention_days=self.config.image_retention_days, session_idle_minutes=self.config.session_idle_minutes,
-                    capabilities=dict(server_pdf=self.pdf.available()),
+                    capabilities=dict(server_pdf=self.pdf.available(), layout=self.layout_available()),
                     limits={k: getattr(self.config, k) for k in ('max_image_bytes', 'max_pages', 'max_file_bytes',
                         'pdf_long_edge', 'image_long_edge', 'password_min_length', 'password_require_mix')})), None, user
             if method == 'POST' and parts == ['auth', 'logout']:

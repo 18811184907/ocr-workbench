@@ -16,6 +16,14 @@ RECOGNITION_SQL = (
 KIND_SQL = "CASE WHEN lower(substr(d.name,-4))='.pdf' THEN 'pdf' ELSE 'image' END"
 
 
+def layout_state(db, doc):
+    """契约修订 23：本材料实际所用模式。用户设定优先，否则取当前类别的默认值（智能识别分类后自然跟随新类别）。"""
+    if doc.get('layout_source') == 'user' and doc.get('layout_mode') is not None:
+        return dict(layout_mode=bool(doc['layout_mode']), layout_source='user')
+    row = db.one('SELECT layout_mode FROM categories WHERE name=? AND enabled=1', (doc.get('category'),))
+    return dict(layout_mode=bool(row and row['layout_mode']), layout_source='category')
+
+
 def fail(code='BAD_REQUEST', message='请求参数无效', status=400):
     raise ServiceError(code, message, status)
 
@@ -57,6 +65,7 @@ class Documents:
                       pages_done=states.count('done'), pages_failed=sum(s in ABNORMAL_STATES for s in states),
                       split_status=doc.get('split_status'), split_done=doc.get('split_done', 0),
                       split_error=doc.get('split_error'),
+                      **layout_state(self.db, doc),
                       image_purged=any(p['image_purged_at'] for p in pages),
                       editable=doc['user_id'] == user['id'] and not doc['deleted_at'])
         if detail:
@@ -160,6 +169,10 @@ class Documents:
         note = data.get('note', '')
         if not isinstance(note, str) or len(note.strip()) > 200:
             fail('BAD_REQUEST', '补充说明最多 200 字')
+        # 契约修订 23：layout 省略时跟随类别默认值（识别时按当时类别判断），显式给出则固定为用户设定。
+        layout = data.get('layout')
+        if layout is not None and type(layout) is not bool:
+            fail()
         category_status = 'routed'
         if category == '智能识别':
             if config.classify_enabled and self.db.one('SELECT id FROM categories WHERE enabled=1 LIMIT 1'):
@@ -177,10 +190,12 @@ class Documents:
             if usage['n'] >= config.max_documents_per_batch or usage['pages'] + count > config.max_pages_per_batch:
                 fail('QUOTA_EXCEEDED', '今日新建材料份数或页数超过限制，请明日重试或联系管理员', 413)
         cursor = self.db.execute('INSERT INTO documents(batch_id,user_id,name,category,page_count,created_at,updated_at,'
-                                 'category_status,category_source,user_note,api_client_id,external_id,split_status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                                 'category_status,category_source,user_note,api_client_id,external_id,split_status,layout_mode,layout_source) '
+                                 'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                                  (batch['id'], user['id'], name, category, count, stamp, stamp, category_status,
                                   'user' if category_status == 'routed' else None, note.strip() or None, api_client_id, external_id,
-                                  'uploading' if server_split else None))
+                                  'uploading' if server_split else None,
+                                  None if layout is None else int(layout), None if layout is None else 'user'))
         document_id = cursor.lastrowid
         for number in range(1, count + 1):
             self.db.execute("INSERT INTO pages(document_id,page_no,status,updated_at) VALUES(?,?,'waiting',?)",

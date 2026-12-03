@@ -34,6 +34,8 @@ def endpoint(protocol, base_url):
     value = base_url.rstrip('/')
     if protocol == 'openai':
         return value if value.endswith('/chat/completions') else value + '/chat/completions'
+    if protocol == 'paddlex_layout':
+        return value if value.endswith('/layout-parsing') else value + '/layout-parsing'
     if value.endswith('/messages'):
         return value
     return value + ('/messages' if value.endswith('/v1') else '/v1/messages')
@@ -75,7 +77,7 @@ def validate(values, builtin=False):
                 invalid(field)
         if field == 'api_key' and any(ord(c) < 32 or ord(c) == 127 for c in value):
             invalid(field)
-        if field == 'protocol' and value not in ('openai', 'anthropic'):
+        if field == 'protocol' and value not in ('openai', 'anthropic', 'paddlex_layout'):
             invalid(field)
         if field == 'max_tokens' and (type(value) is not int or not 16 <= value <= 65536):
             invalid(field)
@@ -157,6 +159,12 @@ class ModelProfiles:
                       model_label='模拟模式' if values['mock'] else row['name'] + ' · ' + row['model'])
         return values
 
+    def layout_setting(self):
+        """(layout_model_id, locked): -1 means complex-layout mode is not configured."""
+        with self.db.lock:
+            value, source = self.settings._value('layout_model_id', self.settings._read())
+        return value, source == 'env'
+
     def classify_setting(self):
         """(classify_model_id, locked): -1 follows the active recognition model."""
         with self.db.lock:
@@ -168,12 +176,14 @@ class ModelProfiles:
         classify_id, locked = self.classify_setting()
         active_id = self.active_id()
         used = active_id if classify_id == -1 else classify_id
+        layout_id, layout_locked = self.layout_setting()
         items = [self.public(self.get(i)) for i in
                  [0] + [r['id'] for r in self.db.query('SELECT id FROM model_profiles ORDER BY id')]]
         for item in items:
             item['classify'] = item['id'] == used
+            item['layout'] = item['id'] == layout_id
         return dict(ok=True, active_id=active_id, classify_model_id=classify_id, classify_locked=locked,
-                    items=items)
+                    layout_model_id=layout_id, layout_locked=layout_locked, items=items)
 
     def save(self, values, model_id=None, actor=None, ip=''):
         validate(values, model_id == 0)
@@ -193,6 +203,13 @@ class ModelProfiles:
                 for field in ('name', 'protocol', 'base_url', 'model'):
                     if field not in row:
                         invalid(field)
+                if model_id is not None and 'protocol' in values:
+                    # 在用的模型不能改成另一类用途的协议（契约修订 23）。
+                    layout = row['protocol'] == 'paddlex_layout'
+                    if layout and (self.active_id() == model_id or self.classify_setting()[0] == model_id):
+                        invalid('protocol')
+                    if not layout and self.layout_setting()[0] == model_id:
+                        invalid('protocol')
                 row['updated_at'] = now()
                 fields = ('name', 'protocol', 'base_url', 'api_key', 'model', 'prompt', 'max_tokens',
                           'temperature', 'extra_headers_json', 'extra_body_json', 'timeout_seconds',
@@ -215,6 +232,9 @@ class ModelProfiles:
     def activate(self, model_id, actor=None, ip=''):
         with self.db.transaction():
             row = self.get(model_id)
+            if row['protocol'] == 'paddlex_layout':
+                # 版面分析服务只能用于复杂版面，不能作识别用模型。
+                invalid('id')
             self.db.upsert('settings', ('key', 'value'), ('active_model_id', str(model_id)), ('key',))
             self.db.bump_settings_revision()
             audit.write(self.db, 'model_activate', actor, ip, detail=dict(id=model_id, name=row['name']))
@@ -229,6 +249,8 @@ class ModelProfiles:
                 raise ServiceError('MODEL_IN_USE', '不能删除当前使用的模型', 409)
             if self.classify_setting()[0] == model_id:
                 raise ServiceError('MODEL_IN_USE', '该模型正用于智能分类，请先更换分类模型', 409)
+            if self.layout_setting()[0] == model_id:
+                raise ServiceError('MODEL_IN_USE', '该服务正用于复杂版面，请先更换或停用', 409)
             self.db.execute('DELETE FROM model_profiles WHERE id=?', (model_id,))
             # Categories routed to the deleted model fall back to the active model.
             self.db.execute('UPDATE categories SET model_id=NULL WHERE model_id=?', (model_id,))
