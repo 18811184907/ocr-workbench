@@ -220,7 +220,8 @@ MYSQL_SCHEMA = [
     protocol VARCHAR(16) NOT NULL CHECK(protocol IN('openai','anthropic')), base_url MEDIUMTEXT NOT NULL,
     api_key MEDIUMTEXT NOT NULL DEFAULT (''), model MEDIUMTEXT NOT NULL, prompt MEDIUMTEXT NOT NULL,
     max_tokens INTEGER NOT NULL, temperature DOUBLE, extra_headers_json MEDIUMTEXT NOT NULL DEFAULT ('{}'),
-    extra_body_json MEDIUMTEXT NOT NULL DEFAULT ('{}'), created_at VARCHAR(40), updated_at VARCHAR(40))""",
+    extra_body_json MEDIUMTEXT NOT NULL DEFAULT ('{}'), timeout_seconds INTEGER NULL, max_concurrency INTEGER NULL,
+    created_at VARCHAR(40), updated_at VARCHAR(40))""",
 ]
 SQLITE_CATEGORIES = """CREATE TABLE IF NOT EXISTS categories(id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL,
     description TEXT NOT NULL DEFAULT '', model_id INTEGER, prompt TEXT NOT NULL DEFAULT '',
@@ -232,7 +233,7 @@ MYSQL_CATEGORIES = """CREATE TABLE IF NOT EXISTS categories(id INTEGER PRIMARY K
 MYSQL_SCHEMA = [sql + ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci'
                 for sql in MYSQL_SCHEMA]
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 9
 CLASSIFY_COLUMNS = (('category_source', 'VARCHAR(16)'), ('category_status', 'VARCHAR(16)'),
                     ('classify_result', 'TEXT'), ('classify_ms', 'INTEGER'), ('user_note', 'TEXT'))
 
@@ -272,7 +273,7 @@ class Database:
                     self.execute(statement)
                 self.execute('INSERT INTO schema_version VALUES(3)')
                 version = 3
-            elif version not in (3, 4, 5, 6, 7):
+            elif version not in (3, 4, 5, 6, 7, 8, 9):
                 raise ValueError('Unsupported MySQL schema version')
             if version < 4:
                 # MySQL DDL commits implicitly: tolerate a restart after ADD COLUMN.
@@ -286,6 +287,10 @@ class Database:
                 self._migrate_classification()
             if version < 7:
                 self._migrate_api_clients()
+            if version < 8:
+                self._migrate_pdf()
+            if version < 9:
+                self._migrate_model_profiles()
             return
         with self.transaction():
             self.conn.execute('CREATE TABLE IF NOT EXISTS schema_version(version INTEGER NOT NULL)')
@@ -309,7 +314,8 @@ class Database:
                     base_url TEXT NOT NULL, api_key TEXT NOT NULL DEFAULT '', model TEXT NOT NULL,
                     prompt TEXT NOT NULL, max_tokens INTEGER NOT NULL, temperature REAL,
                     extra_headers_json TEXT NOT NULL DEFAULT '{}',
-                    extra_body_json TEXT NOT NULL DEFAULT '{}', created_at TEXT, updated_at TEXT)""")
+                    extra_body_json TEXT NOT NULL DEFAULT '{}', timeout_seconds INTEGER NULL,
+                    max_concurrency INTEGER NULL, created_at TEXT, updated_at TEXT)""")
                 self.conn.execute('ALTER TABLE pages ADD COLUMN model_label TEXT')
                 self.conn.execute('UPDATE schema_version SET version=3')
             if version < 4:
@@ -322,6 +328,27 @@ class Database:
                 self._migrate_classification()
             if version < 7:
                 self._migrate_api_clients()
+            if version < 8:
+                self._migrate_pdf()
+            if version < 9:
+                self._migrate_model_profiles()
+
+    def _migrate_model_profiles(self):
+        mysql = self.backend == 'mysql'
+        columns = ({row['Field'] for row in self.query('SHOW COLUMNS FROM model_profiles')}
+                   if mysql else {row['name'] for row in self.query('PRAGMA table_info(model_profiles)')})
+        for name in ('timeout_seconds', 'max_concurrency'):
+            if name not in columns:
+                self.execute('ALTER TABLE model_profiles ADD COLUMN ' + name + ' INTEGER NULL')
+        self.execute('UPDATE schema_version SET version=9')
+
+    def _migrate_pdf(self):
+        mysql = self.backend == 'mysql'
+        columns = ({row['Field'] for row in self.query('SHOW COLUMNS FROM documents')} if mysql else {row['name'] for row in self.query('PRAGMA table_info(documents)')})
+        for name, definition in (('split_status', 'VARCHAR(20)'), ('split_done', 'INTEGER NOT NULL DEFAULT 0'), ('pdf_path', 'TEXT'), ('split_error', 'TEXT')):
+            if name not in columns:
+                self.execute('ALTER TABLE documents ADD COLUMN {} {}'.format(name, definition))
+        self.execute('UPDATE schema_version SET version=8')
 
     def _migrate_api_clients(self):
         mysql = self.backend == 'mysql'

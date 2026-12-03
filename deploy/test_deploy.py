@@ -1,8 +1,10 @@
 """Offline deployment acceptance tests; no privileged installation."""
+import json
 import pathlib
 import subprocess
 import tarfile
 import tempfile
+import zipfile
 import unittest
 import sys
 import shutil
@@ -322,6 +324,48 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(subprocess.run(command, capture_output=True).returncode, 0)
             (extracted / 'VERSION').write_text('tampered', encoding='utf-8')
             self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+
+    def _wheel(self, directory, name, files):
+        path = pathlib.Path(directory) / name
+        with zipfile.ZipFile(str(path), 'w') as archive:
+            for member, data in files.items():
+                archive.writestr(member, data)
+        return path
+
+    def test_wheels_extracted_to_lib_and_tags_checked(self):
+        with tempfile.TemporaryDirectory() as temp:
+            wheels = pathlib.Path(temp) / 'wheels'
+            wheels.mkdir()
+            self._wheel(wheels, 'pypdfium2-4.30.1-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl',
+                        {'pypdfium2/__init__.py': b'', 'pypdfium2/__pycache__/x.pyc': b''})
+            self._wheel(wheels, 'pillow-10.4.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl',
+                        {'PIL/Image.py': b'x = 1'})
+            output = pathlib.Path(temp) / 'out.tar.gz'
+            command = [sys.executable, str(ROOT / 'deploy/package.py'), '--with-wheels', str(wheels), '--output', str(output)]
+            result = subprocess.run(command, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            with tarfile.open(str(output)) as archive:
+                names = archive.getnames()
+                manifest = json.loads(archive.extractfile('deploy/manifest.json').read())
+            self.assertIn('lib/pypdfium2/__init__.py', names)
+            self.assertIn('lib/PIL/Image.py', manifest)
+            self.assertNotIn('lib/pypdfium2/__pycache__/x.pyc', names)
+            # 架构不符、Python 版本不符、路径越界都拒绝
+            command[command.index('--output')] = '--arch'
+            command[command.index('--arch') + 1] = 'aarch64'
+            self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+            for name, files in (('pillow-10.4.0-cp38-cp38-manylinux2014_x86_64.whl', {'PIL/a.py': b''}),
+                                ('evil-1.0-py3-none-manylinux2014_x86_64.whl', {'../escape.py': b''})):
+                bad = pathlib.Path(temp) / name.split('-')[0]
+                bad.mkdir()
+                self._wheel(bad, name, files)
+                result = subprocess.run([sys.executable, str(ROOT / 'deploy/package.py'), '--with-wheels', str(bad),
+                                         '--output', str(pathlib.Path(temp) / 'bad.tar.gz')], capture_output=True)
+                self.assertNotEqual(result.returncode, 0, name)
+
+    def test_package_without_wheels_warns(self):
+        result = subprocess.run([sys.executable, str(ROOT / 'deploy/package.py'), '--dry-run'], capture_output=True)
+        self.assertIn('--with-wheels'.encode(), result.stdout)
 
     def test_missing_runtime_rejected(self):
         result = subprocess.run(['python', str(ROOT / 'deploy/package.py'), '--with-python', str(ROOT / 'missing-runtime')], capture_output=True)

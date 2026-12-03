@@ -407,9 +407,8 @@
         main.append(el('span', badge.text, 'category-badge ' + badge.tone));
         // 识别完成是常态，列表行不再写出，只提示上传进度和需要关注的状态
         const progress = uploadStates.get(d.id), status = d.pages ? core.recognitionStatus(
-          d.pages) : d.recognition, state = progress ? '上传 ' + progress.done + '/' +
-            progress.total + (progress.failed ? ' · ' + progress.failed + ' 页失败' : '') :
-            status === 'done' || classificationPending(d) ? '' : core.recognitionName(status);
+          d.pages) : d.recognition, state = progress ? uploadText(progress) : splitActive(d) ?
+            splitText(d) : status === 'done' || classificationPending(d) ? '' : core.recognitionName(status);
         const pages = (d.page_count || d.pages && d.pages.length || 0) + ' 页';
         main.append(el('small', (d.sample ? '示例 · ' : core.shortTime(d.created_at) + ' · ') +
           pages + (state ? ' · ' + state : '')));
@@ -887,8 +886,8 @@
       $('warning').textContent = '存在空内容、截断、失败或取消页（' + abnormal.map(x => x.page_no).join(
         '、') + '）。请先处理异常，再确认整份核对。';
       const upload = uploadStates.get(doc.id);
-      $('source-note').textContent = upload ? '上传 ' + upload.done + '/' + upload.total + (
-        upload.failed ? ' · 失败页可重传' : '') : doc.sample ? '虚构原件样张' : page.image_purged ?
+      $('source-note').textContent = upload ? uploadText(upload) + (upload.failed ? ' · 可重传' : '') :
+        splitActive(doc) ? splitText(doc) : doc.sample ? '虚构原件样张' : page.image_purged ?
           '原件已按保留期清理' : '';
       $('char-count').textContent = '本页 ' + (page.text || '').length + ' 字符';
       const stateText = {
@@ -1272,7 +1271,7 @@
     setFont();
     setInterval(async () => {
       if(!active || !current || current.sample || pollBusy || !classificationPending(current) &&
-        !current.pages.some(x => ['waiting', 'queued', 'recognizing'].includes(x.status)))
+        !splitActive(current) && !current.pages.some(x => ['waiting', 'queued', 'recognizing'].includes(x.status)))
         return;
       const doc = current;
       pollBusy = true;
@@ -1295,7 +1294,8 @@
       }
     }, 2000);
     setInterval(async () => {
-      if(!options.user() || listBusy || !list.some(d => classificationPending(d) || ['waiting', 'running'].includes(d.recognition)))
+      if(!options.user() || listBusy || !list.some(d => classificationPending(d) || splitActive(d) ||
+        ['waiting', 'running'].includes(d.recognition)))
         return;
       listBusy = true;
       try {
@@ -1315,6 +1315,21 @@
         listBusy = false;
       }
     }, 5000);
+    // 契约修订 20：服务器拆分 PDF 的进度。
+    function splitActive(doc) {
+      return ['queued', 'splitting'].includes(doc.split_status);
+    }
+
+    function splitText(doc) {
+      return '服务器拆页 ' + (doc.split_done || 0) + '/' + (doc.page_count || 0);
+    }
+
+    function uploadText(progress) {
+      if(progress.percent !== undefined)
+        return '上传 ' + progress.percent + '%' + (progress.failed ? ' · 上传失败' : '');
+      return '上传 ' + progress.done + '/' + progress.total + (progress.failed ? ' · ' + progress.failed + ' 页失败' : '');
+    }
+
     function classificationPending(doc) {
       return doc.classification && ['classifying', 'awaiting'].includes(doc.classification.status);
     }

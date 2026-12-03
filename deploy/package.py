@@ -6,12 +6,50 @@ import json
 import pathlib
 import tarfile
 import posixpath
+import zipfile
 
 
 def verify_arch(data, arch):
     machine = {'x86_64': 62, 'aarch64': 183}[arch]
     if len(data) < 20 or data[:6] != b'\x7fELF\x02\x01' or int.from_bytes(data[18:20], 'little') != machine:
         raise ValueError('独立 Python 必须为匹配 --arch 的 64 位 Linux ELF 程序')
+
+
+WHEEL_PYTHON = 'cp312'  # 便携 Linux 包内置的 python-build-standalone 版本
+
+
+def wheel_members(directory, arch):
+    """Yield (TarInfo, data) for lib/ from the optional PDF wheels; validate tags and paths first."""
+    wheels = sorted(pathlib.Path(directory).glob('*.whl'))
+    if not wheels:
+        raise ValueError('--with-wheels 目录中没有 .whl 文件')
+    seen = {}
+    for wheel in wheels:
+        parts = wheel.name[:-4].split('-')
+        if len(parts) not in (5, 6):
+            raise ValueError('无法识别的 wheel 文件名: ' + wheel.name)
+        python_tags, abi_tags, platform_tags = (set(x.split('.')) for x in parts[-3:])
+        if not python_tags & {WHEEL_PYTHON, 'py3'} or not abi_tags & {WHEEL_PYTHON, 'abi3', 'none'}:
+            raise ValueError('wheel 与内置 Python 3.12 不匹配: ' + wheel.name)
+        if not any(tag.endswith('_' + arch) and 'linux' in tag for tag in platform_tags):
+            raise ValueError('wheel 与 --arch ' + arch + ' 不匹配: ' + wheel.name)
+        with zipfile.ZipFile(str(wheel)) as archive:
+            for item in archive.infolist():
+                path = pathlib.PurePosixPath(item.filename)
+                if item.is_dir():
+                    continue
+                if path.is_absolute() or '..' in path.parts or '\\' in item.filename or ':' in item.filename:
+                    raise ValueError('wheel 路径越界: ' + item.filename)
+                if '__pycache__' in path.parts or path.suffix == '.pyc':
+                    continue
+                name = 'lib/' + path.as_posix()
+                if name in seen:
+                    raise ValueError('wheel 之间文件重复: ' + item.filename)
+                seen[name] = wheel.name
+                data = archive.read(item)
+                info = tarfile.TarInfo(name)
+                info.size, info.mode = len(data), 0o644
+                yield info, data
 
 
 def runtime_members(source, arch):
@@ -69,6 +107,8 @@ def main():
     parser.add_argument('--with-python', type=pathlib.Path)
     parser.add_argument('--output', type=pathlib.Path)
     parser.add_argument('--arch', choices=('x86_64', 'aarch64'), default='x86_64')
+    parser.add_argument('--with-wheels', type=pathlib.Path,
+                        help='含 pypdfium2/Pillow wheel 的目录，解压到 lib/ 以启用服务器拆分 PDF')
     parser.add_argument('--dry-run', action='store_true')
     args = parser.parse_args()
     root = pathlib.Path(__file__).resolve().parents[1]
@@ -87,6 +127,17 @@ def main():
         if not (runtime / 'bin/python3').is_file():
             parser.error('--with-python 需要 install_only 目录或 tar.gz，内含 bin/python3')
         verify_arch((runtime / 'bin/python3').read_bytes()[:64], args.arch)
+    wheel_count = 0
+    if args.with_wheels:
+        try:
+            for _ in wheel_members(args.with_wheels, args.arch):
+                wheel_count += 1
+        except (ValueError, OSError, zipfile.BadZipFile) as exc:
+            parser.error(str(exc))
+        if not runtime:
+            print('提示：未指定 --with-python，PDF 组件为 Python 3.12 编译，只在内置运行时下生效；用系统 Python 时将降级为浏览器拆页。')
+    else:
+        print('提示：未指定 --with-wheels，安装包不含 PDF 组件，PDF 将由浏览器拆页。')
     output = args.output or root / 'dist' / ('ocr-workbench-' + version + '-linux-' + args.arch + '.tar.gz')
     if runtime_archive and output.resolve() == runtime_archive.resolve():
         parser.error('输出不能覆盖输入运行时')
@@ -106,6 +157,10 @@ def main():
                 archive.addfile(info, io.BytesIO(data) if data is not None else None)
                 if data is not None:
                     manifest[info.name] = hashlib.sha256(data).hexdigest()
+        if args.with_wheels:
+            for info, data in wheel_members(args.with_wheels, args.arch):
+                archive.addfile(info, io.BytesIO(data))
+                manifest[info.name] = hashlib.sha256(data).hexdigest()
         for source, prefix in sources:
             paths = sorted(source.rglob('*')) if source.is_dir() else [source]
             for path in paths:

@@ -23,6 +23,10 @@ def spec(group, label, kind, low=None, high=None, unit=None):
 
 
 SPECS = {
+    # Hidden per-builtin-model overrides. They are persisted like settings but
+    # intentionally omitted from the runtime-parameters page.
+    'builtin_timeout_seconds': spec('model', '内置模型超时', 'integer', 10, 1800, '秒'),
+    'builtin_max_concurrency': spec('model', '内置模型并发', 'integer', 1, 16),
     'classify_enabled': spec('classify', '启用智能识别', 'boolean'),
     'classify_model_id': spec('classify', '分类模型 ID（-1 跟随当前模型）', 'integer',
                               *CLASSIFY_LIMITS['classify_model_id']),
@@ -44,6 +48,7 @@ SPECS = {
     'max_concurrency': spec('model', '页识别并发', 'integer', 1, 16),
     'max_region_concurrency': spec('model', '局部识别并发', 'integer', 1, 8),
     'pdf_long_edge': spec('image', 'PDF页图长边', 'integer', 1000, 4000, '像素'),
+    'pdf_split_concurrency': spec('image', 'PDF 同时拆分数', 'integer', 1, 4),
     'image_long_edge': spec('image', '图片长边', 'integer', 1000, 4096, '像素'),
     'max_image_bytes': spec('image', '单页图片上限', 'integer', 1048576, 50 * 1048576, '字节'),
     'max_file_bytes': spec('image', '文件大小上限', 'integer', 1048576, 500 * 1048576, '字节'),
@@ -67,6 +72,8 @@ def validate(key, value):
         invalid(key)
     meta = SPECS[key]
     kind = meta['type']
+    if key in ('builtin_timeout_seconds', 'builtin_max_concurrency') and value is None:
+        return value
     if type(value) is not {'string': str, 'integer': int, 'boolean': bool}[kind]:
         invalid(key)
     size = len(value) if kind == 'string' else value
@@ -115,8 +122,9 @@ class RuntimeSettings:
             return getattr(self.base, key), 'env'
         if key in saved:
             return saved[key], 'ui'
-        value = getattr(self.base, key, DEFAULTS[key])
-        source = 'file' if key in getattr(self.base, '_file_keys', ()) or value != DEFAULTS[key] else 'default'
+        default = getattr(self.base, key, None if key.startswith('builtin_') else DEFAULTS[key])
+        value = getattr(self.base, key, default)
+        source = 'file' if key in getattr(self.base, '_file_keys', ()) or value != default else 'default'
         return value, source
 
     def __getattr__(self, key):
@@ -141,6 +149,8 @@ class RuntimeSettings:
             saved = self._read()
             result = []
             for key, meta in SPECS.items():
+                if key.startswith('builtin_'):
+                    continue
                 value, source = self._value(key, saved)
                 item = dict(meta, key=key, value=value, default=DEFAULTS[key],
                             source=source, editable=source != 'env')
@@ -178,7 +188,7 @@ class RuntimeSettings:
             changes = []
             for key in list(values) + list(dict.fromkeys(reset)):
                 old = self._value(key, saved)[0]
-                new = values[key] if key in values else getattr(self.base, key, DEFAULTS[key])
+                new = values[key] if key in values else getattr(self.base, key, None if key.startswith('builtin_') else DEFAULTS[key])
                 changes.append(dict(key=key, old='***' if key == 'api_key' else old,
                                     new='***' if key == 'api_key' else new))
             for key, value in values.items():

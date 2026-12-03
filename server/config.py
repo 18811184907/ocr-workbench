@@ -19,6 +19,7 @@ DEFAULTS = dict(api_url='', api_key='', model='PaddleOCR-VL-1.6', prompt='OCR:',
                 max_connections=128, body_timeout_seconds=60, header_timeout_seconds=15,
                 service_user='ocr')
 DEFAULTS.update(pdf_long_edge=2000, image_long_edge=2560, image_retention_days=90,
+                pdf_split_concurrency=1,
                 session_idle_minutes=30, password_min_length=8, password_require_mix=True)
 DEFAULTS.update(classify_enabled=True, classify_model_id=-1, classify_threshold=80,
                 classify_option_min=10, classify_timeout=15, classify_await_minutes=0)

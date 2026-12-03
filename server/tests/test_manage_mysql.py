@@ -228,7 +228,7 @@ class MysqlManageTest(unittest.TestCase):
         self.assertEqual(self.cli('migrate-to-mysql', '--from', str(source)), 0)
         self.assertEqual(self.db.one('SELECT COUNT(*) AS n FROM users')['n'], 1)
         self.assertEqual((source / 'images/example.png').read_bytes(), b'source')
-        self.assertEqual(sqlite.one('SELECT version FROM schema_version')['version'], 7)
+        self.assertEqual(sqlite.one('SELECT version FROM schema_version')['version'], 9)
 
     def test_migration_rejects_future_source_and_maintenance_lock(self):
         source, sqlite = self.source()

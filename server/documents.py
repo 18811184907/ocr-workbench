@@ -55,6 +55,8 @@ class Documents:
                                            (user['id'], doc['id'])) is not None,
                       kind='pdf' if doc['name'].lower().endswith('.pdf') else 'image',
                       pages_done=states.count('done'), pages_failed=sum(s in ABNORMAL_STATES for s in states),
+                      split_status=doc.get('split_status'), split_done=doc.get('split_done', 0),
+                      split_error=doc.get('split_error'),
                       image_purged=any(p['image_purged_at'] for p in pages),
                       editable=doc['user_id'] == user['id'] and not doc['deleted_at'])
         if detail:
@@ -138,10 +140,20 @@ class Documents:
         if hasattr(config, 'snapshot'):
             config = config.snapshot()
         count = data.get('page_count')
-        if type(count) is not int or count < 1:
+        # 契约修订 20：server_split 时先建材料，页数在服务器收到整份 PDF 后确定。
+        server_split = data.get('server_split') is True
+        if server_split:
+            from . import pdf_render
+            if not pdf_render.available():
+                fail('PDF_NOT_SUPPORTED', '服务器未安装 PDF 拆分组件')
+            if count is not None and (type(count) is not int or count < 1):
+                fail()
+        elif type(count) is not int or count < 1:
             fail()
-        if count > config.max_pages:
+        if count is not None and count > config.max_pages:
             fail('TOO_LARGE', '页数超过限制', 413)
+        if server_split:
+            count = 0
         name, category = data.get('name'), data.get('category', '未分类')
         if not isinstance(name, str) or not name.strip() or len(name) > 1024 or not isinstance(category, str) or len(category) > 256:
             fail()
@@ -165,9 +177,10 @@ class Documents:
             if usage['n'] >= config.max_documents_per_batch or usage['pages'] + count > config.max_pages_per_batch:
                 fail('QUOTA_EXCEEDED', '今日新建材料份数或页数超过限制，请明日重试或联系管理员', 413)
         cursor = self.db.execute('INSERT INTO documents(batch_id,user_id,name,category,page_count,created_at,updated_at,'
-                                 'category_status,category_source,user_note,api_client_id,external_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+                                 'category_status,category_source,user_note,api_client_id,external_id,split_status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
                                  (batch['id'], user['id'], name, category, count, stamp, stamp, category_status,
-                                  'user' if category_status == 'routed' else None, note.strip() or None, api_client_id, external_id))
+                                  'user' if category_status == 'routed' else None, note.strip() or None, api_client_id, external_id,
+                                  'uploading' if server_split else None))
         document_id = cursor.lastrowid
         for number in range(1, count + 1):
             self.db.execute("INSERT INTO pages(document_id,page_no,status,updated_at) VALUES(?,?,'waiting',?)",

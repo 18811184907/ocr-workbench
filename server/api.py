@@ -27,6 +27,7 @@ from .retention import Retention
 from .security import Security, public_user, token_hash
 from .maintenance import operation_guard
 from .storage import Storage
+from .pdf_jobs import PdfSplitter
 from .runtime_settings import RuntimeSettings
 
 
@@ -35,7 +36,7 @@ ROUTES = {
             r'admin/users', r'admin/audit', r'admin/audit/export', r'admin/settings', r'admin/stats', r'admin/models',
             r'categories', r'admin/categories', r'admin/api-clients', r'v1/categories', r'v1/jobs', r'v1/jobs/\d+'),
     'POST': (r'auth/login', r'auth/logout', r'auth/password', r'batches/\d+/close', r'documents',
-             r'documents/\d+/(cancel|review|export|recognize|classification)', r'documents/classification/batch',
+             r'documents/\d+/(cancel|review|export|recognize|classification|pdf)', r'documents/classification/batch',
              r'documents/\d+/pages/\d+/(restore|retry|region|split)',
              r'admin/users', r'admin/users/\d+/reset-password', r'admin/settings/test-model', r'admin/models', r'admin/models/test',
              r'admin/categories', r'admin/api-clients', r'admin/api-clients/\d+/rotate', r'v1/jobs', r'v1/jobs/\d+/cancel'),
@@ -64,13 +65,16 @@ class Application:
         self.admin = AdminAPI(self)
         self.v1_jobs = Jobs(self)
         self.retention = Retention(self.db, self.storage, config)
+        self.pdf = PdfSplitter(self)
         self.history_views = {}
         self.worker.start()
         self.classifier.start()
         self.retention.start()
+        self.pdf.start()
 
     def close(self):
         self.retention.stop()
+        self.pdf.stop()
         self.classifier.stop()
         self.worker.stop(10)
         self.db.close()
@@ -101,6 +105,7 @@ class Application:
                     model_label=self.config.snapshot().model_label,
                     classify_enabled=self.config.classify_enabled, classify_threshold=self.config.classify_threshold,
                     image_retention_days=self.config.image_retention_days, session_idle_minutes=self.config.session_idle_minutes,
+                    capabilities=dict(server_pdf=self.pdf.available()),
                     limits={k: getattr(self.config, k) for k in ('max_image_bytes', 'max_pages', 'max_file_bytes',
                         'pdf_long_edge', 'image_long_edge', 'password_min_length', 'password_require_mix')})), None, user
             if method == 'POST' and parts == ['auth', 'logout']:
@@ -119,6 +124,12 @@ class Application:
             return handler(parts, data, user, ip), None, user
         if method == 'POST' and parts in (['admin', 'settings', 'test-model'], ['admin', 'models', 'test']):
             return self.admin.dispatch(method, parts[1:], data, query, user, ip), None, user
+        if method == 'POST' and len(parts) == 3 and parts[0] == 'documents' and parts[2] == 'pdf' and parts[1].isdigit():
+            with operation_guard(self.config.data_dir) as acquired:
+                if not acquired:
+                    raw.discard()
+                    raise ServiceError('BUSY', '系统维护中，请稍后重试', 429, True)
+                return self.pdf.upload(parts[1], raw, user, ip), None, user
         if (method == 'PUT' and len(parts) == 5 and parts[0] == 'documents'
                 and parts[2] == 'pages' and parts[4] == 'image'
                 and parts[1].isdigit() and parts[3].isdigit()):

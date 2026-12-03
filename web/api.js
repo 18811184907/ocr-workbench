@@ -237,6 +237,55 @@
         });
       },
 
+      // 契约修订 20：整份 PDF 交服务器拆页；有 XMLHttpRequest 时回报上传进度。
+      uploadPdf: function(documentId, file, onProgress) {
+        const path = '/documents/' + id(documentId) + '/pdf';
+        if(!onProgress || typeof root.XMLHttpRequest !== 'function')
+          return send(path, 'POST', file, {
+            raw: true,
+            headers: {
+              'Content-Type': 'application/pdf'
+            }
+          });
+        return new Promise(function(resolve, reject) {
+          const xhr = new root.XMLHttpRequest();
+          xhr.open('POST', '/api' + path);
+          xhr.setRequestHeader('X-OCR-Request', '1');
+          xhr.setRequestHeader('Content-Type', 'application/pdf');
+          xhr.upload.onprogress = function(event) {
+            if(event.lengthComputable)
+              onProgress(event.loaded, event.total);
+          };
+          xhr.onload = function() {
+            let data = null;
+            try {
+              data = JSON.parse(xhr.responseText);
+            }
+            catch(error) {
+              data = null;
+            }
+            if(xhr.status >= 200 && xhr.status < 300 && data && data.ok !== false)
+              resolve(data);
+            else
+              reject(apiError(xhr.status, data || {
+                error: {
+                  code: 'INVALID_RESPONSE',
+                  retryable: true
+                }
+              }));
+          };
+          xhr.onerror = function() {
+            reject(apiError(0, {
+              error: {
+                code: 'NETWORK',
+                retryable: true
+              }
+            }));
+          };
+          xhr.send(file);
+        });
+      },
+
       getDocument: function(documentId) {
         return get('/documents/' + id(documentId));
       },

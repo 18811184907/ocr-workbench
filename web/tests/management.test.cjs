@@ -114,23 +114,32 @@ test('内置模型只显示五项，锁定项只读且不提交，新增有预�
  assert.match(findTest(h.host,'model-external-warning').textContent,/材料图片会发送到该外部服务/);
 });
 
-test('外部模型启用需确认，当前模型删除禁用，测试成功展示耗时及样例',async()=>{
+test('外部模型设为识别用需确认，正用于识别或分类的模型不能删除，测试成功展示耗时及样例',async()=>{
  let activated=0,deleted=0,question='';
- const h=modelHarness({...profile,external:true,base_url:'https://example.com/v1'},
-  {activateModel:async()=>activated++,deleteModel:async()=>deleted++});
+ const builtin={...profile,id:0,name:'默认模型',active:true};
+ const ext={...profile,external:true,base_url:'https://example.com/v1'};
+ const h=modelHarness(profile,{listModels:async()=>({items:[builtin,ext],active_id:0,classify_model_id:-1}),
+  activateModel:async()=>activated++,deleteModel:async()=>deleted++});
  await h.models.load();
+ let select=findTest(h.host,'recognize-model');assert.equal(select.value,'0');
  window.confirm=text=>{question=text;return false;};
- await findTest(h.host,'model-activate-1').click();
- assert.equal(activated,0);assert.match(question,/example.com/);
+ select.value='1';await select.handlers.change();
+ assert.equal(activated,0);assert.match(question,/example.com/);assert.equal(select.value,'0');
  window.confirm=()=>true;
- await findTest(h.host,'model-activate-1').click();assert.equal(activated,1);
+ select.value='1';await select.handlers.change();await settle();assert.equal(activated,1);
+ assert.match(h.host.textContent,/已保存，立即生效/);
  await findTest(h.host,'model-edit-1').click();
  await findTest(h.host,'model-test').click();
  assert.match(findTest(h.host,'model-result').textContent,/测试通过.*5 毫秒\n桩文字/);
  await findTest(h.host,'model-delete-1').click();assert.equal(deleted,1);
- const active=modelHarness({...profile,active:true});await active.models.load();
- assert.equal(findTest(active.host,'model-delete-1').disabled,true);
- assert.match(findTest(active.host,'model-delete-1').title,/先切换模型/);
+ const busy=modelHarness(profile,{listModels:async()=>({items:[builtin,{...profile,id:2,active:true},
+  {...profile,id:3,classify:true}],active_id:2})});
+ await busy.models.load();
+ assert.equal(findTest(busy.host,'model-delete-0'),undefined);
+ assert.equal(findTest(busy.host,'model-delete-2').disabled,true);
+ assert.match(findTest(busy.host,'model-delete-2').title,/正用于识别/);
+ assert.equal(findTest(busy.host,'model-delete-3').disabled,true);
+ assert.match(findTest(busy.host,'model-delete-3').title,/正用于分类/);
 });
 
 test('新增测试只发values，密钥显示可切换，模拟提示可从stats获取',async()=>{
@@ -143,12 +152,41 @@ test('新增测试只发values，密钥显示可切换，模拟提示可从stats
  findTest(h.host,'model-field-model').value='vision';
  findTest(h.host,'model-field-api_key').value='new-key';
  const key=findTest(h.host,'model-field-api_key');
- flat(h.host).find(n=>n.tagName==='button'&&n.textContent==='显示密钥').click();
+ flat(h.host).find(n=>n.tagName==='button'&&n.textContent==='显示').click();
  assert.equal(key.type,'text');
  await findTest(h.host,'model-test').click();
  assert.equal(Object.hasOwn(h.tested[0],'id'),false);
  assert.equal(h.tested[0].values.api_key,'new-key');
  assert.equal(h.saved.length,0);
+});
+
+test('编辑抽屉：超时与并发留空沿用全局，Esc 与遮罩关闭前确认未保存，保存后焦点回到编辑按钮',async()=>{
+ const h=modelHarness({...profile,timeout_seconds:null,max_concurrency:null},{getSettings:async()=>
+  ({settings:{mode:'live',items:[{key:'timeout_seconds',value:200},{key:'max_concurrency',value:6}]}})});
+ await h.models.load();
+ const edit=findTest(h.host,'model-edit-1');edit.click();
+ const drawer=flat(h.host).find(n=>n.tagName==='aside'),mask=flat(h.host).find(n=>n.className==='model-drawer-mask');
+ assert.equal(drawer.hidden,false);assert.equal(mask.hidden,false);
+ assert.equal(drawer.attrs.role,'dialog');assert.match(drawer.textContent,/基本.*调用参数.*高级/);
+ const timeout=findTest(h.host,'model-field-timeout_seconds'),limit=findTest(h.host,'model-field-max_concurrency');
+ assert.equal(timeout.value,'');assert.equal(timeout.placeholder,'200');assert.equal(limit.placeholder,'6');
+ assert.match(drawer.textContent,/留空沿用全局 200 秒/);
+ timeout.value='600';
+ let asked=0;window.confirm=()=>{asked++;return false;};
+ drawer.handlers.keydown({key:'Escape',preventDefault(){}});assert.equal(asked,1);assert.equal(drawer.hidden,false);
+ mask.handlers.click();assert.equal(asked,2);assert.equal(drawer.hidden,false);
+ window.confirm=()=>true;
+ limit.value='17';await findTest(h.host,'model-form').handlers.submit({preventDefault(){}});
+ assert.equal(h.saved.length,0);assert.match(drawer.textContent,/并发上限应为 1 至 16/);
+ limit.value='2';await findTest(h.host,'model-form').handlers.submit({preventDefault(){}});
+ assert.equal(h.saved[0].id,1);
+ assert.equal(h.saved[0].body.timeout_seconds,600);assert.equal(h.saved[0].body.max_concurrency,2);
+ assert.equal(drawer.hidden,true);assert.equal(mask.hidden,true);assert.equal(edit.focused,true);
+ findTest(h.host,'model-edit-1').click();
+ findTest(h.host,'model-field-name').value='改名';
+ await findTest(h.host,'model-form').handlers.submit({preventDefault(){}});
+ assert.equal(Object.hasOwn(h.saved[1].body,'timeout_seconds'),false);
+ assert.equal(Object.hasOwn(h.saved[1].body,'max_concurrency'),false);
 });
 function harness(role,overrides){
  const nodes={history:new Element('main'),settings:new Element('main')};
@@ -319,22 +357,24 @@ test('save passes validated payload, reset and model test remain separate operat
  nodes.find(n=>n.tagName==='button'&&n.attrs['aria-label']==='恢复默认').click();
  await nodes.find(n=>n.attrs['aria-label']==='系统设置').handlers.submit({preventDefault(){}});assert.deepEqual(saved[0].reset,['timeout_seconds']);h.management.hide();
 });
-test('选用外网分类模型时先提示首页去向，取消后保留设置',async()=>{
+test('开启智能分类且分类模型为外网时先提示首页去向；运行参数不再显示分类模型 ID',async()=>{
  const saved=[],questions=[];
- const items=[{key:'classify_model_id',group:'classify',value:-1,type:'integer',min:-1,max:99,editable:true},
-  {key:'classify_enabled',group:'classify',value:true,type:'boolean',editable:true}];
+ const items=[{key:'classify_model_id',group:'classify',value:1,type:'integer',min:-1,max:99,editable:true},
+  {key:'classify_enabled',group:'classify',value:false,type:'boolean',editable:true}];
  const h=harness('admin',{getSettings:async()=>({settings:{items}}),
   listModels:async()=>({items:[{id:0,name:'行内模型',active:true,external:false},{id:1,name:'测试外网模型',external:true}]}),
   updateSettings:async payload=>saved.push(payload)});
+ h.core.validateSettings=()=>({values:{classify_enabled:true},reset:[]});
  h.management.showSettings();await settle();findTest(h.nodes.settings,'admin-tab-settings').click();await settle();
+ assert.equal(findTest(h.nodes.settings,'setting-classify_model_id'),undefined);
  const form=flat(h.nodes.settings).find(n=>n.attrs['aria-label']==='系统设置');
- findTest(h.nodes.settings,'setting-classify_model_id').value='1';
+ findTest(h.nodes.settings,'setting-classify_enabled').checked=true;
  window.confirm=message=>{questions.push(message);return false;};
  await form.handlers.submit({preventDefault(){}});
- assert.equal(saved.length,0);assert.match(questions[0],/首页图片将发往外网/);
+ assert.equal(saved.length,0);assert.match(questions[0],/首页图片将发往外网.*测试外网模型/);
  window.confirm=()=>true;
  await form.handlers.submit({preventDefault(){}});
- assert.deepEqual(saved[0],{values:{classify_model_id:1},reset:[]});
+ assert.deepEqual(saved[0],{values:{classify_enabled:true},reset:[]});
  h.management.hide();
 });
 test('user temporary password disappears on close and on hide',async()=>{
@@ -415,18 +455,52 @@ test('运行参数行内标记、开关与底部保存栏',async()=>{
  assert.equal(findTest(h.nodes.settings,'settings-dirty-summary').textContent,'没有未保存的修改');
  h.management.hide();
 });
-test('模型配置：当前模型在突出卡片，其余在清单，带坐标定位标签',async()=>{
- const active={...profile,id:2,name:'当前模型',active:true,prompt:'<|grounding|>OCR'};
- const h=modelHarness(profile,{listModels:async()=>({items:[active,profile],active_id:2})});await h.models.load();
- const current=flat(h.host).find(n=>n.attrs['aria-label']==='当前使用'),others=flat(h.host).find(n=>n.attrs['aria-label']==='其他模型');
- assert.ok(findTest(current,'model-card-2'));assert.equal(findTest(current,'model-card-1'),undefined);
- assert.ok(findTest(others,'model-card-1'));assert.equal(findTest(current,'model-activate-2'),undefined);
- assert.match(current.textContent,/当前使用.*带坐标定位/);assert.match(current.textContent,/密钥 已配置/);
- assert.equal(findTest(others,'model-delete-1').attrs['aria-label'],'删除');
- assert.equal(findTest(others,'model-edit-1').title,'编辑');
- const hint=flat(h.host).find(n=>n.className==='model-mock-hint');assert.equal(hint.hidden,false);assert.equal(hint.attrs.role,'status');
+test('模型配置：分类用下拉改动即保存，标出用于分类的模型，外网先确认，环境变量锁定时只读',async()=>{
+ const active={...profile,id:0,name:'识别模型',active:true,external:false};
+ const vision={...profile,id:3,name:'通用视觉',model:'qwen-vl',external:true};
+ let listing={items:[{...active,classify:true},{...vision,classify:false}],active_id:0,classify_model_id:-1,
+  classify_locked:false};
+ const updates=[],questions=[];
+ const h=modelHarness(profile,{listModels:async()=>listing,updateSettings:async p=>{updates.push(p);
+  listing={...listing,classify_model_id:3,items:[{...active,classify:false},{...vision,classify:true}]};}});
+ await h.models.load();
+ let select=findTest(h.host,'classify-model');
+ assert.equal(select.value,'-1');assert.match(select.children[0].textContent,/跟随识别模型（当前：识别模型）/);
+ assert.match(findTest(h.host,'model-card-0').textContent,/分类/);
+ window.confirm=m=>{questions.push(m);return false;};
+ select.value='3';await select.handlers.change();
+ assert.equal(updates.length,0);assert.match(questions[0],/首页图片将发往外网.*通用视觉/);assert.equal(select.value,'-1');
+ window.confirm=()=>true;
+ select.value='3';await select.handlers.change();await settle();
+ assert.deepEqual(updates[0],{values:{classify_model_id:3},reset:[]});
+ assert.equal(findTest(h.host,'classify-model').value,'3');
+ assert.match(findTest(h.host,'model-card-3').textContent,/分类/);
+ assert.doesNotMatch(findTest(h.host,'model-card-0').textContent,/分类/);
+ listing={...listing,classify_locked:true};await h.models.load();
+ assert.equal(findTest(h.host,'classify-model').disabled,true);
+ assert.match(h.host.textContent,/已由环境变量设定/);
 });
-
+test('模型配置：上方识别用、分类用两张卡片，下方模型库表格标用途、类别与参数',async()=>{
+ const active={...profile,id:2,name:'当前模型',active:true,classify:true,prompt:'<|grounding|>OCR',
+  timeout_seconds:60,max_concurrency:8};
+ const h=modelHarness(profile,{listModels:async()=>({items:[active,profile],active_id:2,classify_model_id:-1}),
+  getSettings:async()=>({settings:{mode:'mock',items:[{key:'timeout_seconds',value:180},{key:'max_concurrency',value:4}]}}),
+  listAdminCategories:async()=>({items:[{id:1,name:'对公开户',model_id:1,enabled:true},
+   {id:2,name:'停用类',model_id:1,enabled:false}]})});
+ await h.models.load();
+ const cards=flat(h.host).filter(n=>/model-purpose-card/.test(n.className||''));
+ assert.equal(cards.length,2);
+ assert.match(cards[0].textContent,/识别用.*内网超时 60 秒并发 4/);
+ assert.match(cards[1].textContent,/分类用.*PaddleOCR-VL 不能用于分类/);
+ assert.equal(findTest(h.host,'recognize-model').value,'2');
+ assert.match(findTest(h.host,'model-card-2').textContent,/识别分类带坐标定位/);
+ assert.match(findTest(h.host,'model-card-2').textContent,/超时 60 秒 · 并发 4/);
+ assert.match(findTest(h.host,'model-card-1').textContent,/沿用全局参数.*类别：对公开户/);
+ assert.doesNotMatch(findTest(h.host,'model-card-1').textContent,/停用类/);
+ assert.equal(flat(h.host).find(n=>n.className==='model-count').textContent,'共 2 个');
+ const hint=flat(h.host).find(n=>n.className==='model-mock-hint');assert.equal(hint.hidden,false);
+ assert.equal(hint.attrs.role,'status');
+});
 test('历史摘要按核对筛选显示共 N 份与待核对 M 份，额外请求失败只显示总数',async()=>{
  const reviewOf=q=>q.review_status||'all';
  const h=harness('admin',{listDocuments:async q=>{h.calls.push(q);

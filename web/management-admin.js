@@ -379,7 +379,7 @@
     settingsForm.noValidate = true;
     settingsForm.setAttribute('aria-label', '系统设置');
     panes.settings.appendChild(settingsForm);
-    var settingItems = [], controls = {}, errors = {}, rows = {}, resetKeys = [], settingsSerial = 0,
+    var classifyModelId = -1, settingItems = [], controls = {}, errors = {}, rows = {}, resetKeys = [], settingsSerial = 0,
       savingSettings = false, saveButton = null, discardButton = null, saveSummary = null;
     var SETTING_GROUPS = [['model', '识别调用', '影响每次调用模型的方式'], ['image', '页图与文件', '上传时的转换与大小限制'],
       ['classify', '智能识别', ''], ['quota', '用量限额', '按账号每日计算'], ['account', '账号与安全', '']];
@@ -459,7 +459,10 @@
       if(serial !== settingsSerial || !active || selected !== 'settings')
         return;
       settingItems = ((response.settings || response).items || []).filter(function(item) {
-        return !['api_url', 'api_key', 'model', 'prompt', 'max_tokens'].includes(item.key);
+        if(item.key === 'classify_model_id')
+          classifyModelId = item.value;
+        // 分类模型改在「模型配置」页单独指定（契约修订 21）。
+        return !['api_url', 'api_key', 'model', 'prompt', 'max_tokens', 'classify_model_id'].includes(item.key);
       });
       renderSettings();
     }
@@ -659,12 +662,9 @@
         if(saveButton)
           saveButton.disabled = true;
         savingSettings = true;
-        var classifyKeys = ['classify_model_id', 'classify_enabled'];
-        var routingChanged = classifyKeys.some(function(key) {
-          return key in payload.values || payload.reset.includes(key);
-        });
-        if(routingChanged && controls.classify_enabled.checked) {
-          var modelId = Number(controls.classify_model_id.value);
+        var routingChanged = 'classify_enabled' in payload.values || payload.reset.includes('classify_enabled');
+        if(routingChanged && controls.classify_enabled && controls.classify_enabled.checked) {
+          var modelId = Number(classifyModelId);
           var profiles = (await api.listModels()).items;
           var activeModel = profiles.find(function(profile) { return profile.active; });
           var selectedModel = profiles.find(function(profile) {
@@ -719,14 +719,15 @@
       if(!active || selected !== "stats")
         return;
       var stats = response.stats || response, disk = stats.disk || {}, model = stats
-        .model || {};
+        .model || {}, pdf = stats.pdf;
       statsGrid.textContent = "";
       [["今日材料", stats.documents_today], ["今日页数", stats.pages_today], ["排队中", stats
         .queue_depth], ["正在识别", stats.recognizing], ["今日失败", stats
           .failed_today], ["磁盘可用",
         bytes(disk
           .free_bytes)], ["原件占用", bytes(disk.images_bytes)], ["数据库", bytes(disk
-            .db_bytes)], ["模型状态",
+            .db_bytes)], ["服务器拆分 PDF", !pdf ? "—" : pdf.available ? "可用" + (pdf.queued ?
+              "（拆分中 " + pdf.queued + " 份）" : "") : "不可用（缺少组件）"], ["模型状态",
         model.mode === "mock" ? "模拟模式" : model.upstream_configured ? (model
           .last_error ? "连接异常" :
           "已配置") : "未配置"], ["当前模型名称", model.name || "—"],

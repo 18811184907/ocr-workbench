@@ -18,6 +18,7 @@
 
     "max_region_concurrency": "局部识别并发数",
     "pdf_long_edge": "PDF页图长边",
+    "pdf_split_concurrency": "PDF 同时拆分数",
     "image_long_edge": "图片长边",
 
     "max_image_bytes": "单页图片上限",
@@ -64,6 +65,8 @@
     batch_close: "结束作业",
     document_create: "建立材料",
     page_upload: "上传原件",
+    pdf_upload: "上传 PDF（服务器拆页）",
+    pdf_split_failed: "PDF 拆页失败",
     page_reorder: "调整页序",
     recognize_done: "识别完成",
     recognize_failed: "识别失败",

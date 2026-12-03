@@ -13,7 +13,7 @@ class ApiClientTests(unittest.TestCase):
         self.db = database(self, folder.name)
 
     def test_tables_and_default_person(self):
-        self.assertEqual(self.db.one('SELECT version FROM schema_version')['version'], 7)
+        self.assertEqual(self.db.one('SELECT version FROM schema_version')['version'], 9)
         self.db.execute("INSERT INTO users(username,display_name,role,password_hash,created_at) "
                         "VALUES('alice','Alice','operator','!','today')")
         self.assertEqual(self.db.one('SELECT kind FROM users')['kind'], 'person')

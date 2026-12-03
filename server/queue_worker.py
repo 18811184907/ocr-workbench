@@ -51,6 +51,40 @@ class DynamicSlots:
             self.condition.notify_all()
 
 
+class ModelSlots:
+    """Per-model in-flight counts (契约修订 22); the limit comes from each call's config, so edits apply at once."""
+    def __init__(self):
+        self.condition = threading.Condition()
+        self.used = {}
+
+    def acquire(self, model_id, limit, timeout=0):
+        deadline = time.monotonic() + timeout
+        with self.condition:
+            while True:
+                if not limit or self.used.get(model_id, 0) < limit:
+                    self.used[model_id] = self.used.get(model_id, 0) + 1
+                    return True
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self.condition.wait(min(.05, remaining))
+
+    def release(self, model_id):
+        with self.condition:
+            count = self.used.get(model_id, 0) - 1
+            if count < 0:
+                raise ValueError('model slot released without admission')
+            if count:
+                self.used[model_id] = count
+            else:
+                self.used.pop(model_id, None)
+            self.condition.notify_all()
+
+
+def model_key(config):
+    return getattr(config, 'active_model_id', None), getattr(config, 'model_concurrency', None)
+
+
 class QueueWorker:
     def __init__(self, db, storage, config):
         self.db, self.storage, self.config = db, storage, config
@@ -64,6 +98,11 @@ class QueueWorker:
         self.threads = []
         self.slots = DynamicSlots(config, 'max_concurrency')
         self.region_slots = DynamicSlots(config, 'max_region_concurrency')
+        # 某模型满额时，用它的页暂存在这里，不占全局名额，其他模型的页照常派发。
+        self.model_slots = ModelSlots()
+        self.model_waiting = {}
+        self.model_lock = threading.Lock()
+        self.next_model_check = 0.0
         self.region_users = set()
         self.recovering = set()
         self.lock_failures = {}
@@ -155,21 +194,33 @@ class QueueWorker:
 
     def _recognize(self, data, size, slots, admitted=False, config=None, raw=False):
         deadline = time.monotonic() + self.config.queue_wait_seconds
+        config = config or (self.config.snapshot() if hasattr(self.config, 'snapshot') else self.config)
+        model_id, model_limit = model_key(config)
+        # Wait for the model's own cap first so a full model never holds a global slot while waiting.
         while not admitted:
             if self.stopping.is_set():
+                raise ServiceError('BUSY', '服务正在关闭', 503, True)
+            if self.model_slots.acquire(model_id, model_limit, timeout=min(0.1, max(0, deadline - time.monotonic()))):
+                break
+            if time.monotonic() >= deadline:
+                raise ServiceError('BUSY', '识别服务繁忙，请稍后重试', 429, True)
+        while not admitted:
+            if self.stopping.is_set():
+                self._release_model(model_id)
                 raise ServiceError('BUSY', '服务正在关闭', 503, True)
             if slots.acquire(timeout=min(0.1, max(0, deadline - time.monotonic()))):
                 break
             if time.monotonic() >= deadline:
+                self._release_model(model_id)
                 raise ServiceError('BUSY', '识别服务繁忙，请稍后重试', 429, True)
         with self.activity:
             if self.stopping.is_set():
                 if not admitted:
                     slots.release()
+                    self._release_model(model_id)
                 raise ServiceError('BUSY', '服务正在关闭', 503, True)
             self.active += 1
         try:
-            config = config or (self.config.snapshot() if hasattr(self.config, 'snapshot') else self.config)
             text, finish, usage = recognize(data, size, config, config.mock)
             if not raw:
                 text, regions = render(text)
@@ -182,12 +233,16 @@ class QueueWorker:
         finally:
             if not admitted:
                 slots.release()
+                self._release_model(model_id)
             with self.activity:
                 self.active -= 1
                 self.activity.notify_all()
 
     def run(self):
         while not self.stopping.is_set():
+            if self.model_waiting and time.monotonic() >= self.next_model_check:
+                self.next_model_check = time.monotonic() + .5
+                self._requeue_model_waiting()
             try:
                 page_id = self.queue.get(timeout=0.1)
             except queue.Empty:
@@ -264,7 +319,33 @@ class QueueWorker:
                 finally:
                     self.slots.release()
 
+    def _release_model(self, model_id):
+        self.model_slots.release(model_id)
+        with self.model_lock:
+            waiting = self.model_waiting.get(model_id)
+            page_id = waiting.popleft() if waiting else None
+            if waiting is not None and not waiting:
+                del self.model_waiting[model_id]
+        if page_id is not None:
+            self.enqueue(page_id)
+
+    def _requeue_model_waiting(self):
+        """Periodic pass: a raised limit or a freed slot from classify/region calls admits parked pages."""
+        with self.model_lock:
+            pages = [page_id for waiting in self.model_waiting.values() for page_id in waiting]
+            self.model_waiting.clear()
+        for page_id in pages:
+            self.enqueue(page_id)
+
     def _process(self, page_id):
+        held = []
+        try:
+            return self._process_page(page_id, held)
+        finally:
+            for model_id in held:
+                self._release_model(model_id)
+
+    def _process_page(self, page_id, held):
         with self.db.transaction():
             reserved_client = self.reservations.pop(page_id, None)
             with self.activity:
@@ -285,6 +366,14 @@ class QueueWorker:
                 return
             # 按材料类别选模型和提示词；类别未配置或已停用时用当前启用模型。
             config = Categories(self.config).route(page['category'])
+            model_id, model_limit = model_key(config)
+            if not self.model_slots.acquire(model_id, model_limit):
+                with self.model_lock:
+                    self.model_waiting.setdefault(model_id, deque()).append(page_id)
+                if reserved_client is not None:
+                    self.reservations[page_id] = reserved_client
+                return
+            held.append(model_id)
             label = getattr(config, 'model_label', '模拟模式' if config.mock else '默认模型 · ' + config.model)
             self.db.execute('UPDATE pages SET model_label=? WHERE id=?', (label, page_id))
             self.db.execute("UPDATE pages SET status='recognizing',attempts=attempts+1,updated_at=? WHERE id=?",

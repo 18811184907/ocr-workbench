@@ -88,6 +88,50 @@ class ProfileUnitTest(unittest.TestCase):
         self.settings.update({'api_url': 'http://ocr/raw/'})
         self.assertEqual(self.settings.snapshot().endpoint, 'http://ocr/raw/')
 
+    def test_per_model_timeout_and_concurrency(self):
+        # 契约修订 22：两字段可空（沿用全局），超时覆盖全局值，并发交给识别队列按模型计数。
+        for field, low, high in (('timeout_seconds', 10, 1800), ('max_concurrency', 1, 16)):
+            for bad in (low - 1, high + 1, '5', 2.5, True):
+                with self.assertRaises(ServiceError):
+                    validate({field: bad})
+            for good in (low, high, None):
+                self.assertEqual(validate({field: good}), {field: good})
+        made = self.profiles.save(dict(name='慢模型', protocol='openai', base_url='http://slow/v1', model='slow',
+                                       timeout_seconds=600, max_concurrency=2))['model']
+        self.assertEqual((made['timeout_seconds'], made['max_concurrency']), (600, 2))
+        snap = self.settings.snapshot(profile=self.profiles.get(made['id']))
+        self.assertEqual((snap.timeout_seconds, snap.model_concurrency, snap.active_model_id), (600, 2, made['id']))
+        self.profiles.save(dict(timeout_seconds=None, max_concurrency=None), model_id=made['id'])
+        snap = self.settings.snapshot(profile=self.profiles.get(made['id']))
+        self.assertEqual((snap.timeout_seconds, snap.model_concurrency), (self.base.timeout_seconds, None))
+        # 默认模型存为隐藏的运行设置，不出现在运行参数列表里。
+        self.profiles.save(dict(timeout_seconds=90, max_concurrency=3), model_id=0)
+        builtin = self.profiles.get(0)
+        self.assertEqual((builtin['timeout_seconds'], builtin['max_concurrency']), (90, 3))
+        self.assertEqual(self.settings.snapshot().timeout_seconds, 90)
+        self.assertFalse([i for i in self.settings.items() if i['key'].startswith('builtin_')])
+        self.profiles.save(dict(timeout_seconds=None), model_id=0)
+        self.assertEqual(self.settings.snapshot().timeout_seconds, self.base.timeout_seconds)
+
+    def test_classify_model_marked_in_listing_and_protected_from_delete(self):
+        # 契约修订 21：分类模型单独指定；-1 跟随识别模型；被分类使用的模型不能删除。
+        made = self.profiles.save(dict(name='通用视觉', protocol='openai', base_url='http://vision/v1',
+                                       model='vision'))['model']
+        listing = self.profiles.listing()
+        self.assertEqual((listing['classify_model_id'], listing['classify_locked']), (-1, False))
+        self.assertEqual([i['id'] for i in listing['items'] if i['classify']], [0])
+        self.settings.update({'classify_model_id': made['id']})
+        listing = self.profiles.listing()
+        self.assertEqual([i['id'] for i in listing['items'] if i['classify']], [made['id']])
+        with self.assertRaises(ServiceError) as caught:
+            self.profiles.delete(made['id'])
+        self.assertEqual((caught.exception.code, caught.exception.status), ('MODEL_IN_USE', 409))
+        self.settings.update({'classify_model_id': -1})
+        self.assertEqual(self.profiles.delete(made['id']), dict(ok=True))
+        locked = load_config(environ={'OCR_CLASSIFY_MODEL_ID': '0'})
+        listing = ModelProfiles(RuntimeSettings(self.db, locked)).listing()
+        self.assertEqual((listing['classify_model_id'], listing['classify_locked']), (0, True))
+
     def test_validation_boundaries(self):
         valid = [('name', 'a' * 50), ('model', 'm' * 100), ('prompt', 'p' * 2000),
                  ('max_tokens', 16), ('max_tokens', 65536), ('temperature', None), ('temperature', 0),
@@ -215,7 +259,7 @@ class MigrationTest(unittest.TestCase):
             conn.close()
             db = database(self, folder)
             try:
-                self.assertEqual(db.one('SELECT version FROM schema_version')['version'], 7)
+                self.assertEqual(db.one('SELECT version FROM schema_version')['version'], 9)
                 self.assertEqual(db.one("SELECT value FROM settings WHERE `key`='model'")['value'], '"preserved"')
                 self.assertIn('model_label', [r['name'] for r in db.query('PRAGMA table_info(pages)')])
                 self.assertEqual(db.query('SELECT * FROM model_profiles'), [])
@@ -226,7 +270,7 @@ class MigrationTest(unittest.TestCase):
     def test_future_schema_rejected(self):
         with tempfile.TemporaryDirectory() as folder:
             db = database(self, folder)
-            db.execute('UPDATE schema_version SET version=8')
+            db.execute('UPDATE schema_version SET version=10')
             db.close()
             with self.assertRaises(ValueError):
                 database(self, folder)

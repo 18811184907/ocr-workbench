@@ -19,9 +19,10 @@ else:
 DEFAULT_PROMPT = ('逐字转写图片中的全部文字，保持原文的段落、顺序和用词，不要总结、不要改写、不要合并或省略重复内容，'
                   '不要把段落整理成表格；只有原图本身是表格时才输出 Markdown 表格。不要添加任何解释。')
 FIELDS = {'name', 'protocol', 'base_url', 'model', 'api_key', 'prompt', 'max_tokens',
-          'temperature', 'extra_headers', 'extra_body'}
+          'temperature', 'extra_headers', 'extra_body', 'timeout_seconds', 'max_concurrency'}
 BUILTIN = {'base_url': 'api_url', 'api_key': 'api_key', 'model': 'model',
-           'prompt': 'prompt', 'max_tokens': 'max_tokens'}
+           'prompt': 'prompt', 'max_tokens': 'max_tokens',
+           'timeout_seconds': 'builtin_timeout_seconds', 'max_concurrency': 'builtin_max_concurrency'}
 
 
 def invalid(field):
@@ -78,6 +79,10 @@ def validate(values, builtin=False):
             invalid(field)
         if field == 'max_tokens' and (type(value) is not int or not 16 <= value <= 65536):
             invalid(field)
+        if field in ('timeout_seconds', 'max_concurrency') and value is not None:
+            low, high = (10, 1800) if field == 'timeout_seconds' else (1, 16)
+            if type(value) is not int or not low <= value <= high:
+                invalid(field)
         if field == 'temperature' and value is not None:
             if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 2:
                 invalid(field)
@@ -126,7 +131,8 @@ class ModelProfiles:
 
     def public(self, row):
         result = {key: row[key] for key in ('id', 'name', 'protocol', 'base_url', 'model', 'prompt',
-                                            'max_tokens', 'temperature', 'extra_body', 'updated_at')}
+                                            'max_tokens', 'temperature', 'extra_body', 'timeout_seconds',
+                                            'max_concurrency', 'updated_at')}
         result.update(builtin=row['id'] == 0, endpoint=self.endpoint(row),
                       extra_header_names=list(row['extra_headers']), key_configured=bool(row['api_key']),
                       locked=[field for field, key in BUILTIN.items()
@@ -142,14 +148,32 @@ class ModelProfiles:
         row = row if row is not None else self.get(self.active_id())
         values.update({key: row[key] for key in ('protocol', 'api_key', 'model', 'prompt', 'max_tokens',
                                                 'temperature', 'extra_headers', 'extra_body')})
+        # 契约修订 22：模型自己的超时覆盖全局值；并发上限由识别队列按模型计数（空表示只受全局上限约束）。
+        if row.get('timeout_seconds') is not None:
+            values['timeout_seconds'] = row['timeout_seconds']
+        values['model_concurrency'] = row.get('max_concurrency')
         values.update(api_url=self.endpoint(row), endpoint=self.endpoint(row), active_model_id=row['id'],
                       model_name=row['name'], external=external(row['base_url']),
                       model_label='模拟模式' if values['mock'] else row['name'] + ' · ' + row['model'])
         return values
 
+    def classify_setting(self):
+        """(classify_model_id, locked): -1 follows the active recognition model."""
+        with self.db.lock:
+            value, source = self.settings._value('classify_model_id', self.settings._read())
+        return value, source == 'env'
+
     def listing(self):
-        return dict(ok=True, active_id=self.active_id(), items=[self.public(self.get(i)) for i in
-                    [0] + [r['id'] for r in self.db.query('SELECT id FROM model_profiles ORDER BY id')]])
+        # 契约修订 21：分类模型在模型配置页单独指定，列表标出实际用于分类的模型。
+        classify_id, locked = self.classify_setting()
+        active_id = self.active_id()
+        used = active_id if classify_id == -1 else classify_id
+        items = [self.public(self.get(i)) for i in
+                 [0] + [r['id'] for r in self.db.query('SELECT id FROM model_profiles ORDER BY id')]]
+        for item in items:
+            item['classify'] = item['id'] == used
+        return dict(ok=True, active_id=active_id, classify_model_id=classify_id, classify_locked=locked,
+                    items=items)
 
     def save(self, values, model_id=None, actor=None, ip=''):
         validate(values, model_id == 0)
@@ -164,14 +188,15 @@ class ModelProfiles:
             else:
                 row = self.get(model_id) if model_id is not None else dict(
                     api_key='', prompt=DEFAULT_PROMPT, max_tokens=4096, temperature=0,
-                    extra_headers={}, extra_body={})
+                    timeout_seconds=None, max_concurrency=None, extra_headers={}, extra_body={})
                 row.update(values)
                 for field in ('name', 'protocol', 'base_url', 'model'):
                     if field not in row:
                         invalid(field)
                 row['updated_at'] = now()
                 fields = ('name', 'protocol', 'base_url', 'api_key', 'model', 'prompt', 'max_tokens',
-                          'temperature', 'extra_headers_json', 'extra_body_json', 'updated_at')
+                          'temperature', 'extra_headers_json', 'extra_body_json', 'timeout_seconds',
+                          'max_concurrency', 'updated_at')
                 args = [json.dumps(row[k[:-5]], ensure_ascii=False) if k.endswith('_json') else row[k] for k in fields]
                 try:
                     if model_id is None:
@@ -202,6 +227,8 @@ class ModelProfiles:
             row = self.get(model_id)
             if self.active_id() == model_id:
                 raise ServiceError('MODEL_IN_USE', '不能删除当前使用的模型', 409)
+            if self.classify_setting()[0] == model_id:
+                raise ServiceError('MODEL_IN_USE', '该模型正用于智能分类，请先更换分类模型', 409)
             self.db.execute('DELETE FROM model_profiles WHERE id=?', (model_id,))
             # Categories routed to the deleted model fall back to the active model.
             self.db.execute('UPDATE categories SET model_id=NULL WHERE model_id=?', (model_id,))

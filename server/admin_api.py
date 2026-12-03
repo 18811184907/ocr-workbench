@@ -219,6 +219,7 @@ class AdminAPI:
                                   images_bytes=sum(p.stat().st_size for p in images.rglob('*') if p.is_file()),
                                   free_bytes=shutil.disk_usage(str(root)).free),
                         classification=self.classification_stats(),
+                        pdf=self.app.pdf.status() if hasattr(self.app, 'pdf') else None,
                         model=dict(mode='mock' if self.config.mock else 'live', model=active.model,
                                    active_id=active.active_model_id, name=active.model_name,
                                    protocol=active.protocol, external=active.external,

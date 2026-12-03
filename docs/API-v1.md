@@ -1,6 +1,6 @@
 # OCR 对外接口 v1
 
-行内系统可把一份材料的页图一次提交，保存响应中的任务号，再按任务号等待或查询识别结果。接口和网页共用模型、材料类别和识别队列。扫描件或 PDF 请先逐页转成图片。
+行内系统可把一份材料的页图一次提交，保存响应中的任务号，再按任务号等待或查询识别结果。接口和网页共用模型、材料类别和识别队列。PDF 可整份提交，由服务器拆页（服务器未装 PDF 组件时返回 PDF_NOT_SUPPORTED，需调用方先转成图片）。
 
 ## 连接与身份验证
 
@@ -33,6 +33,8 @@
 }
 ```
 
+PDF 整份提交与单页直传相同：请求体为 PDF 文件原始字节，`Content-Type: application/pdf`，参数放查询串。服务器检查文件大小、页数上限和当日页数额度后立即返回任务号，随后在后台逐页拆成图片，拆出一页识别一页。拆分期间 `job.status` 为 `splitting`，`pages` 中尚未拆出的页为 `waiting`。加密 PDF 返回 400 `PDF_ENCRYPTED`，损坏的 PDF 返回 400 `PDF_INVALID`。拆分中途失败时，已拆出的页照常识别，其余页为 `failed`，错误码为 `PDF_SPLIT_FAILED` 或 `PDF_SPLIT_TIMEOUT`，任务最终为 `partial` 或 `failed`。JSON 多页提交不接受 `application/pdf`。
+
 `external_id` 最多 100 字。建议在首次提交前生成并保存。网络超时后用同一流水号重试，服务返回原任务，页数只计一次。流水号在本调用方内唯一。软删除后仍保留流水号，用原流水号查询或重提将返回 404。省略类别时按“图片”处理。也可填写启用的类别名或“智能识别”。智能分类达到阈值时按类别选模型；低于阈值或分类失败时使用通用模型，类别为“未分类”，候选保存在结果中。
 
 ## 等待与读取
@@ -54,6 +56,7 @@
 
 | job.status | 调用方处理 |
 | --- | --- |
+| splitting | 服务器正在把 PDF 拆成页图，已拆出的页已开始识别 |
 | queued | 已接收，等待识别资源 |
 | classifying | 正在判断材料类别 |
 | running | 页识别已开始，继续等待 |
@@ -77,6 +80,8 @@
 | HTTP | error.code | 处理 |
 | --- | --- | --- |
 | 400 | BAD_REQUEST | 检查参数、类别、Base64、图片类型与文件头 |
+| 400 | PDF_ENCRYPTED / PDF_INVALID | 解除 PDF 密码，或确认文件完整 |
+| 400 | PDF_NOT_SUPPORTED | 服务器未装 PDF 组件，改为逐页提交图片 |
 | 401 | API_KEY_INVALID | 核对 Bearer 头，并向管理员确认密钥、启用状态和到期时间 |
 | 403 | IP_NOT_ALLOWED | 核对服务看到的来源地址及允许网段 |
 | 404 | NOT_FOUND | 核对任务号、业务流水号及所属调用方 |
@@ -94,6 +99,8 @@
 curl -H "Authorization: Bearer $OCR_KEY" "$OCR_BASE/api/v1/categories"
 curl -H "Authorization: Bearer $OCR_KEY" -H "Content-Type: image/png" \
   --data-binary @a.png "$OCR_BASE/api/v1/jobs?name=a.png&external_id=CRM-001"
+curl -H "Authorization: Bearer $OCR_KEY" -H "Content-Type: application/pdf" \
+  --data-binary @contract.pdf "$OCR_BASE/api/v1/jobs?name=contract.pdf&external_id=CRM-002"
 curl -H "Authorization: Bearer $OCR_KEY" -H "Content-Type: application/json" \
   --data-binary @material.json "$OCR_BASE/api/v1/jobs"
 curl -H "Authorization: Bearer $OCR_KEY" "$OCR_BASE/api/v1/jobs/1024?wait=30"

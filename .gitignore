@@ -31,3 +31,6 @@ qa/locate/out/
 # 智能分类评测样本（可能含真实材料）与报告，只留本地
 qa/classify/samples/
 qa/classify/out/
+
+# 服务器拆分 PDF 的第三方组件，由打包脚本从 ../runtime-wheels 解压，不入库
+/lib/

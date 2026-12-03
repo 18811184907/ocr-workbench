@@ -148,6 +148,41 @@
       return failed.length;
     }
 
+    // 契约修订 20：服务器装有 PDF 拆分组件时，整份上传，由服务器边拆边识别。
+    function serverPdf() {
+      const settings = options.settings();
+      return !!(settings.capabilities && settings.capabilities.server_pdf);
+    }
+
+    async function sendPdf(doc, file) {
+      const state = {
+        done: 0,
+        total: 1,
+        failed: 0,
+        percent: 0
+      };
+      work.uploadProgress(doc, state);
+      try {
+        await api.uploadPdf(doc.id, file, (loaded, total) => {
+          state.percent = Math.min(99, Math.floor(loaded * 100 / total));
+          work.uploadProgress(doc, state);
+        });
+      }
+      catch(error) {
+        pending.set(doc.id, {
+          doc: doc,
+          file: file
+        });
+        state.failed = 1;
+        work.uploadProgress(doc, state);
+        throw error;
+      }
+      pending.delete(doc.id);
+      await work.uploadDone(doc.id);
+      await work.open(doc.id);
+      return doc;
+    }
+
     async function importFiles(files) {
       if(busy) {
         ui.toast('正在上传材料，请等待本次上传完成');
@@ -188,6 +223,24 @@
               return uploadPages(doc, total, produce);
             };
             let failures;
+            if(check.type === 'pdf' && serverPdf()) {
+              const body = {
+                name: file.name,
+                category: chosen || 'PDF 文档',
+                server_split: true
+              };
+              if(chosen === '智能识别') {
+                body.file_category = 'PDF 文档';
+                if(note) body.note = note;
+              }
+              const doc = (await api.createDocument(body)).document;
+              if(selected.length > 1)
+                saveBatch(doc.id, batch);
+              await sendPdf(doc, file);
+              ui.toast(file.name + '：已上传，服务器正在拆页，可以关闭网页');
+              count++;
+              continue;
+            }
             if(check.type === 'pdf')
               failures = await OCRMedia.stream(file, limits, consume);
             else {
@@ -229,6 +282,10 @@
         return;
       busy = true;
       try {
+        if(entry.file) {
+          await sendPdf(entry.doc, entry.file);
+          return;
+        }
         await uploadPages(entry.doc, entry.blobs.length, async (emit) => {
           for(const item of entry.blobs)
             await emit(item.blob, item.n - 1);

@@ -76,8 +76,10 @@
 
   function validateModel(raw, existing) {
     const values = {}, builtin = existing && existing.id === 0;
-    const allowed = builtin ? ['base_url', 'api_key', 'model', 'prompt', 'max_tokens'] :
-      ['name', 'protocol', 'base_url', 'api_key', 'model', 'prompt', 'max_tokens', 'temperature', 'extra_headers', 'extra_body'];
+    // 契约修订 22：超时、并发按模型设置，留空（null）沿用运行参数的全局值。
+    const allowed = builtin ? ['base_url', 'api_key', 'model', 'prompt', 'max_tokens', 'timeout_seconds', 'max_concurrency'] :
+      ['name', 'protocol', 'base_url', 'api_key', 'model', 'prompt', 'max_tokens', 'temperature',
+        'timeout_seconds', 'max_concurrency', 'extra_headers', 'extra_body'];
     function fail(field, message) {
       throw Object.assign(new Error(message), {field});
     }
@@ -116,6 +118,13 @@
           new TextEncoder().encode(JSON.stringify(value)).length > 8192)
           fail(field, '附加请求体不能含 messages，且不得超过 8 KB');
       }
+      else if(field === 'timeout_seconds' || field === 'max_concurrency') {
+        const range = field === 'timeout_seconds' ? [10, 1800] : [1, 16];
+        value = value === null || String(value).trim() === '' ? null : Number(value);
+        if(value !== null && (!Number.isInteger(value) || value < range[0] || value > range[1]))
+          fail(field, (field === 'timeout_seconds' ? '超时' : '并发上限') + '应为 ' + range[0] + ' 至 ' +
+            range[1] + ' 的整数，或留空沿用全局');
+      }
       else if(field === 'max_tokens' || field === 'temperature') {
         value = field === 'temperature' && (value === null || String(value).trim() === '') ? null : Number(value);
         if(field === 'max_tokens' ? !Number.isInteger(value) || value < 16 || value > 65536 :
@@ -142,7 +151,7 @@
           }
         }
       }
-      if(existing && value === existing[field])
+      if(existing && (value === existing[field] || value === null && existing[field] == null))
         return;
       const locked = existing && existing.locked || [];
       if(locked.includes(field) || (field === 'base_url' && locked.includes('api_url')))

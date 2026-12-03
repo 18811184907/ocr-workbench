@@ -61,12 +61,18 @@ def parse(raw, names):
             raise ValueError('类别重复或缺少理由')
         seen.add(name)
         items.append(dict(category=name, p=p, reason=reason.strip()[:500]))
-    if not items or math.fsum(c['p'] for c in items) > 1 + 1e-12:
-        raise ValueError('候选为空或概率总和超过 1')
+    if not items:
+        raise NoCandidates('候选为空')
+    if math.fsum(c['p'] for c in items) > 1 + 1e-12:
+        raise ValueError('概率总和超过 1')
     question = value.get('question', '')
     if not isinstance(question, str):
         raise ValueError('问题格式无效')
     return sorted(items, key=lambda c: -c['p'])[:3], question.strip()[:500]
+
+
+class NoCandidates(ValueError):
+    """模型返回的候选里没有任何启用类别。"""
 
 
 def mock_reply(name, names):
@@ -172,6 +178,9 @@ class Classifier:
                 if items[0]['p'] < cfg.classify_threshold / 100 and not question:
                     raise ValueError('低于阈值时须填写提问')
                 return items, question
+            except NoCandidates:
+                # 模型认定无匹配类别：直接归未分类，不再重试。
+                return [], QUESTION
             except ValueError as exc:
                 if attempt:
                     return [], QUESTION

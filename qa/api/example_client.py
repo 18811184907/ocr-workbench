@@ -24,10 +24,11 @@ def main():
     parser.add_argument('--external-id', help='重试提交时使用相同的业务流水号')
     parser.add_argument('--wait', type=int, choices=range(31), default=30, metavar='0..30')
     args = parser.parse_args()
-    types = {'.jpeg': 'image/jpeg', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.png': 'image/png'}
+    types = {'.jpeg': 'image/jpeg', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.png': 'image/png',
+             '.pdf': 'application/pdf'}
     mime = types.get(args.image.suffix.lower())
     if not mime:
-        parser.error('图片扩展名须为 jpg、jpeg、png 或 webp')
+        parser.error('文件扩展名须为 jpg、jpeg、png、webp 或 pdf')
     base = args.base.rstrip('/') + '/api/v1/jobs'
     opener = build_opener(NoRedirect())
 
@@ -46,7 +47,7 @@ def main():
     try:
         job = call(base + '?' + urlencode(query), args.image.read_bytes())
         print('任务号 {}'.format(job['id']), file=sys.stderr)
-        while job['status'] in ('queued', 'classifying', 'running'):
+        while job['status'] in ('splitting', 'queued', 'classifying', 'running'):
             if args.wait == 0:
                 time.sleep(1)
             job = call('{}/{}?wait={}'.format(base, job['id'], args.wait))

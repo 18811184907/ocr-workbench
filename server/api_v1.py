@@ -18,6 +18,8 @@ TERMINAL = {'done', 'partial', 'failed', 'cancelled'}
 
 
 def status_of(doc, pages):
+    if doc.get('split_status') in ('uploading', 'queued', 'splitting'):
+        return 'splitting'  # 契约修订 20：服务器仍在拆分 PDF
     states = {page['status'] for page in pages}
     if 'recognizing' in states:
         return 'running'
@@ -122,6 +124,8 @@ class Jobs:
                     fail(message='图片 Base64 无效')
             else:
                 kind, image = mime, raw
+            if kind == 'application/pdf':
+                fail(message='PDF 请以原始字节提交：请求体为 PDF 文件，Content-Type: application/pdf')
             if kind not in ('image/png', 'image/jpeg', 'image/webp'):
                 fail(message='图片类型无效')
             total += len(image)
@@ -137,8 +141,50 @@ class Jobs:
                 raise
             staged.append((item, kind, len(image)))
 
+    def category(self, fields, default):
+        category = fields.get('category', default)
+        if 'category' in fields and category != '智能识别':
+            if not isinstance(category, str) or not self.db.one(
+                    'SELECT id FROM categories WHERE name=? AND enabled=1', (category,)):
+                fail(message='请选择启用的类别')
+        return category
+
+    def submit_pdf(self, fields, upload, client, ip):
+        # 契约修订 20：整份 PDF 由服务器拆页，拆出一页识别一页。
+        from .api_clients import charge_pages
+        pdf, docs = self.app.pdf, self.app.documents
+        if not pdf.available():
+            fail('PDF_NOT_SUPPORTED', '服务器未安装 PDF 拆分组件')
+        reference = external_id(fields['external_id']) if 'external_id' in fields else None
+        with self.db.lock:
+            found = self.existing(client, reference)
+        if found:
+            return found
+        config = self.app.config.snapshot()
+        with operation_guard(config.data_dir) as acquired:
+            if not acquired:
+                raise ServiceError('BUSY', '系统维护中，请稍后重试', 429, True)
+            count = pdf.check_upload(upload, config)
+            with self.db.transaction():
+                if self.db.backend == 'mysql':
+                    self.db.one('SELECT id FROM api_clients WHERE id=? FOR UPDATE', (client['id'],))
+                existing = self.existing(client, reference)
+                if existing:
+                    return existing
+                category = self.category(fields, 'PDF 文档')
+                user = self.db.one('SELECT id,username,role,kind FROM users WHERE id=?', (client['user_id'],))
+                doc = docs.create(dict(name=fields.get('name'), category=category, file_category='PDF 文档',
+                                       server_split=True), user, ip, config, client['id'], reference)
+                pdf.attach(doc, upload, count, user, ip, config,
+                           charge=lambda pages: charge_pages(self.db, client, pages))
+                job = self.project(self.find(client, doc['id']))
+        pdf.wake.set()
+        return job
+
     def submit(self, fields, raw, mime, client, ip):
         from .api_clients import charge_pages
+        if mime == 'application/pdf':
+            return self.submit_pdf(fields, raw, client, ip)
         reference = external_id(fields['external_id']) if 'external_id' in fields else None
         with self.db.lock:
             found = self.existing(client, reference)
@@ -158,11 +204,7 @@ class Jobs:
                     existing = self.existing(client, reference)
                     if existing:
                         return existing
-                    category = fields.get('category', '图片')
-                    if 'category' in fields and category != '智能识别':
-                        if not isinstance(category, str) or not self.db.one(
-                                'SELECT id FROM categories WHERE name=? AND enabled=1', (category,)):
-                            fail(message='请选择启用的类别')
+                    category = self.category(fields, '图片')
                     charge_pages(self.db, client, len(staged))
                     user = self.db.one('SELECT id,username,role,kind FROM users WHERE id=?', (client['user_id'],))
                     doc = docs.create(dict(name=fields.get('name'), category=category, file_category='图片',

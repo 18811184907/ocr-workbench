@@ -1505,9 +1505,9 @@
 /* ==== 设置页（T25）：左侧导航、内容区标题、运行参数卡片、模型配置。规则只作用于 #settings。 ==== */
 #settings:not([hidden]) {
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
+  grid-template-columns: 172px minmax(0, 1fr);
   grid-template-rows: auto 1fr;
-  column-gap: 24px;
+  column-gap: 20px;
   align-items: start;
   padding: 28px 32px 48px;
 }
@@ -1998,73 +1998,197 @@
   margin: 0;
 }
 
-#settings .model-list {
+/* 契约修订 22：上方按用途选模型，下方模型库表格，编辑在右侧抽屉。 */
+#settings .model-purpose {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+#settings .model-purpose-card {
+  /* 两张卡等高；说明文字撑满剩余高度，下拉框始终落在同一水平线上。 */
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  margin: 0;
-}
-
-#settings .model-card {
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-
-#settings .model-current-card {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 20px;
-  padding: 20px;
-  border: 1px solid #c9ccfa;
+  padding: 18px 20px;
+  border: 1px solid #e8eaf2;
   border-radius: 12px;
   background: #fff;
-  box-shadow: 0 0 0 3px #eef0ff;
 }
 
-#settings .model-current-icon {
+#settings .model-purpose-title {
   display: flex;
   align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 48px;
-  height: 48px;
-  border-radius: 12px;
-  background: #eef0ff;
-  color: #3e46d6;
-  font-size: 24px;
-}
-
-#settings .model-card-body {
-  flex: 1 1 320px;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-#settings .model-card-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
   gap: 8px;
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 600;
 }
 
-#settings .model-card .model-name {
+#settings .model-purpose-recognize .model-dot {
+  color: #535cf5;
+}
+
+#settings .model-purpose-classify .model-dot {
+  color: #16a34a;
+}
+
+#settings .model-purpose-hint {
+  margin: 0 0 12px;
+  font-size: 12px;
+  line-height: 18px;
+  color: #8a8fa5;
+}
+
+#settings .model-purpose-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin-top: 12px;
+  font-size: 12px;
+  color: #5b6078;
+}
+
+#settings .model-purpose-title+.model-purpose-hint {
+  flex: 1 0 auto;
+  min-height: 36px;
+}
+
+#settings .model-purpose-meta+.model-purpose-hint {
+  margin: 8px 0 0;
+}
+
+#settings .model-select {
+  width: 100%;
+  height: 40px;
+  padding: 0 34px 0 12px;
+  border: 1px solid #dcdfea;
+  border-radius: 8px;
+  background-color: #fff;
+  background-image: linear-gradient(45deg, transparent 50%, #8a8fa5 50%),
+    linear-gradient(135deg, #8a8fa5 50%, transparent 50%);
+  background-position: calc(100% - 18px) 50%, calc(100% - 13px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  color: #242943;
+  font: inherit;
+  appearance: none;
+}
+
+#settings .model-select:focus {
+  border-color: #535cf5;
+  outline: 2px solid #eef0ff;
+}
+
+#settings .model-select:disabled {
+  background-color: #f7f8fc;
+  color: #8a8fa5;
+}
+
+#settings .model-library {
+  overflow: hidden;
+  border: 1px solid #e8eaf2;
+  border-radius: 12px;
+  background: #fff;
+}
+
+#settings .model-library-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid #e8eaf2;
+}
+
+#settings .model-library-head h3 {
   margin: 0;
-  overflow-wrap: anywhere;
-}
-
-#settings .model-current-card .model-name {
   font-size: 15px;
   font-weight: 600;
 }
 
-#settings .model-row .model-name {
+#settings .model-count {
+  margin-left: 6px;
+  font-size: 13px;
+  font-weight: 400;
+  color: #8a8fa5;
+}
+
+#settings .model-list {
+  display: block;
+  margin: 0;
+}
+
+#settings .model-row {
+  display: grid;
+  /* 操作列定宽（三个按钮），各行与表头列线对齐。 */
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1fr) 192px;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 20px;
+  border: 0;
+  border-top: 1px solid #e8eaf2;
+  border-radius: 0;
+  background: #fff;
+}
+
+#settings .model-row-head {
+  padding-top: 10px;
+  padding-bottom: 10px;
+  border-top: 0;
+  font-size: 12px;
+  color: #8a8fa5;
+}
+
+#settings .model-row-active {
+  background: #fafbff;
+}
+
+#settings .model-cell {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+#settings .model-cell-name {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+#settings .model-name {
   font-size: 14px;
   font-weight: 600;
+}
+
+#settings .model-sub {
+  font-size: 12px;
+  color: #8a8fa5;
+}
+
+#settings .model-cell-host,
+#settings .model-cell-uses {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+
+#settings .model-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#settings .btn-sm {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+#settings .model-delete:not(:disabled) {
+  color: #b42318;
 }
 
 #settings .model-tag {
@@ -2074,22 +2198,20 @@
   height: 20px;
   padding: 0 8px;
   border-radius: 10px;
-  font-size: 11px;
+  background: #f1f2f7;
+  color: #5b6078;
+  font-size: 12px;
   white-space: nowrap;
 }
 
 #settings .model-tag-active {
-  height: 22px;
-  padding: 0 9px;
-  background: #e8f6ef;
-  color: #1d7a4d;
-  font-size: 12px;
-  font-weight: 600;
+  background: #eef0ff;
+  color: #3e46d6;
 }
 
 #settings .model-dot {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: currentColor;
 }
@@ -2101,107 +2223,247 @@
 
 #settings .model-tag-external {
   background: #fff7ea;
-  color: #7a4a00;
+  color: #b45309;
 }
 
-#settings .model-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 20px;
-  min-width: 0;
-  font-size: 13px;
-  color: #575c73;
-  overflow-wrap: anywhere;
+#settings .model-tag-classify {
+  background: #e9f7ef;
+  color: #1d6b3f;
 }
 
-#settings .model-row .model-meta {
-  display: block;
-  font-size: 12px;
-  color: #6b7089;
+#settings .model-tag-category {
+  background: #f4f0ff;
+  color: #6d28d9;
 }
 
 #settings .model-card-result {
   margin: 4px 0 0;
+  font-size: 12px;
   color: #575c73;
+  white-space: pre-wrap;
 }
 
 #settings .model-card-result:empty {
   display: none;
 }
 
-#settings .model-card .model-actions {
+.model-drawer-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(36, 41, 67, .28);
+}
+
+.model-drawer-mask[hidden],
+.model-drawer[hidden] {
+  display: none !important;
+}
+
+#settings .model-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 41;
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-#settings .model-others {
-  overflow: hidden;
-  border: 1px solid #e8eaf2;
-  border-radius: 12px;
-  background: #fff;
-}
-
-#settings .model-others-head {
+  flex-direction: column;
+  width: 560px;
+  max-width: 100%;
   margin: 0;
-  padding: 14px 20px;
-  border-bottom: 1px solid #f0f1f5;
-  font-size: 14px;
-  font-weight: 700;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: #fff;
+  box-shadow: -8px 0 30px rgba(36, 41, 67, .12);
 }
 
-#settings .model-row {
+#settings .model-drawer-head {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 16px;
-  padding: 14px 20px;
-  border-top: 1px solid #f0f1f5;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 24px;
+  border-bottom: 1px solid #e8eaf2;
 }
 
-#settings .model-others-head+.model-row {
-  border-top: 0;
-}
-
-#settings .model-row .model-actions {
-  gap: 6px;
-}
-
-#settings .model-row .model-activate {
-  height: 32px;
-  padding: 0 12px;
-  border-color: #d9dcf0;
-  color: #3e46d6;
+#settings .model-drawer-head h2 {
+  margin: 0;
+  font-size: 16px;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
-#settings .model-icon-btn {
+#settings .model-drawer-close {
   width: 32px;
   height: 32px;
   padding: 0;
-  color: #575c73;
-  font-size: 16px;
+  border: 0;
+  color: #8a8fa5;
+  font-size: 18px;
 }
 
-#settings .model-current-card .model-icon-btn {
-  width: 36px;
-  height: 36px;
+#settings .model-drawer .model-form {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0;
+  max-width: none;
 }
 
-#settings .model-icon-btn.model-delete {
-  color: #b42318;
+#settings .model-drawer-body {
+  flex: 1;
+  overflow: auto;
+  padding: 4px 24px 24px;
 }
 
-#settings .model-editor {
-  padding: 20px 24px;
-  border: 1px solid #e8eaf2;
-  border-radius: 12px;
-  background: #fff;
+#settings .model-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 18px 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #5b6078;
 }
 
-#settings .model-form {
-  margin-top: 16px;
+#settings .model-group::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: #e8eaf2;
+}
+
+#settings .model-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 14px;
+}
+
+#settings .model-grid .v2Field,
+#settings .model-advanced .v2Field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  font-size: 12px;
+  color: #5b6078;
+}
+
+#settings .model-wide {
+  grid-column: 1 / -1;
+}
+
+#settings .model-key-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+#settings .model-key-row .v2Field {
+  flex: 1;
+}
+
+#settings .model-key-row .model-key-toggle {
+  height: 40px;
+  margin-bottom: 0;
+}
+
+#settings .model-help {
+  font-size: 12px;
+  color: #8a8fa5;
+}
+
+#settings .model-drawer textarea {
+  min-height: 84px;
+  resize: vertical;
+}
+
+#settings .model-advanced {
+  margin-top: 18px;
+}
+
+#settings .model-advanced summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: #5b6078;
+}
+
+#settings .model-advanced .v2Field {
+  margin-top: 10px;
+}
+
+#settings .model-drawer-foot {
+  padding: 12px 24px 16px;
+  border-top: 1px solid #e8eaf2;
+  background: #fcfcfe;
+}
+
+#settings .model-drawer-foot .model-endpoint,
+#settings .model-drawer-foot .model-warning,
+#settings .model-drawer-foot .setting-error {
+  margin: 0 0 6px;
+  font-size: 12px;
+}
+
+#settings .model-drawer-foot .model-warning:empty,
+#settings .model-drawer-foot .setting-error:empty,
+#settings .model-drawer-foot .model-result:empty {
+  display: none;
+}
+
+#settings .model-drawer-foot .model-result {
+  max-height: 96px;
+  overflow: auto;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f1f7f3;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+#settings .model-drawer-foot .model-actions .model-test-btn {
+  margin-right: auto;
+}
+
+@media (max-width: 760px) {
+  #settings .model-purpose {
+    grid-template-columns: 1fr;
+  }
+
+  #settings .model-purpose-card {
+    padding: 16px;
+  }
+
+  #settings .model-purpose-title+.model-purpose-hint {
+    min-height: 0;
+  }
+
+  #settings .model-row-head {
+    display: none;
+  }
+
+  #settings .model-row {
+    grid-template-columns: 1fr;
+    gap: 6px;
+    padding: 12px 16px;
+  }
+
+  #settings .model-row .model-actions {
+    justify-content: flex-start;
+  }
+
+  #settings .model-grid {
+    grid-template-columns: 1fr;
+  }
+
+  #settings .model-drawer-head,
+  #settings .model-drawer-body,
+  #settings .model-drawer-foot {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
 }
 
 @media (max-width: 760px) {
@@ -2275,18 +2537,6 @@
     height: 36px;
   }
 
-  #settings .model-current-card {
-    gap: 14px;
-    padding: 16px;
-  }
-
-  #settings .model-row {
-    padding: 12px 16px;
-  }
-
-  #settings .model-editor {
-    padding: 16px;
-  }
 }
 
 /* 材料类别：左表右表单，窄屏上下排列。 */

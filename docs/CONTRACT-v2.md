@@ -324,3 +324,28 @@ PageDetail      = {id,page_no,status,text,model_text,model_text_changed:bool,fin
 - **存储与归属**。schema_version 升至 7。新增 api_clients 和按调用方、自然日统计的 api_usage。documents 增加可空 api_client_id 与 external_id，两列组成唯一索引。users.kind 缺省为 person。每个调用方绑定一个 role=operator、kind=service 的内部账号，用于作业归属和审计。其作业每天首次提交时轮换；上一天的未完成页继续识别。服务账号使用调用方的日页额度。旧密钥宽限 24 小时。停用即时生效。
 - **识别结果**。材料和页图沿用网页的存储与入队逻辑。接口材料分类低于阈值或分类失败时转通用模型，保留候选并记 fallback。网页材料沿用修订 17 的确认流程。达到调用方并发上限时，待识别页保持 queued，让出识别位。按任务号查询支持最长 30 秒等待，同时等待上限为每调用方 10 个请求。
 - **历史与审计**。`GET /api/documents` 的列表项增加 api_client（系统名或 null）。管理员可用 api_client_id 过滤，省略表示全部，0 表示网页，正整数表示指定调用方。新增审计动作 api_client_create、api_client_update、api_key_rotate、api_job_create、api_job_cancel、api_job_delete。任务操作归属于内部账号。查询只累计用量。可归属的失败计入 failures，日志与审计详情省略凭据、图片及识别正文。
+
+### 2026-12-01 修订 20　服务器拆分 PDF
+
+- **能力开关**。程序目录 `lib/` 中有 `pypdfium2==4.30.1` 与 `Pillow==10.4.0` 且能导入时，`GET /api/auth/me` 的 `settings.capabilities.server_pdf` 为 true，否则为 false。为 false 时前端沿用 pdf.js 在浏览器拆页，接口不变。两个包只由 `server/pdf_render.py`、`server/pdf_split.py` 导入。
+- **网页上传**。`POST /api/documents` 接受 `server_split:true`（仅 PDF），此时 `page_count` 可省略，材料以 `split_status:"uploading"`、0 页创建；组件不可用返回 400 `PDF_NOT_SUPPORTED`。随后 `POST /api/documents/{id}/pdf` 以 PDF 原始字节为请求体（`Content-Type: application/pdf`，带 `X-OCR-Request` 头），服务端流式落盘后依次检查：大小超 `max_file_bytes` 返回 413 `TOO_LARGE`；前 1024 字节无 `%PDF-` 返回 400 `BAD_REQUEST`；可用空间低于 `min_free_disk_mb` 返回 507 `DISK_FULL`；在子进程中数页，加密返回 400 `PDF_ENCRYPTED`，损坏、无页面或 120 秒内数不完返回 400 `PDF_INVALID`；页数超 `max_pages` 返回 413 `TOO_LARGE`；超出当日页数额度返回 413 `QUOTA_EXCEEDED`。材料不属于当前用户返回 403；已上传过返回 409 `CONFLICT`。通过后在同一事务中写入页数、建 N 个 `waiting` 页、状态改为 `queued`，返回 `{ok:true,document:DocumentDetail}`，审计 `pdf_upload`，detail 为 `{pages,bytes}`；逐页不再写 `page_upload`。
+- **拆页**。后台按 `pdf_split_concurrency`（运行参数「图片」组，整数 1–4，默认 1）同时拆分，每份 PDF 一个子进程，主进程不持有位图。每页按长边 `pdf_long_edge`（默认 2000，与浏览器拆页一致）渲染为白底 RGB，存 JPEG：质量从 85 每次降 10 至 50，仍超过 `max_image_bytes` 则按 0.8 倍缩小重来，长边降到 200 像素仍不够则整份失败。每拆出一页即按普通上传页处理：已路由的材料立即入队识别，智能识别的材料第 1 页到达即开始分类。整份超时为 60 + 10 × 页数 秒。
+- **状态字段**。`documents` 增加 `split_status`（uploading、queued、splitting、done、failed、cancelled，非服务器拆分的材料为 null）、`split_done`（已拆出页数）、`pdf_path`、`split_error`；SQLite 与 MySQL 升级到 `schema_version=8`。摘要与详情返回 `split_status`、`split_done`、`split_error`。前端在拆分中显示「服务器拆页 x/N」并持续刷新。服务重启后从 `split_done + 1` 页继续。
+- **取消与失败**。取消或删除材料时结束子进程，状态记 `cancelled`。拆页失败时，尚无原件的 `waiting` 页标为 `failed`，错误码为 `PDF_SPLIT_FAILED`、`PDF_SPLIT_TIMEOUT`、`PDF_ENCRYPTED` 或 `PDF_INVALID`，已拆出的页照常识别；审计 `pdf_split_failed`。无论成败，拆分结束即删除 PDF 原文件与临时目录，原件只保留页图。
+- **对外接口**。`POST /api/v1/jobs` 以 `Content-Type: application/pdf` 提交 PDF 原始字节，`name`、`external_id`、`category` 放查询串，校验同上，按页数计入调用方日页额度（超出返回 429 `RATE_LIMITED`）。JSON 多页提交中的 `application/pdf` 返回 400。拆分期间 `job.status` 为 `splitting`。
+- **运行状态**。`GET /api/admin/stats` 增加 `pdf:{available,versions:{pypdfium2,Pillow},running,queued}`，运行状态页显示「服务器拆分 PDF」卡片。
+
+### 2026-12-02 修订 21　分类模型单独配置
+
+- 智能分类所用模型改在「设置 → 模型配置」页单独指定，运行参数页不再显示 `classify_model_id`；设置项本身与取值不变（-1 跟随当前识别模型，0 为默认模型，正数为登记模型 id），仍经 `PUT /api/admin/settings` 保存，环境变量 `OCR_CLASSIFY_MODEL_ID` 设定时界面只读。
+- `GET /api/admin/models` 增加 `classify_model_id`、`classify_locked`，每项增加布尔 `classify`，标出实际用于分类的模型（-1 时即当前识别模型）。
+- 删除正被分类使用的模型返回 409 `MODEL_IN_USE`，须先更换分类模型。
+- 选择外部服务作分类模型时，界面先确认「首页图片将发往外网」。
+- 分类模型须能按提示输出 JSON（建议通用视觉模型，如 Qwen3-VL、GLM-4V）；PaddleOCR-VL 只接受固定任务提示，不能用于分类。
+
+### 2026-12-02 修订 22　模型配置页改版与按模型参数
+
+- **按模型参数**。`model_profiles` 增加可空列 `timeout_seconds`（10–1800）与 `max_concurrency`（1–16），SQLite 与 MySQL 升级到 `schema_version=9`。`POST/PUT /api/admin/models` 与列表项都带这两个字段；null 或省略表示沿用运行参数的全局值，超出范围返回 400 `BAD_REQUEST`。默认模型（id 0）的这两项存放在隐藏设置 `builtin_timeout_seconds`、`builtin_max_concurrency`，不在运行参数页显示。
+- **生效规则**。识别、分类、带坐标定位和拆分前的调用都用所选模型自己的超时（为空时用全局 `timeout_seconds`）。并发按模型计数：同一模型同时进行的调用数不超过 min(模型并发上限, 全局 `max_concurrency`)。某模型满额时，其待识别页挂起等待，不占全局识别位，其他模型的页照常调度。分类、定位等直接调用先等模型名额再等全局名额，超过时限返回 BUSY。修改后对新调用立即生效。
+- **页面**。「设置 → 模型配置」改为上下两部分：上方「识别用」「分类用」两张卡片，各用一个下拉选择模型，改动即保存（外部服务先确认），下方显示该模型的内网或外部、超时、并发；下方「模型库」表格列出名称、模型名、接口、用途（识别、分类、类别：名称、带坐标定位）和操作（测试连接、编辑、删除），正被识别或分类使用的模型不可删除。新增和编辑在右侧抽屉中进行，分基本、调用参数（提示词、输出上限、温度、超时、并发）、高级三组；手机上抽屉占满全屏。原「设为当前使用」按钮取消，改用「识别用」下拉。
+- **删除**。删除被某材料类别单独指定的模型时，该类别改回跟随识别用模型（`categories.model_id` 置空）。

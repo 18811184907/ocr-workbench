@@ -4,6 +4,7 @@ import errno
 import json
 from io import BytesIO
 import logging
+import re
 import signal
 import socket
 import threading
@@ -15,12 +16,20 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 import webbrowser
 
+# Optional PDF wheels are shipped beside the application.  Keep this bootstrap
+# before application imports so the embedded Python can discover ``lib``.
+_APP_ROOT = Path(__file__).resolve().parent.parent
+_OPTIONAL_LIB = _APP_ROOT / 'lib'
+if _OPTIONAL_LIB.is_dir() and str(_OPTIONAL_LIB) not in sys.path:
+    sys.path.insert(0, str(_OPTIONAL_LIB))
+
 if __package__:
     from .api_clients import add_usage
     from .db import now
     from .config import load_config
     from .api import Application, route_exists
     from .ocr_client import ServiceError
+    from .pdf_jobs import receive
 else:
     import sys
     # 便携包的嵌入式 Python 受 ._pth 约束，需显式加入模块与包目录。
@@ -33,6 +42,7 @@ else:
     from server.config import load_config
     from server.api import Application, route_exists
     from server.ocr_client import ServiceError
+    from server.pdf_jobs import receive
 
 ROOT = Path(__file__).resolve().parent.parent
 LOG = logging.getLogger('ocr.server')
@@ -242,6 +252,28 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
             except (ValueError, UnicodeError, RecursionError):
                 raise ServiceError('BAD_REQUEST', 'JSON 必须为有效对象', 400)
 
+        def body_file(self):
+            """Stream a whole PDF to disk (契约修订 20); the caller owns the returned upload."""
+            size = self.body_size()
+            limit = config.max_file_bytes
+            if size > limit:
+                raise ServiceError('TOO_LARGE', '文件超过大小限制', 413)
+            idle = getattr(config, 'body_timeout_seconds', 60)
+
+            def read(count):
+                self.connection.settimeout(idle)  # idle limit per chunk, not for the whole file
+                return self.rfile.read1(count)
+            try:
+                upload = receive(read, size, app.pdf.new_upload(), limit)
+            except socket.timeout:
+                raise ServiceError('REQUEST_TIMEOUT', '请求体接收超时', 408)
+            except OSError:
+                raise ServiceError('BAD_REQUEST', '请求体未完整接收', 400)
+            finally:
+                self.connection.settimeout(self.timeout)
+            self.body_complete = True
+            return upload
+
         def source_ip(self):
             ip = self.client_address[0]
             if config.trusted_proxy:
@@ -270,6 +302,7 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
                 submit = path == '/api/v1/jobs' and self.command == 'POST'
                 mime = self.headers.get_content_type()
                 image = submit and mime.startswith('image/')
+                pdf = submit and mime == 'application/pdf'
                 limit = 4096
                 if submit:
                     if image:
@@ -277,11 +310,18 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
                     else:
                         total = min(config.max_file_bytes, config.max_pages * config.max_image_bytes)
                         limit = 4 * ((total + 2) // 3) + 128 * config.max_pages + 65536
-                data, raw = self.body(image, limit) if self.command not in ('GET', 'HEAD') else ({}, b'')
+                if pdf:
+                    data, raw = {}, self.body_file()
+                else:
+                    data, raw = self.body(image, limit) if self.command not in ('GET', 'HEAD') else ({}, b'')
                 if mime == 'application/json':
                     raw = b''  # The parsed fields own the Base64 data during staging.
                 method = 'GET' if self.command == 'HEAD' else self.command
-                result = app.v1_jobs.dispatch(method, self.path, data, raw, mime, client, ip)
+                try:
+                    result = app.v1_jobs.dispatch(method, self.path, data, raw, mime, client, ip)
+                finally:
+                    if pdf:
+                        raw.discard()
             except Exception:
                 add_usage(app.db, client['id'], failures=1, day=day)
                 raise
@@ -331,12 +371,21 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
                         limit = ((config.max_image_bytes + 2) // 3) * 4 + 65536
                     if not public and self.command == 'POST' and path.endswith('/split'):
                         limit = 4 * ((config.max_image_bytes + 2) // 3) * 4 + 65536
-                    data, raw = self.body(image, limit, 400 if material_json and not public else 413) \
-                        if self.command not in ('GET', 'HEAD') else ({}, b'')
+                    pdf_upload = (self.command == 'POST' and not public
+                                  and re.fullmatch(r'/api/documents/\d+/pdf', path) is not None)
+                    if pdf_upload:
+                        data, raw = {}, self.body_file()
+                    else:
+                        data, raw = self.body(image, limit, 400 if material_json and not public else 413) \
+                            if self.command not in ('GET', 'HEAD') else ({}, b'')
                     ip = self.source_ip()
-                    result, new_cookie, user = app.dispatch(self.command, self.path, data, raw,
-                                                           self.headers.get_content_type(), sid, ip,
-                                                           self.headers.get('User-Agent', ''))
+                    try:
+                        result, new_cookie, user = app.dispatch(self.command, self.path, data, raw,
+                                                               self.headers.get_content_type(), sid, ip,
+                                                               self.headers.get('User-Agent', ''))
+                    finally:
+                        if pdf_upload:
+                            raw.discard()
                     username = user['username'] if user else ''
                     if isinstance(result, tuple):
                         status, body, mime = result

@@ -87,6 +87,21 @@ class ClassifyHTTP(unittest.TestCase):
         rows = self.server.application.db.query('SELECT final FROM category_feedback WHERE document_id=?', (doc['id'],))
         self.assertEqual([r['final'] for r in rows], ['未分类', '未分类'])
 
+    def test_empty_candidates_go_uncategorized_without_retry(self):
+        from server.model_profiles import ModelProfiles
+        empty = json.dumps({'candidates': [], 'question': ''})
+        with upstream(message={'choices': [{'message': {'content': empty}}]}) as (url, calls):
+            settings = self.server.application.config
+            profile = ModelProfiles(settings).save(dict(name='分类用模型', base_url=url, model='fictional',
+                                                        protocol='openai'))['model']
+            settings.update({'classify_model_id': profile['id']})
+            settings.base.mock = False
+            doc = self.create('empty.png')
+            self.upload(doc)
+            doc = self.until(doc, 'awaiting')
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(all(c['p'] is None for c in doc['classification']['candidates']))
+
     def test_real_request_uses_first_page_and_classification_settings_on_retry(self):
         import base64
         from server.model_profiles import ModelProfiles

@@ -29,7 +29,13 @@ cd ocr-workbench-<版本>
 sudo ./deploy/install.sh                 # 经 nginx HTTPS 反向代理时加 --behind-proxy
 ```
 
-接入模型：管理员登录后进入「设置 → 模型配置」，点「新增模型」，选服务商预设（或「自定义 OpenAI 兼容接口」），填写接口地址、模型名称和密钥，点「测试连接」。通过后保存，再点「设为当前使用」，之后开始识别的页即用该模型，不需要重启。
+PDF 拆页：安装包带上 `pypdfium2` 与 `Pillow`（放在程序目录 `lib/`）时，PDF 整份上传到服务器，由服务器在后台逐页拆成图片，拆出一页就开始识别一页，上传完即可关闭网页；缺少这两个组件时自动退回浏览器拆页（pdf.js）。打包方法：
+
+- Linux：`./build-linux.sh --with-python <运行时> --with-wheels ../runtime-wheels/linux-x86_64-cp312`（aarch64 换对应目录并加 `--arch aarch64`）。组件按 manylinux2014 编译，目标系统 glibc 须不低于 2.17；只对内置 Python 3.12 生效。
+- Windows 便携包：`build-portable.ps1` 自动解压 `..\runtime-wheels\win32-cp38\` 中的 wheel，目录不存在时给出提示并退回浏览器拆页。
+- 是否生效看管理页「统计」中的「服务器拆分 PDF」。同时拆分的份数由设置 `pdf_split_concurrency` 控制（默认 1，最大 4）。
+
+接入模型：管理员登录后进入「设置 → 模型配置」，点「新增模型」，选服务商预设（或「自定义 OpenAI 兼容接口」），填写接口地址、模型名称和密钥，点「测试连接」。通过后保存，再在页面上方「识别用」下拉中选中它，之后开始识别的页即用该模型，不需要重启。「分类用」下拉单独指定智能分类所用模型。每个模型可单独设超时秒数和并发上限，留空沿用运行参数的全局值。
 
 - 模型须支持图片输入。接口地址填到 `/v1` 即可，系统自动补全调用路径，表单下方显示实际调用地址。
 - 测试失败时显示服务商返回的原始报错（如密钥无效、模型不存在），据此修改。
@@ -44,10 +50,11 @@ sudo ./deploy/install.sh                 # 经 nginx HTTPS 反向代理时加 --
 | 配置项 | 默认值 | 说明 |
 |---|---|---|
 | `max_tokens` | 4096 | 单页输出上限，达到上限的页标为「可能截断」 |
-| `timeout_seconds` | 180 | 单次调用模型的超时秒数 |
-| `max_concurrency` | 4 | 同时识别的页数 |
+| `timeout_seconds` | 180 | 单次调用模型的超时秒数（模型配置里可按模型覆盖） |
+| `max_concurrency` | 4 | 同时识别的页数（模型配置里可按模型再设上限） |
 | `max_documents_per_batch` / `max_pages_per_batch` | 200 / 2000 | 每人每日新建的材料数与页数上限 |
 | `max_file_bytes` / `max_pages` | 30 MB / 30 | 单个文件大小与页数上限 |
+| `pdf_split_concurrency` | 1 | 服务器同时拆分的 PDF 份数（1～4） |
 | `min_free_disk_mb` | 1024 | 数据目录剩余空间低于此值时拒绝上传 |
 | `cookie_secure` / `trusted_proxy` | false / false | 经 HTTPS 反向代理部署时均设为 true |
 
