@@ -22,7 +22,7 @@
   display: inline-block;
   padding: 2px 9px;
   border-radius: 10px;
-  font-size: 12px;
+  font-size: 11px;
   line-height: 18px;
 }
 
@@ -43,7 +43,7 @@
 
 .model-card h2,
 .model-editor h2 {
-  font-size: 16px;
+  font-size: 14px;
   margin: 0;
   overflow-wrap: anywhere;
 }
@@ -57,7 +57,7 @@
 }
 
 .model-card p {
-  font-size: 13px;
+  font-size: 12px;
   margin: 12px 0;
   overflow-wrap: anywhere;
 }
@@ -67,14 +67,14 @@
   overflow-wrap: anywhere;
   word-break: break-all;
   white-space: pre-wrap;
-  font-size: 12px;
+  font-size: 11px;
   line-height: 1.7;
   color: var(--muted);
 }
 
 .model-warning {
   color: #96591e;
-  font-size: 13px;
+  font-size: 12px;
   line-height: 1.7;
 }
 
@@ -145,7 +145,7 @@
 
 .management-view .page-heading h1,
 #history .page-heading h1 {
-  font-size: 23px;
+  font-size: 19px;
   font-weight: 600;
   margin: 0 0 22px;
 }
@@ -184,7 +184,7 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  font-size: 12px;
+  font-size: 11px;
   min-width: 130px;
 }
 
@@ -221,7 +221,7 @@
 }
 
 .v2Status {
-  font-size: 12px;
+  font-size: 11px;
   color: #64708c;
   min-height: 20px;
   line-height: 1.7;
@@ -239,7 +239,7 @@
 .v2Table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: 11px;
   text-align: left;
 }
 
@@ -270,7 +270,7 @@
   align-items: center;
   justify-content: flex-end;
   gap: 14px;
-  font-size: 12px;
+  font-size: 11px;
   color: #7c859c;
   margin: 20px 0;
 }
@@ -286,7 +286,7 @@
   padding: 12px 3px;
   color: #7b839b;
   border-bottom: 2px solid transparent;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .v2AdminTabs button[aria-pressed=true] {
@@ -299,7 +299,7 @@
   border: 1px solid #dfe3ee;
   border-radius: 5px;
   background: #fff;
-  font-size: 12px;
+  font-size: 11px;
   white-space: nowrap;
 }
 
@@ -325,7 +325,7 @@
 }
 
 .v2SettingsGroup legend {
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 600;
   padding: 8px;
 }
@@ -372,7 +372,7 @@
 .setting-error {
   grid-column: 1/-1;
   margin: 0;
-  font-size: 12px;
+  font-size: 11px;
   line-height: 1.7;
   color: #b5443d;
   min-height: 0;
@@ -409,12 +409,12 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
-  font-size: 12px;
+  font-size: 11px;
   color: #8790a6;
 }
 
 .v2StatCard strong {
-  font-size: 20px;
+  font-size: 17px;
   color: var(--ink);
   overflow-wrap: anywhere;
 }
@@ -444,12 +444,12 @@
 }
 
 .v2PasswordModal h2 {
-  font-size: 19px;
+  font-size: 16px;
 }
 
 .v2PasswordModal p {
   color: #7a839b;
-  font-size: 13px;
+  font-size: 12px;
   line-height: 1.8;
 }
 
@@ -562,7 +562,7 @@
     display: block;
     flex-shrink: 0;
     height: 38px;
-    font-size: 14px;
+    font-size: 12px;
     padding: 8px 10px;
   }
 
@@ -581,7 +581,7 @@
   }
 
   .v2Field {
-    font-size: 13px;
+    font-size: 12px;
     gap: 6px;
   }
 
@@ -605,7 +605,7 @@
   .v2Table select {
     min-width: 0;
     width: 100%;
-    font-size: 14px;
+    font-size: 12px;
   }
 
   .v2Field input:not([type=checkbox]),
@@ -629,7 +629,7 @@
 
   #history [data-testid=history-query] {
     height: 40px;
-    font-size: 15px;
+    font-size: 13px;
   }
 
   #history .management-table {
@@ -744,7 +744,7 @@
 
 #history .hxTitles h1 {
   margin: 0;
-  font-size: 24px;
+  font-size: 20px;
   font-weight: 700;
   line-height: 1.3;
 }
@@ -761,12 +761,12 @@
   border-radius: 8px;
   background: #535cf5;
   color: #fff;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
 }
 
 #history .hxUpload .ti {
-  font-size: 16px;
+  font-size: 14px;
 }
 
 #history .hxFilters {
@@ -799,7 +799,7 @@
   left: 12px;
   top: 50%;
   transform: translateY(-50%);
-  font-size: 16px;
+  font-size: 14px;
   color: #6b7089;
   pointer-events: none;
 }
@@ -811,7 +811,7 @@
   border: 1px solid #e8eaf2;
   border-radius: 8px;
   padding: 0 12px 0 36px;
-  font-size: 14px;
+  font-size: 12px;
   color: #242943;
   background: #fafbfe;
 }
@@ -838,7 +838,7 @@
   padding: 0 14px;
   border-radius: 6px;
   color: #575c73;
-  font-size: 13px;
+  font-size: 12px;
   white-space: nowrap;
 }
 
@@ -857,7 +857,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: 12px;
   color: #575c73;
   white-space: nowrap;
 }
@@ -869,7 +869,7 @@
   border-radius: 8px;
   padding: 0 10px;
   font: inherit;
-  font-size: 13px;
+  font-size: 12px;
   color: #242943;
   background: #fff;
 }
@@ -878,7 +878,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: 12px;
   color: #575c73;
 }
 
@@ -886,7 +886,7 @@
   height: 40px;
   padding: 0 12px;
   color: #575c73;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 #history .hxCard {
@@ -905,7 +905,7 @@
   width: 100%;
   min-width: 860px;
   border-collapse: collapse;
-  font-size: 14px;
+  font-size: 12px;
   text-align: left;
 }
 
@@ -914,7 +914,7 @@
   background: #fafbfe;
   border-bottom: 1px solid #e8eaf2;
   color: #6b7089;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -939,7 +939,7 @@
 }
 
 #history .hxTable td[data-label="上传时间"] {
-  font-size: 13px;
+  font-size: 12px;
 }
 
 #history .hxMaterial,
@@ -990,7 +990,7 @@
 }
 
 #history .hxSub {
-  font-size: 12px;
+  font-size: 11px;
   color: #6b7089;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1004,7 +1004,7 @@
   height: 24px;
   padding: 0 10px;
   border-radius: 12px;
-  font-size: 12px;
+  font-size: 11px;
   white-space: nowrap;
 }
 
@@ -1043,7 +1043,7 @@
 }
 
 #history .hxReviewText {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   color: #242943;
 }
@@ -1080,7 +1080,7 @@
   border-radius: 8px;
   background: #fff;
   color: #3e46d6;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -1098,7 +1098,7 @@
   margin: 0;
   padding: 32px 20px;
   text-align: center;
-  font-size: 13px;
+  font-size: 12px;
   line-height: 1.6;
   color: #6b7089;
   min-height: 0;
@@ -1116,7 +1116,7 @@
   gap: 8px;
   padding: 12px 20px;
   border-top: 1px solid #f0f1f5;
-  font-size: 13px;
+  font-size: 12px;
   color: #6b7089;
 }
 
@@ -1138,11 +1138,11 @@
   border-radius: 8px;
   background: #fff;
   color: #575c73;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 #history .hxPageBtn .ti {
-  font-size: 16px;
+  font-size: 14px;
 }
 
 #history .hxPageBtn:disabled {
@@ -1159,7 +1159,7 @@
 
 /* T26：标题摘要与单行筛选条。摘要样式手机端共用；其余只在桌面宽度生效，手机布局保持 T24。 */
 #history .hxSummary {
-  font-size: 13px;
+  font-size: 12px;
   line-height: 1.5;
   color: #6b7089;
 }
@@ -1192,14 +1192,14 @@
   }
 
   #history .hxTitles h1 {
-    font-size: 18px;
+    font-size: 15px;
     line-height: 1.4;
   }
 
   #history .hxUpload {
     height: 36px;
     padding: 0 14px;
-    font-size: 13px;
+    font-size: 12px;
   }
 
   #history .hxFilters {
@@ -1214,13 +1214,13 @@
 
   #history .hxSearch .ti {
     left: 11px;
-    font-size: 15px;
+    font-size: 13px;
   }
 
   #history .hxSearch input {
     height: 36px;
     padding: 0 10px 0 32px;
-    font-size: 13px;
+    font-size: 12px;
   }
 
   #history .hxSeg,
@@ -1263,7 +1263,7 @@
     border-radius: 0;
     outline: 0;
     background: transparent;
-    font-size: 13px;
+    font-size: 12px;
     color: #242943;
   }
 
@@ -1286,7 +1286,7 @@
   #history .hxQuery {
     height: 36px;
     padding: 0 16px;
-    font-size: 13px;
+    font-size: 12px;
   }
 }
 
@@ -1301,7 +1301,7 @@
   }
 
   #history .hxTitles h1 {
-    font-size: 20px;
+    font-size: 17px;
   }
 
   #history .hxUpload {
@@ -1344,12 +1344,12 @@
     border-radius: 10px;
     background: #fff;
     color: #242943;
-    font-size: 13px;
+    font-size: 12px;
     white-space: nowrap;
   }
 
   #history .hxToggle .ti {
-    font-size: 18px;
+    font-size: 15px;
   }
 
   #history .hxSeg {
@@ -1391,7 +1391,7 @@
     width: 100%;
     min-width: 0;
     height: 44px;
-    font-size: 14px;
+    font-size: 12px;
     padding: 0 10px;
   }
 
@@ -1415,7 +1415,7 @@
   #history .hxQuery,
   #history [data-testid=history-query] {
     height: 44px;
-    font-size: 14px;
+    font-size: 12px;
   }
 
   #history .hxReset {
@@ -1465,12 +1465,12 @@
 
   #history .hxItemTop .hxName {
     max-width: none;
-    font-size: 15px;
+    font-size: 13px;
   }
 
   #history .hxItemTop .ti {
     flex: none;
-    font-size: 16px;
+    font-size: 14px;
     color: #9a9fb4;
   }
 
@@ -1530,7 +1530,7 @@
   justify-self: end;
   max-width: 50%;
   margin: 10px 0 0;
-  font-size: 13px;
+  font-size: 12px;
   text-align: right;
   color: #575c73;
 }
@@ -1566,12 +1566,12 @@
   border: 1px solid transparent;
   border-radius: 8px;
   color: #575c73;
-  font-size: 14px;
+  font-size: 12px;
   text-align: left;
 }
 
 #settings .v2AdminTab .ti {
-  font-size: 18px;
+  font-size: 15px;
 }
 
 #settings .v2AdminTab:hover {
@@ -1606,14 +1606,14 @@
 #settings .v2PaneTitle h1,
 #settings .v2PaneTitle h2 {
   margin: 0;
-  font-size: 18px;
+  font-size: 15px;
   font-weight: 700;
   line-height: 1.4;
 }
 
 #settings .v2PaneDesc {
   margin: 0;
-  font-size: 13px;
+  font-size: 12px;
   line-height: 1.6;
   color: #6b7089;
 }
@@ -1629,7 +1629,7 @@
   border-radius: 8px;
   background: #fff;
   color: #242943;
-  font-size: 13px;
+  font-size: 12px;
   white-space: nowrap;
 }
 
@@ -1639,7 +1639,7 @@
   border-color: #535cf5;
   background: #535cf5;
   color: #fff;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -1660,7 +1660,7 @@
 }
 
 #settings .v2Field>span {
-  font-size: 13px;
+  font-size: 12px;
   color: #575c73;
 }
 
@@ -1672,7 +1672,7 @@
   padding: 0 12px;
   border: 1px solid #e8eaf2;
   border-radius: 8px;
-  font-size: 14px;
+  font-size: 12px;
   box-sizing: border-box;
 }
 
@@ -1680,7 +1680,7 @@
   padding: 10px 12px;
   border: 1px solid #e8eaf2;
   border-radius: 8px;
-  font-size: 14px;
+  font-size: 12px;
 }
 
 #settings .v2Pager {
@@ -1712,12 +1712,12 @@
 
 #settings .v2GroupHead h3 {
   margin: 0;
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 700;
 }
 
 #settings .v2GroupNote {
-  font-size: 12px;
+  font-size: 11px;
   color: #6b7089;
 }
 
@@ -1758,7 +1758,7 @@
 }
 
 #settings .v2SettingName label {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
   color: #242943;
 }
@@ -1785,7 +1785,7 @@
 }
 
 #settings .v2SettingHint {
-  font-size: 12px;
+  font-size: 11px;
   line-height: 1.6;
   color: #6b7089;
 }
@@ -1801,7 +1801,7 @@
 }
 
 #settings .v2SettingInfo .setting-error {
-  font-size: 12px;
+  font-size: 11px;
   line-height: 1.6;
   color: #b42318;
 }
@@ -1831,7 +1831,7 @@
   border: 0;
   background: transparent;
   color: #242943;
-  font-size: 14px;
+  font-size: 12px;
   outline: none;
 }
 
@@ -1858,7 +1858,7 @@
   border-left: 1px solid #e8eaf2;
   background: #fafbfe;
   color: #6b7089;
-  font-size: 12px;
+  font-size: 11px;
   white-space: nowrap;
 }
 
@@ -1890,7 +1890,7 @@
   margin: 0;
   border-radius: 13px;
   background: #d5d8e5;
-  font-size: 14px;
+  font-size: 12px;
   cursor: pointer;
   transition: background .15s;
 }
@@ -1929,7 +1929,7 @@
   border: 0;
   background: transparent;
   color: #b4b8c9;
-  font-size: 16px;
+  font-size: 14px;
 }
 
 #settings .v2SettingRow[data-changed=true]>.v2IconBtn {
@@ -1961,14 +1961,14 @@
 #settings .v2SaveSummary {
   min-width: 0;
   margin-right: auto;
-  font-size: 13px;
+  font-size: 12px;
   color: #575c73;
 }
 
 #settings .v2SaveBar .btn {
   height: 40px;
   padding: 0 16px;
-  font-size: 14px;
+  font-size: 12px;
 }
 
 #settings .v2SaveBar .btn.primary {
@@ -1985,13 +1985,13 @@
   border-radius: 10px;
   background: #fff7ea;
   color: #7a4a00;
-  font-size: 13px;
+  font-size: 12px;
   line-height: 1.6;
 }
 
 #settings .model-mock-hint .ti {
   flex: none;
-  font-size: 18px;
+  font-size: 15px;
 }
 
 #settings .v2AdminPane>.v2Status {
@@ -2030,7 +2030,7 @@
   align-items: center;
   gap: 8px;
   margin: 0 0 4px;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -2044,7 +2044,7 @@
 
 #settings .model-purpose-hint {
   margin: 0 0 12px;
-  font-size: 12px;
+  font-size: 11px;
   line-height: 18px;
   color: #8a8fa5;
 }
@@ -2057,7 +2057,7 @@
   align-content: flex-start;
   gap: 6px 16px;
   margin-top: 12px;
-  font-size: 12px;
+  font-size: 11px;
   color: #5b6078;
 }
 
@@ -2114,13 +2114,13 @@
 
 #settings .model-library-head h3 {
   margin: 0;
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 600;
 }
 
 #settings .model-count {
   margin-left: 6px;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 400;
   color: #8a8fa5;
 }
@@ -2147,7 +2147,7 @@
   padding-top: 10px;
   padding-bottom: 10px;
   border-top: 0;
-  font-size: 12px;
+  font-size: 11px;
   color: #8a8fa5;
 }
 
@@ -2167,12 +2167,12 @@
 }
 
 #settings .model-name {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
 }
 
 #settings .model-sub {
-  font-size: 12px;
+  font-size: 11px;
   color: #8a8fa5;
 }
 
@@ -2195,7 +2195,7 @@
 #settings .btn-sm {
   height: 30px;
   padding: 0 10px;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 #settings .model-delete:not(:disabled) {
@@ -2211,7 +2211,7 @@
   border-radius: 10px;
   background: #f1f2f7;
   color: #5b6078;
-  font-size: 12px;
+  font-size: 11px;
   white-space: nowrap;
 }
 
@@ -2254,7 +2254,7 @@
 
 #settings .model-card-result {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: 11px;
   color: #575c73;
   white-space: pre-wrap;
 }
@@ -2304,7 +2304,7 @@
 
 #settings .model-drawer-head h2 {
   margin: 0;
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -2315,7 +2315,7 @@
   padding: 0;
   border: 0;
   color: #8a8fa5;
-  font-size: 18px;
+  font-size: 15px;
 }
 
 #settings .model-drawer .model-form {
@@ -2338,7 +2338,7 @@
   align-items: center;
   gap: 8px;
   margin: 18px 0 10px;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   color: #5b6078;
 }
@@ -2362,7 +2362,7 @@
   flex-direction: column;
   gap: 4px;
   margin: 0;
-  font-size: 12px;
+  font-size: 11px;
   color: #5b6078;
 }
 
@@ -2386,7 +2386,7 @@
 }
 
 #settings .model-help {
-  font-size: 12px;
+  font-size: 11px;
   color: #8a8fa5;
 }
 
@@ -2401,7 +2401,7 @@
 
 #settings .model-advanced summary {
   cursor: pointer;
-  font-size: 13px;
+  font-size: 12px;
   color: #5b6078;
 }
 
@@ -2419,7 +2419,7 @@
 #settings .model-drawer-foot .model-warning,
 #settings .model-drawer-foot .setting-error {
   margin: 0 0 6px;
-  font-size: 12px;
+  font-size: 11px;
 }
 
 #settings .model-drawer-foot .model-warning:empty,
@@ -2435,7 +2435,7 @@
   padding: 8px 10px;
   border-radius: 8px;
   background: #f1f7f3;
-  font-size: 12px;
+  font-size: 11px;
   white-space: pre-wrap;
 }
 
@@ -2545,7 +2545,7 @@
 
   #settings .v2SaveSummary {
     flex-basis: 100%;
-    font-size: 12px;
+    font-size: 11px;
   }
 
   #settings .v2SaveBar .btn {
@@ -2615,7 +2615,7 @@
 
 .category-form h3 {
   margin: 0;
-  font-size: 15px;
+  font-size: 13px;
 }
 
 .api-client-form {
@@ -2643,20 +2643,20 @@
   border: 1px solid #e8eaf2;
   border-radius: 8px;
   font: inherit;
-  font-size: 13px;
+  font-size: 12px;
   resize: vertical;
 }
 
 .category-hint {
   color: #6b7089;
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .category-check {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .category-check input {
@@ -2670,7 +2670,7 @@
   border-radius: 4px;
   background: #fff4e5;
   color: #a35a00;
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .category-actions {
@@ -2699,5 +2699,11 @@
 
 .classify-stats-head h3 {
   margin: 0;
-  font-size: 15px;
+  font-size: 13px;
+}
+
+/* 设置、历史记录页字号与工作台一致（2026-12-03 使用者要求）：基准 12px，各处比原先小 1–2 号。 */
+#history,
+#settings {
+  font-size: 12px;
 }

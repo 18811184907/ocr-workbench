@@ -521,7 +521,7 @@ test('模型配置：上方分类模型、识别模型、版面分析模型三�
  assert.equal(cards.length,3);
  assert.match(cards[2].textContent,/版面分析模型.*模型库中还没有版面分析服务/);
  assert.equal(findTest(h.host,'layout-model').value,'-1');
- assert.match(cards[1].textContent,/识别模型.*内网超时 60 秒并发 4/);
+ assert.match(cards[1].textContent,/识别模型.*内网$/);assert.doesNotMatch(cards[1].textContent,/超时|并发/);
  assert.match(cards[0].textContent,/分类模型.*PaddleOCR-VL 不能用于分类/);
  assert.equal(findTest(h.host,'recognize-model').value,'2');
  assert.match(findTest(h.host,'model-card-2').textContent,/识别分类带坐标定位/);

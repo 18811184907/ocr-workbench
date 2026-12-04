@@ -215,10 +215,12 @@
       card.appendChild(el('p', hint, 'model-purpose-hint'));
       card.appendChild(select);
       const meta = el('div', undefined, 'model-purpose-meta');
+      // 卡片只标内网或外部服务；超时、并发在下方模型库表格中查看。
       if(item) {
-        meta.appendChild(el('span', item.external ? '外部服务' : '内网',
-          'model-tag ' + (item.external ? 'model-tag-external' : 'model-tag-internal')));
-        paramsText(item).forEach(text => meta.appendChild(el('span', text)));
+        const tag = el('span', item.external ? '外部服务' : '内网',
+          'model-tag ' + (item.external ? 'model-tag-external' : 'model-tag-internal'));
+        tag.title = item.external ? '接口地址不在内网，材料图片会发到 ' + hostOf(item.base_url) : '接口地址在内网';
+        meta.appendChild(tag);
       }
       card.appendChild(meta);
       if(extra)
