@@ -2144,7 +2144,7 @@
   background: #fff;
 }
 
-#settings .model-row-head {
+#settings .model-row.model-row-head {
   padding-top: 10px;
   padding-bottom: 10px;
   border-top: 0;
@@ -2721,6 +2721,984 @@
 #history,
 #settings {
   font-size: 12px;
+}
+
+/* 设置页各卡片统一字号（2026-12-04 使用者要求）：
+   卡片标题 14px；表头、说明、提示 12px；正文、表格内容、字段名、输入框 13px；标签徽标 11px。 */
+#settings .v2GroupHead h3,
+#settings .v2SettingsGroup legend,
+#settings .model-purpose-title,
+#settings .model-library-head h3,
+#settings .model-drawer-head h2,
+#settings .category-form h3,
+#settings .api-client-form h3,
+#settings .classify-stats-head h3 {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+#settings .v2GroupNote,
+#settings .v2SettingHint,
+#settings .v2SettingInfo .setting-error,
+#settings .model-purpose-hint,
+#settings .model-purpose-meta,
+#settings .model-count,
+#settings .model-sub,
+#settings .model-help,
+#settings .model-card-result,
+#settings .model-drawer-foot .setting-error,
+#settings .model-drawer-foot .model-result,
+#settings .category-hint,
+#settings .category-code,
+#settings .v2Table th,
+#settings .model-row.model-row-head {
+  font-size: 12px;
+}
+
+#settings .v2Table,
+#settings .v2Table td,
+#settings .model-name,
+#settings .model-row,
+#settings .v2SettingName label,
+#settings .v2Field,
+#settings .v2Field>span,
+#settings .model-advanced .v2Field,
+#settings .model-group,
+#settings .category-check,
+#settings .v2Switch,
+#settings .v2InputBox input,
+#settings .v2Field input,
+#settings .v2Field select,
+#settings .v2Field textarea,
+#settings .category-form textarea,
+#settings .v2Table input:not([type=checkbox]),
+#settings .v2Table select {
+  font-size: 13px;
+}
+
+/* 行内名称不加粗，只靠颜色与下方灰色提示区分；加粗只留给卡片标题。 */
+#settings .v2SettingName label,
+#settings .model-name,
+#settings .category-name {
+  font-weight: 500;
+  color: #1f2333;
+}
+
+#settings .v2Tag,
+#settings .model-tag,
+#settings .category-tag-layout,
+#settings .v2InputUnit {
+  font-size: 11px;
+}
+
+/* 运行参数美化（2026-12-04）：每组卡片内两列排布，名称与输入框靠近；输入框等宽、单位等宽；
+   默认值来源不显示，恢复默认按钮只在有改动或非默认来源时显示（悬停时也显示）。 */
+#settings .v2GroupHead {
+  align-items: center;
+  min-height: 56px;
+  padding: 0 20px;
+  border-bottom: 1px solid #eef0f5;
+  box-sizing: border-box;
+}
+
+#settings .v2GroupHead h3 {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f2333;
+}
+
+#settings .v2GroupNote {
+  font-size: 12px;
+  color: #8a8fa5;
+}
+
+@media (min-width: 761px) {
+  #settings .v2SettingsGroup {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    overflow: hidden;
+  }
+
+  #settings .v2SettingsGroup>.v2GroupHead {
+    grid-column: 1 / -1;
+  }
+
+  #settings .v2SettingsGroup>.v2SettingRow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 168px 28px;
+    align-items: center;
+    gap: 12px;
+    min-height: 68px;
+    padding: 12px 16px 12px 20px;
+    box-sizing: border-box;
+    border-top: 1px solid #f0f1f5;
+  }
+
+  #settings .v2SettingsGroup>.v2SettingRow:nth-child(even) {
+    border-right: 1px solid #f0f1f5;
+  }
+
+  #settings .v2SettingsGroup>.v2SettingRow:nth-child(-n+3) {
+    border-top: 0;
+  }
+
+  #settings .v2SettingsGroup>.v2SettingRow>.v2InputBox {
+    width: 168px;
+  }
+
+  #settings .v2SettingsGroup>.v2SettingRow>.v2Switch {
+    grid-column: 2;
+    justify-self: end;
+  }
+
+  #settings .v2SettingsGroup>.v2SettingRow>.v2IconBtn {
+    grid-column: 3;
+    grid-row: 1;
+  }
+}
+
+#settings .v2InputUnit {
+  justify-content: center;
+  flex: none;
+  width: 44px;
+  padding: 0;
+  font-size: 12px;
+}
+
+#settings .v2SettingRow[data-source=default] .v2SettingSource {
+  display: none;
+}
+
+#settings .v2SettingRow>.v2IconBtn {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  visibility: hidden;
+}
+
+#settings .v2SettingRow:hover>.v2IconBtn,
+#settings .v2SettingRow:focus-within>.v2IconBtn,
+#settings .v2SettingRow[data-changed=true]>.v2IconBtn,
+#settings .v2SettingRow:not([data-source=default])>.v2IconBtn {
+  visibility: visible;
+}
+
+#settings .v2SettingRow:hover {
+  background: #fcfcfe;
+}
+
+@media (max-width: 1100px) and (min-width: 761px) {
+  #settings .v2SettingsGroup {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #settings .v2SettingsGroup>.v2SettingRow:nth-child(even) {
+    border-right: 0;
+  }
+
+  #settings .v2SettingsGroup>.v2SettingRow:nth-child(3) {
+    border-top: 1px solid #f0f1f5;
+  }
+}
+
+@media (max-width: 760px) {
+  #settings .v2GroupHead {
+    padding: 12px 16px;
+  }
+
+  #settings .v2SettingRow>.v2IconBtn {
+    visibility: visible;
+  }
+}
+
+/* 材料类别美化（2026-12-04）：列表卡片 + 按需出现的右侧表单。 */
+#settings .category-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* 表单做成右侧抽屉，列表保持全宽，不被挤压。 */
+#settings .category-layout.is-editing::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 39;
+  background: rgba(31, 35, 51, .28);
+}
+
+#settings .category-layout.is-editing .category-form {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  width: 440px;
+  max-width: 100vw;
+  box-sizing: border-box;
+  overflow-y: auto;
+  border: 0;
+  border-radius: 0;
+  box-shadow: -12px 0 32px rgba(31, 35, 51, .12);
+}
+
+#settings .category-layout.is-editing .category-actions {
+  position: sticky;
+  bottom: -20px;
+  margin: 4px -20px -20px;
+  padding: 14px 20px;
+  background: #fff;
+}
+
+#settings .category-card {
+  margin: 0;
+}
+
+#settings .admin-head-btn .ti {
+  margin-right: 4px;
+  font-size: 15px;
+}
+
+#settings .v2Table.category-table {
+  table-layout: fixed;
+}
+
+
+#settings .category-cell {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+#settings .category-cell .category-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: #eef0fe;
+  color: var(--blue);
+  font-size: 18px;
+}
+
+#settings .category-cell .category-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  white-space: normal;
+}
+
+#settings .category-cell .category-name>span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#settings .category-table tr.is-off .category-icon {
+  background: #f1f2f6;
+  color: #a3a8ba;
+}
+
+#settings .category-table tr.is-off .category-name>span {
+  color: #8a8fa5;
+}
+
+#settings .category-tag-layout {
+  margin-left: 0;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: #fff4e5;
+  color: #a35a00;
+  font-size: 12px;
+}
+
+#settings .category-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #8a8fa5;
+}
+
+#settings .category-state::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #c4c8d6;
+}
+
+#settings .category-state.is-on {
+  color: #1f2333;
+}
+
+#settings .category-state.is-on::before {
+  background: #2f9d5c;
+}
+
+#settings .category-ops .btn {
+  height: 30px;
+  padding: 0 10px;
+  margin-right: 6px;
+}
+
+#settings .category-ops .btn.danger {
+  color: #c23b3b;
+}
+
+#settings .category-ops .btn.danger:hover:not(:disabled) {
+  border-color: #f2c4c4;
+  background: #fdeeee;
+}
+
+#settings .category-form {
+  gap: 14px;
+  padding: 0 20px 20px;
+}
+
+#settings .category-form-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 56px;
+  margin: 0 -20px;
+  padding: 0 12px 0 20px;
+  border-bottom: 1px solid #eef0f5;
+}
+
+#settings .category-form-head h3 {
+  margin: 0;
+}
+
+#settings .category-form-close {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #8a8fa5;
+  font-size: 16px;
+}
+
+#settings .category-form-close:hover {
+  background: #f0f1f5;
+  color: #1f2333;
+}
+
+#settings .category-form .v2Field {
+  gap: 6px;
+}
+
+#settings .category-actions {
+  margin-top: 4px;
+  padding-top: 14px;
+  border-top: 1px solid #eef0f5;
+}
+
+#settings .category-actions .btn {
+  height: 36px;
+  padding: 0 18px;
+}
+
+@media (max-width: 760px) {
+  #settings .v2Table.category-table {
+    min-width: 780px;
+  }
+}
+
+/* 账号管理、审计日志、运行状态美化（2026-12-04）：与模型库同一套卡片样式。 */
+#settings .admin-card {
+  margin: 0 0 16px;
+  background: #fff;
+  border: 1px solid #e8eaf2;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+#settings .admin-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 56px;
+  padding: 0 20px;
+  border-bottom: 1px solid #eef0f5;
+}
+
+#settings .admin-card-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+#settings .admin-card-title h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f2333;
+}
+
+#settings .admin-card-note {
+  font-size: 12px;
+  color: #8a8fa5;
+}
+
+#settings .admin-card .management-table {
+  border: 0;
+  border-radius: 0;
+}
+
+#settings .admin-card .v2Table th {
+  background: #fafbfd;
+}
+
+#settings .admin-card .v2Table th,
+#settings .admin-card .v2Table td {
+  padding: 12px 20px;
+  vertical-align: middle;
+}
+
+#settings .admin-inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 14px;
+  padding: 18px 20px 20px;
+}
+
+#settings .admin-inline-form .v2Field {
+  flex: 1 1 160px;
+  min-width: 0;
+  gap: 6px;
+}
+
+#settings .admin-form-actions {
+  display: flex;
+  gap: 8px;
+}
+
+#settings .audit-filters {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr)) auto;
+}
+
+#settings .audit-filters .v2Field {
+  flex: none;
+}
+
+#settings .admin-inline-form .btn,
+#settings .admin-form-actions .btn {
+  height: 38px;
+  padding: 0 18px;
+}
+
+#settings .admin-head-btn {
+  height: 32px;
+  padding: 0 14px;
+}
+
+#settings .muted {
+  color: #8a8fa5;
+}
+
+#settings .admin-time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+#settings .admin-mono {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+}
+
+#settings .admin-empty {
+  padding: 40px 20px;
+  text-align: center;
+  color: #8a8fa5;
+}
+
+/* 账号列表：固定列宽，避免内容长短不同导致各列忽宽忽窄。 */
+#settings .v2Table.users-table,
+#settings .v2Table.audit-table {
+  table-layout: fixed;
+}
+
+
+#settings .users-table td input:not([type=checkbox]),
+#settings .users-table td select {
+  width: 100%;
+  height: 34px;
+}
+
+#settings .admin-user {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+#settings .admin-avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #eef0fe;
+  color: var(--blue);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+#settings .admin-avatar.is-off {
+  background: #f1f2f6;
+  color: #a3a8ba;
+}
+
+#settings .admin-user-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+#settings .admin-user-text b {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#settings .admin-user-text small {
+  font-size: 12px;
+  color: #8a8fa5;
+}
+
+#settings .admin-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+#settings .admin-check input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--blue);
+}
+
+#settings .users-table .v2RowActions {
+  display: table-cell;
+  white-space: nowrap;
+}
+
+#settings .users-table .v2RowActions .btn {
+  height: 32px;
+  padding: 0 12px;
+  margin-right: 6px;
+}
+
+/* 审计日志 */
+
+#settings .audit-action {
+  display: inline-block;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 5px;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+
+#settings .audit-doc { background: #eef0fe; color: #4048d6; }
+#settings .audit-admin { background: #f3eefe; color: #7442c8; }
+#settings .audit-account { background: #eef6f1; color: #2f7d4f; }
+#settings .audit-danger { background: #fdeeee; color: #c23b3b; }
+
+#settings .audit-detail span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: #575c73;
+}
+
+#settings .admin-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px;
+  border-top: 1px solid #eef0f5;
+  font-size: 12px;
+  color: #8a8fa5;
+}
+
+#settings .admin-pager-buttons {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+#settings .admin-pager-buttons .btn {
+  height: 30px;
+  padding: 0 12px;
+}
+
+#settings .admin-page-no {
+  min-width: 48px;
+  text-align: center;
+  color: #575c73;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 运行状态 */
+#settings .v2StatsGrid {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+#settings .v2StatCard {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: baseline;
+  gap: 10px 6px;
+  padding: 16px 18px;
+  font-size: 12px;
+  color: #8a8fa5;
+}
+
+#settings .v2StatLabel {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#settings .v2StatLabel .ti {
+  font-size: 15px;
+  color: #9ba0b3;
+}
+
+#settings .v2StatCard strong {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1;
+  color: #1f2333;
+  font-variant-numeric: tabular-nums;
+}
+
+#settings .v2StatCard.is-danger strong,
+#settings .v2StatCard.is-danger .v2StatLabel .ti {
+  color: #c23b3b;
+}
+
+#settings .admin-card-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+#settings .admin-card-pair .admin-card {
+  margin: 0;
+}
+
+#settings .admin-kv {
+  margin: 0;
+  padding: 6px 20px 10px;
+}
+
+#settings .admin-kv div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: 1px dashed #eef0f5;
+}
+
+#settings .admin-kv div:last-child {
+  border-bottom: 0;
+}
+
+#settings .admin-kv dt {
+  flex: none;
+  color: #8a8fa5;
+}
+
+#settings .admin-kv dd {
+  margin: 0;
+  min-width: 0;
+  text-align: right;
+  color: #1f2333;
+  overflow-wrap: anywhere;
+}
+
+#settings .admin-state::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  vertical-align: 1px;
+}
+
+#settings .admin-state-ok::before { background: #2f9d5c; }
+#settings .admin-state-warn::before { background: #e39a2d; }
+#settings .admin-state-danger::before { background: #d14343; }
+
+#settings .classify-stats.admin-card {
+  margin-top: 0;
+}
+
+#settings .classify-stats .classify-stats-head {
+  min-height: 56px;
+  margin: 0;
+  padding: 0 20px;
+  align-items: center;
+  border-bottom: 1px solid #eef0f5;
+}
+
+#settings .classify-stats .classify-stats-head .v2PaneDesc {
+  margin: 0;
+}
+
+@media (max-width: 1100px) {
+  #settings .audit-filters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  #settings .v2StatsGrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  #settings .admin-card-pair {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 760px) {
+  #settings .v2StatsGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #settings .admin-card-head {
+    flex-wrap: wrap;
+    padding: 12px 16px;
+  }
+
+  #settings .admin-inline-form {
+    padding: 14px 16px 16px;
+  }
+
+  #settings .admin-inline-form .v2Field {
+    flex-basis: 100%;
+  }
+
+  #settings .audit-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #settings .audit-filters .admin-form-actions {
+    grid-column: 1 / -1;
+  }
+
+  #settings .admin-form-actions,
+  #settings .admin-form-actions .btn {
+    flex: 1;
+  }
+
+  #settings .admin-pager {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  #settings .admin-pager-buttons {
+    justify-content: space-between;
+  }
+
+  /* 窄屏表格保持可读列宽，在卡片内横向滚动。 */
+  #settings .v2Table.users-table,
+  #settings .v2Table.audit-table,
+  #settings .v2Table.api-clients-table {
+    min-width: 980px;
+  }
+
+  #settings .v2Table.classify-table {
+    min-width: 660px;
+  }
+}
+
+/* 列表对齐与列宽（2026-12-04，按主流设计系统：Carbon、Spectrum、Ant Design）：
+   文字列与表头左对齐，数字列与表头右对齐。
+   列宽 = 内容宽度 + 统一内边距（每列左右各 16px），所以任意两列之间的距离都相同；
+   表格比内容宽时，多出的空间全部给最后一列（在卡片右侧留白），不摊到中间各列。 */
+#settings .v2Table th,
+#settings .v2Table td {
+  text-align: left;
+}
+
+#settings .v2Table td.v2RowActions {
+  display: table-cell;
+  white-space: nowrap;
+}
+
+#settings .v2Table td.v2RowActions .btn,
+#settings .category-ops .btn {
+  margin: 0 6px 0 0;
+}
+
+#settings .api-clients-table th:nth-child(n+3):nth-child(-n+5),
+#settings .api-clients-table td:nth-child(n+3):nth-child(-n+5),
+#settings .classify-table th:nth-child(n+2),
+#settings .classify-table td:nth-child(n+2) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (min-width: 761px) {
+  #settings .management-table .v2Table {
+    table-layout: auto;
+  }
+
+  #settings .management-table .v2Table th,
+  #settings .management-table .v2Table td {
+    width: 1px;
+    padding-left: 16px;
+    padding-right: 16px;
+    white-space: nowrap;
+  }
+
+  #settings .management-table .v2Table th:first-child,
+  #settings .management-table .v2Table td:first-child {
+    padding-left: 20px;
+  }
+
+  #settings .management-table .v2Table th:last-child,
+  #settings .management-table .v2Table td:last-child {
+    width: auto;
+    padding-right: 20px;
+  }
+
+  /* 审计详情是最后一列，可换行（最多两行）。 */
+  #settings .audit-table td:last-child {
+    white-space: normal;
+  }
+
+  #settings .users-table td input:not([type=checkbox]) {
+    width: 130px;
+  }
+
+  #settings .users-table td select {
+    width: 110px;
+  }
+
+  /* 模型库：网格行改为表格行，按内容定列宽，规则同上。 */
+  #settings .model-table {
+    display: table;
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  #settings .model-table>.model-row {
+    display: table-row;
+    padding: 0;
+  }
+
+  #settings .model-table>.model-row>* {
+    display: table-cell;
+    width: 1px;
+    padding: 14px 16px;
+    border-top: 1px solid #e8eaf2;
+    vertical-align: middle;
+    white-space: nowrap;
+  }
+
+  #settings .model-table>.model-row.model-row-head>* {
+    padding-top: 10px;
+    padding-bottom: 10px;
+    border-top: 0;
+  }
+
+  #settings .model-table>.model-row>:first-child {
+    padding-left: 20px;
+  }
+
+  #settings .model-table>.model-row>:last-child {
+    width: auto;
+    padding-right: 20px;
+  }
+
+  #settings .model-table .model-cell-name>strong,
+  #settings .model-table .model-cell-name>small {
+    display: block;
+  }
+
+  #settings .model-table .model-cell-host>*,
+  #settings .model-table .model-cell-uses>*,
+  #settings .model-table .model-actions>* {
+    display: inline-block;
+    margin: 2px 6px 2px 0;
+    vertical-align: middle;
+  }
+
+  /* 历史记录：同一规则；材料名过长时按原样式截断。 */
+  #history .hxTable th,
+  #history .hxTable td {
+    width: 1px;
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  #history .hxTable th:first-child,
+  #history .hxTable td:first-child {
+    padding-left: 20px;
+  }
+
+  #history .hxTable th:last-child,
+  #history .hxTable td:last-child {
+    width: auto;
+    padding-right: 20px;
+    text-align: left;
+  }
+
+  #history .hxTable .hxColNum,
+  #history .hxTable td[data-label="页数"] {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* 账号列表编辑行 */
+#settings .users-table tr.is-editing td {
+  background: #fafbff;
+}
+
+#settings .users-table td .muted {
+  color: #8a8fa5;
+}
+
+#settings .users-table .admin-fixed-name {
+  display: inline-block;
+  min-width: 130px;
+}
+
+#settings .users-table .admin-fixed-role {
+  display: inline-block;
+  min-width: 110px;
+}
+
+#settings .users-table .admin-fixed-state {
+  min-width: 64px;
+}
+
+#settings .users-table .admin-check {
+  min-width: 64px;
 }
 
 /* 手机上设置页与历史记录的输入控件统一 14px，便于阅读和点按（桌面端保持与工作台一致的小字号）。 */

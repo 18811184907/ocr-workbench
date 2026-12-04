@@ -345,9 +345,9 @@
     return input;
   }
 
-  function table(host, columns) {
+  function table(host, columns, extraClass) {
     var wrap = el("div", undefined, "table-card management-table"), node = el("table",
-      undefined, "v2Table"), head = el("thead"), row = el("tr"), body = el("tbody");
+      undefined, "v2Table" + (extraClass ? " " + extraClass : "")), head = el("thead"), row = el("tr"), body = el("tbody");
     columns.forEach(function(column) {
       row.appendChild(el("th", column));
     });

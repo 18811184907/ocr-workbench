@@ -16,7 +16,7 @@
   function mount(host, options) {
     options = options || {};
     var api = options.api || globalThis.OCRApi, active = false, selected = "models",
-      timer = null, users = [], auditPage = 1, auditTotal = 0, auditSerial = 0, closeSecret = null;
+      timer = null, users = [], editingUser = null, auditPage = 1, auditTotal = 0, auditSerial = 0, closeSecret = null;
     host.classList.add("management-view");
     host.hidden = true;
     if(!canManage(options.user))
@@ -98,6 +98,19 @@
       box.replaceChild(fresh, old);
     }
 
+    // 设置页通用卡片：标题行（标题 + 灰色说明，可再追加按钮）+ 内容。
+    function adminCard(host, title, note) {
+      var card = el("section", undefined, "admin-card"), head = el("div", undefined, "admin-card-head");
+      var heading = el("div", undefined, "admin-card-title");
+      heading.appendChild(el("h3", title));
+      var noteNode = el("span", note, "admin-card-note");
+      heading.appendChild(noteNode);
+      head.appendChild(heading);
+      card.appendChild(head);
+      host.appendChild(card);
+      return {card: card, head: head, note: noteNode};
+    }
+
     function fail(error) {
       status.textContent = error.message || "操作失败，请重试";
       if(options.onError)
@@ -171,7 +184,9 @@
           close();
       });
     }
-    var createForm = el("form", undefined, "v2Filters");
+    // 账号管理：上方「新建账号」卡片，下方账号列表卡片（2026-12-04 美化）。
+    var createCard = adminCard(panes.users, "新建账号", "创建后显示一次性临时密码，请当面或经行内认可的渠道交给使用者");
+    var createForm = el("form", undefined, "admin-inline-form");
     createForm.setAttribute("aria-label", "新建账号");
     var username = inputField(createForm, "username", "用户名");
     username.required = true;
@@ -186,8 +201,9 @@
     create.type = "submit";
     create.setAttribute("data-testid", "admin-create-user");
     createForm.appendChild(create);
-    panes.users.appendChild(createForm);
-    var userBody = table(panes.users, ["用户名", "姓名", "角色", "状态", "最后登录", "操作"]);
+    createCard.card.appendChild(createForm);
+    var userCard = adminCard(panes.users, "账号列表", "");
+    var userBody = table(userCard.card, ["用户名", "姓名", "角色", "状态", "最后登录", "操作"], "users-table");
     createForm.addEventListener("submit", function(event) {
       event.preventDefault();
       guard(async function() {
@@ -209,70 +225,113 @@
       var response = await api.listUsers();
       users = response.items || response.users || [];
       userBody.textContent = "";
+      userCard.note.textContent = "共 " + users.length + " 个";
       users.forEach(function(item) {
         var row = el("tr");
-        row.appendChild(el("td", item.username));
-        var nameCell = el("td"), name = el("input");
-        name.value = item.display_name || "";
-        name.setAttribute("aria-label", item.username + " 姓名");
-        nameCell.appendChild(name);
+        var userCell = el("td"), userBox = el("div", undefined, "admin-user"), avatar = el("span",
+          String(item.username || "?").slice(0, 1).toUpperCase(), "admin-avatar" +
+          (item.disabled ? " is-off" : ""));
+        avatar.setAttribute("aria-hidden", "true");
+        userBox.appendChild(avatar);
+        var who = el("span", undefined, "admin-user-text");
+        who.appendChild(el("b", item.username));
+        userBox.appendChild(who);
+        userCell.appendChild(userBox);
+        row.appendChild(userCell);
+        // 默认只读展示；点「编辑」后本行才变成输入框，保存或取消后恢复只读（2026-12-04 使用者要求）。
+        var editing = editingUser === item.id;
+        row.className = editing ? "is-editing" : "";
+        var nameCell = el("td"), roleCell = el("td"), disabledCell = el("td");
+        var name = null, role = null, disabled = null;
+        if(editing) {
+          name = el("input");
+          name.value = item.display_name || "";
+          name.setAttribute("aria-label", item.username + " 姓名");
+          nameCell.appendChild(name);
+          role = el("select");
+          [["operator", "经办人"], ["admin", "管理员"]].forEach(function(pair) {
+            var opt = el("option", pair[1]);
+            opt.value = pair[0];
+            role.appendChild(opt);
+          });
+          role.value = item.role;
+          role.setAttribute("aria-label", item.username + " 角色");
+          roleCell.appendChild(role);
+          var disabledLabel = el("label", undefined, "admin-check");
+          disabled = el("input");
+          disabled.type = "checkbox";
+          disabled.checked = !!item.disabled;
+          disabled.setAttribute("aria-label", item.username + " 禁用");
+          disabledLabel.appendChild(disabled);
+          disabledLabel.appendChild(el("span", "禁用"));
+          disabledCell.appendChild(disabledLabel);
+        }
+        else {
+          // 只读文字与编辑控件同宽，进入编辑时各列不跳动。
+          nameCell.appendChild(el("span", item.display_name || "—", "admin-fixed-name" +
+            (item.display_name ? "" : " muted")));
+          roleCell.appendChild(el("span", item.role === "admin" ? "管理员" : "经办人", "admin-fixed-role"));
+          disabledCell.appendChild(el("span", item.disabled ? "已禁用" : "正常", "category-state admin-fixed-state" +
+            (item.disabled ? "" : " is-on")));
+        }
         row.appendChild(nameCell);
-        var roleCell = el("td"), role = el("select");
-        [["operator", "经办人"], ["admin", "管理员"]].forEach(function(pair) {
-          var opt = el("option", pair[1]);
-          opt.value = pair[0];
-          role.appendChild(opt);
-        });
-        role.value = item.role;
-        role.setAttribute("aria-label", item.username + " 角色");
-        roleCell.appendChild(role);
         row.appendChild(roleCell);
-        var disabledCell = el("td"), disabledLabel = el("label"), disabled = el("input");
-        disabled.type = "checkbox";
-        disabled.checked = !!item.disabled;
-        disabled.setAttribute("aria-label", item.username + " 禁用");
-        disabledLabel.appendChild(disabled);
-        disabledLabel.appendChild(el("span", " 禁用"));
-        disabledCell.appendChild(disabledLabel);
         row.appendChild(disabledCell);
         row.appendChild(el("td", item.last_login_at ? new Date(item.last_login_at)
           .toLocaleString("zh-CN", {
             hour12: false
-          }) : "未登录"));
+          }) : "未登录", "admin-time" + (item.last_login_at ? "" : " muted")));
         var actions = el("td", undefined, "v2RowActions");
-        actions.appendChild(button("保存", function() {
-          guard(async function() {
-            await api.updateUser(item.id, {
-              display_name: name.value.trim(),
-              role: role.value,
-              disabled: disabled.checked
+        if(editing) {
+          actions.appendChild(button("保存", function() {
+            guard(async function() {
+              await api.updateUser(item.id, {
+                display_name: name.value.trim(),
+                role: role.value,
+                disabled: disabled.checked
+              });
+              editingUser = null;
+              status.textContent = "账号已更新";
+              if(options.onUserChanged)
+                await options.onUserChanged(item.id, "update");
+              if(active)
+                await loadUsers();
             });
-            status.textContent = "账号已更新";
-            if(options.onUserChanged)
-              await options.onUserChanged(item.id, "update");
-            if(active)
-              await loadUsers();
+          }, "btn primary"));
+          actions.appendChild(button("取消", function() {
+            editingUser = null;
+            guard(loadUsers);
+          }));
+        }
+        else {
+          var editButton = button("编辑", function() {
+            editingUser = item.id;
+            guard(loadUsers);
           });
-        }));
-        actions.appendChild(button("重置密码", function() {
-          if(!window.confirm("重置后该账号的其他会话会立即退出登录。继续重置？"))
-            return;
-          guard(async function() {
-            var result = await api.resetPassword(item.id);
-            status.textContent = "密码已重置";
-            showSecret(result.temporary_password);
-            if(options.onUserChanged)
-              await options.onUserChanged(item.id, "reset-password");
-            if(active)
-              await loadUsers();
-          });
-        }));
+          editButton.setAttribute("data-testid", "admin-user-edit-" + item.username);
+          actions.appendChild(editButton);
+          actions.appendChild(button("重置密码", function() {
+            if(!window.confirm("重置后该账号的其他会话会立即退出登录。继续重置？"))
+              return;
+            guard(async function() {
+              var result = await api.resetPassword(item.id);
+              status.textContent = "密码已重置";
+              showSecret(result.temporary_password);
+              if(options.onUserChanged)
+                await options.onUserChanged(item.id, "reset-password");
+              if(active)
+                await loadUsers();
+            });
+          }));
+        }
         row.appendChild(actions);
         userBody.appendChild(row);
       });
       refreshAuditUsers();
     }
-    var auditForm = el("form", undefined, "v2Filters");
+    // 审计日志：查询条件卡片 + 操作记录卡片（表格 + 分页），2026-12-04 美化。
+    var auditFilter = adminCard(panes.audit, "查询条件", "");
+    var auditForm = el("form", undefined, "admin-inline-form audit-filters");
     auditForm.setAttribute("aria-label", "审计查询条件");
     var auditUser = inputField(auditForm, "user_id", "经办人", null, [["", "全部经办人"]]);
     inputField(auditForm, "action", "动作", null, [["", "全部动作"]].concat(Object.keys(ACTIONS)
@@ -283,11 +342,20 @@
     inputField(auditForm, "to", "结束日期", "date");
     inputField(auditForm, "document_id", "材料 ID", "number").setAttribute("data-testid",
       "admin-audit-document");
+    var auditActions = el("div", undefined, "admin-form-actions");
     var auditSearch = el("button", "查询", "btn primary");
     auditSearch.type = "submit";
     auditSearch.setAttribute("data-testid", "admin-audit-query");
-    auditForm.appendChild(auditSearch);
-    auditForm.appendChild(button("导出 CSV", function() {
+    auditActions.appendChild(auditSearch);
+    auditActions.appendChild(button("重置", function() {
+      auditForm.reset();
+      auditPage = 1;
+      guard(loadAudit);
+    }));
+    auditForm.appendChild(auditActions);
+    auditFilter.card.appendChild(auditForm);
+    var auditList = adminCard(panes.audit, "操作记录", "");
+    auditList.head.appendChild(button("导出 CSV", function() {
       guard(async function() {
         var query = buildAuditQuery(values(auditForm));
         delete query.page;
@@ -307,11 +375,10 @@
         }, 1000);
         status.textContent = "审计 CSV 已导出";
       });
-    }));
-    panes.audit.appendChild(auditForm);
-    var auditBody = table(panes.audit, ["时间", "经办人", "动作", "材料 ID", "页码", "IP", "详情"]);
+    }, "btn admin-head-btn"));
+    var auditBody = table(auditList.card, ["时间", "经办人", "动作", "对象", "IP", "详情"], "audit-table");
     auditBody.setAttribute("data-testid", "admin-audit-table");
-    var auditPager = el("div", undefined, "v2Pager"), auditCounter = el("span"),
+    var auditPager = el("div", undefined, "admin-pager"), auditCounter = el("span"),
       auditPrevious = button("上一页", function() {
         if(auditPage > 1) {
           auditPage--;
@@ -323,10 +390,25 @@
           guard(loadAudit);
         }
       });
-    auditPager.appendChild(auditPrevious);
+    var auditPageText = el("span", "", "admin-page-no");
     auditPager.appendChild(auditCounter);
-    auditPager.appendChild(auditNext);
-    panes.audit.appendChild(auditPager);
+    var auditPageButtons = el("div", undefined, "admin-pager-buttons");
+    auditPageButtons.appendChild(auditPrevious);
+    auditPageButtons.appendChild(auditPageText);
+    auditPageButtons.appendChild(auditNext);
+    auditPager.appendChild(auditPageButtons);
+    auditList.card.appendChild(auditPager);
+
+    function auditTone(action) {
+      action = String(action || "");
+      if(/fail/.test(action))
+        return "danger";
+      if(/^(login|logout|password)/.test(action))
+        return "account";
+      if(/^(settings|model|category|user|api_client)/.test(action))
+        return "admin";
+      return "doc";
+    }
 
     function refreshAuditUsers() {
       var selectedUser = auditUser.value;
@@ -354,18 +436,35 @@
       auditTotal = Number(response.total || 0);
       (response.items || []).forEach(function(item) {
         var row = el("tr");
-        var detail = formatDetail(item.action, item.detail || item.detail_json);
-        [item.time ? new Date(item.time).toLocaleString("zh-CN", {
+        var detail = String(formatDetail(item.action, item.detail || item.detail_json));
+        row.appendChild(el("td", item.time ? new Date(item.time).toLocaleString("zh-CN", {
           hour12: false
-        }) : "—", item.display_name || item.username || "系统", actionLabel(item
-          .action), item.document_id || "—", item.page_no || "—", item.ip || "—",
-          detail].forEach(function(text) {
-            row.appendChild(el("td", String(text)));
-          });
+        }) : "—", "admin-time"));
+        row.appendChild(el("td", item.display_name || item.username || "系统"));
+        var actionCell = el("td");
+        actionCell.appendChild(el("span", actionLabel(item.action), "audit-action audit-" +
+          auditTone(item.action)));
+        row.appendChild(actionCell);
+        var target = item.document_id ? "材料 #" + item.document_id + (item.page_no ?
+          " · 第 " + item.page_no + " 页" : "") : "—";
+        row.appendChild(el("td", target, item.document_id ? "" : "muted"));
+        row.appendChild(el("td", item.ip || "—", "admin-mono muted"));
+        var detailCell = el("td", undefined, "audit-detail"), detailText = el("span", detail);
+        detailText.setAttribute("title", detail);
+        detailCell.appendChild(detailText);
+        row.appendChild(detailCell);
         auditBody.appendChild(row);
       });
-      auditCounter.textContent = "第 " + auditPage + " / " + Math.max(1, Math.ceil(
-        auditTotal / 20)) + " 页 · 共 " + auditTotal + " 条";
+      if(!auditTotal) {
+        var emptyRow = el("tr"), emptyCell = el("td", "没有符合条件的操作记录", "admin-empty");
+        emptyCell.colSpan = 6;
+        emptyRow.appendChild(emptyCell);
+        auditBody.appendChild(emptyRow);
+      }
+      var auditPages = Math.max(1, Math.ceil(auditTotal / 20));
+      auditList.note.textContent = "共 " + auditTotal + " 条";
+      auditCounter.textContent = "每页 20 条 · 共 " + auditTotal + " 条";
+      auditPageText.textContent = auditPage + " / " + auditPages;
       auditPrevious.disabled = auditPage <= 1;
       auditNext.disabled = auditPage * 20 >= auditTotal;
       status.textContent = auditTotal ? "审计查询完成" : "没有符合条件的审计记录";
@@ -522,6 +621,7 @@
       }
       control.disabled = locked;
       row.setAttribute('data-locked', String(locked));
+      row.setAttribute('data-source', item.source || 'default');
       if(locked)
         control.title = SOURCES[item.source] || '由管理员策略限制，不能在界面修改';
       var resetLabel = item.key === 'api_key' ? '清除密钥' : '恢复默认';
@@ -703,11 +803,31 @@
     }
     if(typeof window !== 'undefined' && window.addEventListener)
       window.addEventListener('beforeunload', beforeUnload);
+    // 运行状态：今日指标一行，存储与模型两张明细卡，分类统计卡（2026-12-04 美化）。
     var statsGrid = el("div", undefined, "v2StatsGrid");
     panes.stats.appendChild(statsGrid);
-    var classifyBox = el("div", undefined, "classify-stats");
+    var statsPair = el("div", undefined, "admin-card-pair");
+    panes.stats.appendChild(statsPair);
+    var storageCard = adminCard(statsPair, "存储", ""), modelCard = adminCard(statsPair, "识别模型", "");
+    var storageList = el("dl", undefined, "admin-kv"), modelList = el("dl", undefined, "admin-kv");
+    storageCard.card.appendChild(storageList);
+    modelCard.card.appendChild(modelList);
+    var classifyBox = el("div", undefined, "classify-stats admin-card");
     classifyBox.setAttribute("data-testid", "classify-stats");
     panes.stats.appendChild(classifyBox);
+
+    function fillPairs(list, pairs) {
+      list.textContent = "";
+      pairs.forEach(function(pair) {
+        var row = el("div");
+        row.appendChild(el("dt", pair[0]));
+        var value = el("dd", String(pair[1] == null || pair[1] === "" ? "—" : pair[1]));
+        if(pair[2])
+          value.className = "admin-state admin-state-" + pair[2];
+        row.appendChild(value);
+        list.appendChild(row);
+      });
+    }
 
     function bytes(n) {
       n = Number(n || 0);
@@ -722,26 +842,33 @@
       var stats = response.stats || response, disk = stats.disk || {}, model = stats
         .model || {}, pdf = stats.pdf;
       statsGrid.textContent = "";
-      [["今日材料", stats.documents_today], ["今日页数", stats.pages_today], ["排队中", stats
-        .queue_depth], ["正在识别", stats.recognizing], ["今日失败", stats
-          .failed_today], ["磁盘可用",
-        bytes(disk
-          .free_bytes)], ["原件占用", bytes(disk.images_bytes)], ["数据库", bytes(disk
-            .db_bytes)], ["服务器拆分 PDF", !pdf ? "—" : pdf.available ? "可用" + (pdf.queued ?
-              "（拆分中 " + pdf.queued + " 份）" : "") : "不可用（缺少组件）"], ["模型状态",
-        model.mode === "mock" ? "模拟模式" : model.upstream_configured ? (model
-          .last_error ? "连接异常" :
-          "已配置") : "未配置"], ["当前模型名称", model.name || "—"],
-      ["协议", model.protocol === 'anthropic' ? 'Anthropic' : 'OpenAI 兼容'],
-      ["外部服务", model.external ? '是' : '否'], ["模型", model.model || "—"], ["最近成功", localTime(model
-            .last_ok_at)],
-      ["最近错误",
-        formatModelError(model.last_error)]].forEach(function(pair) {
-          var card = el("div", undefined, "card v2StatCard");
-          card.appendChild(el("span", pair[0]));
-          card.appendChild(el("strong", String(pair[1] == null ? "—" : pair[1])));
-          statsGrid.appendChild(card);
-        });
+      [["今日材料", stats.documents_today, "份", "ti-files"], ["今日页数", stats.pages_today, "页",
+        "ti-file-text"], ["排队中", stats.queue_depth, "页", "ti-clock"], ["正在识别", stats
+        .recognizing, "页", "ti-loader-2"], ["今日失败", stats.failed_today, "页", "ti-alert-triangle"]
+      ].forEach(function(item) {
+        var card = el("div", undefined, "card v2StatCard" + (item[0] === "今日失败" &&
+          Number(item[1]) > 0 ? " is-danger" : ""));
+        var label = el("span", undefined, "v2StatLabel"), icon = el("i", undefined, "ti " + item[3]);
+        icon.setAttribute("aria-hidden", "true");
+        label.appendChild(icon);
+        label.appendChild(el("span", item[0]));
+        card.appendChild(label);
+        var value = el("strong", String(item[1] == null ? "—" : item[1]));
+        card.appendChild(value);
+        card.appendChild(el("small", item[2]));
+        statsGrid.appendChild(card);
+      });
+      var modelState = model.mode === "mock" ? "模拟模式" : model.upstream_configured ? (model
+        .last_error ? "连接异常" : "已配置") : "未配置";
+      fillPairs(storageList, [["磁盘可用", bytes(disk.free_bytes)], ["原件占用", bytes(disk
+        .images_bytes)], ["数据库", bytes(disk.db_bytes)], ["服务器拆分 PDF", !pdf ? "—" : pdf
+        .available ? "可用" + (pdf.queued ? "（拆分中 " + pdf.queued + " 份）" : "") :
+        "不可用（缺少组件）"]]);
+      fillPairs(modelList, [["模型状态", modelState, modelState === "已配置" ? "ok" : modelState ===
+        "连接异常" ? "danger" : "warn"], ["当前模型名称", model.name || "—"], ["模型", model.model ||
+        "—"], ["协议", model.protocol === 'anthropic' ? 'Anthropic' : 'OpenAI 兼容'], ["外部服务",
+        model.external ? '是' : '否'], ["最近成功", localTime(model.last_ok_at)], ["最近错误",
+        formatModelError(model.last_error)]]);
       renderClassifyStats(stats.classification);
       status.textContent = "更新于 " + new Date().toLocaleTimeString("zh-CN", {
         hour12: false
@@ -757,7 +884,7 @@
       head.appendChild(el("h3", "智能分类（近 " + data.days + " 天）"));
       head.appendChild(el("span", "当前待确认类别 " + data.awaiting + " 份", "v2PaneDesc"));
       classifyBox.appendChild(head);
-      var body = table(classifyBox, ["类别", "自动路由", "问答确认", "事后改类别", "改正率"]);
+      var body = table(classifyBox, ["类别", "自动路由", "问答确认", "事后改类别", "改正率"], "classify-table");
       if(!data.items.length) {
         var row = el("tr"), cell = el("td", "暂无智能分类记录", "muted");
         cell.colSpan = 5;

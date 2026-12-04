@@ -330,3 +330,24 @@ test('已进入描述页面时轮询保留草稿与焦点，作答后刷新材�
  assert.equal(card.hidden,true);
  assert.equal(h.nodes['category-badge'].textContent,'开户 · 智能 95%');
 });
+
+test('PDF 上传中断的材料不显示「正在重新判断」，改为提示重新上传或删除',async()=>{
+ const doc={id:52,name:'lost.pdf',category:'智能识别',editable:true,split_status:'uploading',page_count:0,
+  classification:{status:'classifying',round:1,candidates:[]},pages:[]};
+ const h=harness(doc);await h.work.open(52);
+ const card=h.nodes['classification-card'];
+ assert.equal(card.hidden,false);
+ assert.match(card.children[0].children[0].textContent,/PDF 还没有上传完成/);
+ assert.doesNotMatch(JSON.stringify(card.children.map(n=>n.textContent)),/正在重新判断/);
+ const byId=id=>card.children[2].children.find(node=>node.attributes['data-testid']===id);
+ assert.equal(byId('upload-again').textContent,'重新选择 PDF 上传');
+ byId('upload-delete').onclick();
+ assert.equal(h.nodes['delete-dialog'].open,true);
+ assert.match(h.nodes['delete-message'].textContent,/lost\.pdf/);
+ // 本次会话里正在上传时不显示提示；上传失败时提供「重传」。
+ h.work.uploadProgress(doc,{done:0,total:1,failed:0,percent:10});
+ assert.equal(card.hidden,true);
+ h.work.uploadProgress(doc,{done:0,total:1,failed:1,percent:10});
+ assert.equal(card.hidden,false);
+ assert.equal(byId('upload-again').textContent,'重传');
+});

@@ -7,6 +7,16 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function(common) {
   'use strict';
   const {el, button} = common;
+  // 与首页类别卡片同一套图标（web/upload.js）。
+  const ICONS = {certificate: 'id-badge-2', bank_statement: 'building-bank', voucher: 'receipt',
+    financial_statement: 'report-money', contract: 'license', trade_document: 'ship',
+    business_form: 'forms', general_document: 'file-text', other: 'files'};
+
+  function icon(name) {
+    const node = el('i', undefined, 'ti ti-' + name);
+    node.setAttribute('aria-hidden', 'true');
+    return node;
+  }
 
   // 表单控件 → 接口参数；模型选空串表示跟随当前启用模型。
   // 不用 form.name 取控件：HTMLFormElement.name 是表单自身的属性。
@@ -37,33 +47,48 @@
     headText.appendChild(el('p', '每类独立配置识别模型、提示词和版面分析；智能识别分类后或上传时手动指定的材料按此识别。' +
       '配置修改只影响之后提交的材料。', 'v2PaneDesc'));
     head.appendChild(headText);
-    const add = button('新增类别', () => open(null), 'btn primary');
-    add.setAttribute('data-testid', 'category-add');
-    head.appendChild(add);
     host.appendChild(head);
+    const add = button('', () => open(null), 'btn primary admin-head-btn');
+    add.appendChild(icon('plus'));
+    add.appendChild(el('span', '新增类别'));
+    add.setAttribute('data-testid', 'category-add');
     const status = el('p', '', 'v2Status category-status');
     status.setAttribute('role', 'status');
     host.appendChild(status);
 
     const layout = el('div', undefined, 'category-layout');
     host.appendChild(layout);
+    // 2026-12-04 美化：类别列表卡片（标题行带「新增类别」），表单只在新增/编辑时显示在右侧。
+    const card = el('section', undefined, 'admin-card category-card'), cardHead = el('div', undefined, 'admin-card-head');
+    const cardTitle = el('div', undefined, 'admin-card-title'), count = el('span', '', 'admin-card-note');
+    cardTitle.appendChild(el('h3', '类别列表'));
+    cardTitle.appendChild(count);
+    cardHead.appendChild(cardTitle);
+    cardHead.appendChild(add);
+    card.appendChild(cardHead);
     const list = el('div', undefined, 'table-card management-table category-list');
-    const tableNode = el('table', undefined, 'v2Table'), thead = el('thead'), headRow = el('tr');
-    ['材料类别', '识别模型', '版面分析', '启用', '操作'].forEach(text => headRow.appendChild(el('th', text)));
+    const tableNode = el('table', undefined, 'v2Table category-table'), thead = el('thead'), headRow = el('tr');
+    ['材料类别', '识别模型', '版面分析', '状态', '操作'].forEach(text => headRow.appendChild(el('th', text)));
     thead.appendChild(headRow);
     const body = el('tbody');
     body.setAttribute('data-testid', 'category-table');
     tableNode.appendChild(thead);
     tableNode.appendChild(body);
     list.appendChild(tableNode);
-    layout.appendChild(list);
+    card.appendChild(list);
+    layout.appendChild(card);
 
     const form = el('form', undefined, 'category-form');
     form.hidden = true;
     form.setAttribute('data-testid', 'category-form');
     form.noValidate = true;
-    const formTitle = el('h3', '新增类别');
-    form.appendChild(formTitle);
+    const formHead = el('div', undefined, 'category-form-head'), formTitle = el('h3', '新增类别');
+    formHead.appendChild(formTitle);
+    const closeForm = button('', () => close(), 'btn category-form-close');
+    closeForm.appendChild(icon('x'));
+    closeForm.setAttribute('aria-label', '关闭');
+    formHead.appendChild(closeForm);
+    form.appendChild(formHead);
     function field(label, node, hint) {
       const wrap = el('label', undefined, 'v2Field');
       wrap.appendChild(el('span', label));
@@ -179,12 +204,14 @@
       fillLayoutModels(item ? item.layout_model_id : null);
       syncLayout();
       form.hidden = false;
+      layout.className = 'category-layout is-editing';
       name.focus();
     }
 
     function close() {
       editing = null;
       form.hidden = true;
+      layout.className = 'category-layout';
     }
 
     async function submit() {
@@ -219,6 +246,7 @@
 
     function render() {
       body.textContent = '';
+      count.textContent = '共 ' + items.length + ' 个 · 启用 ' + items.filter(item => item.enabled).length + ' 个';
       if(!items.length) {
         const row = el('tr'), cell = el('td', '还没有类别。新增后，经办人上传时可选择类别，系统按类别选模型识别。', 'muted');
         cell.colSpan = 5;
@@ -228,10 +256,17 @@
       }
       items.forEach(item => {
         const row = el('tr');
-        const nameCell = el('td', undefined, 'category-name');
-        nameCell.appendChild(el('span', item.name));
-        if(item.code)
-          nameCell.appendChild(el('small', item.code, 'category-code'));
+        if(!item.enabled)
+          row.className = 'is-off';
+        const nameCell = el('td'), nameBox = el('div', undefined, 'category-cell'),
+          badge = el('span', undefined, 'category-icon');
+        badge.appendChild(icon(ICONS[item.code] || 'folder'));
+        nameBox.appendChild(badge);
+        const nameText = el('div', undefined, 'category-name');
+        // 列表只显示中文名称；编码在编辑表单里查看（2026-12-04 使用者要求）。
+        nameText.appendChild(el('span', item.name));
+        nameBox.appendChild(nameText);
+        nameCell.appendChild(nameBox);
         nameCell.title = item.description || '';
         row.appendChild(nameCell);
         row.appendChild(el('td', item.model_id === null ? '跟随当前启用模型' : (item.model_name || '模型已删除')));
@@ -244,9 +279,11 @@
         else
           layoutCell.appendChild(el('span', '关闭', 'muted'));
         row.appendChild(layoutCell);
-        row.appendChild(el('td', item.enabled ? '启用' : '停用', item.enabled ? '' : 'muted'));
+        const stateCell = el('td');
+        stateCell.appendChild(el('span', item.enabled ? '启用' : '停用', 'category-state' + (item.enabled ? ' is-on' : '')));
+        row.appendChild(stateCell);
         const ops = el('td', undefined, 'category-ops');
-        ops.appendChild(button('编辑', () => open(item), 'btn link'));
+        ops.appendChild(button('编辑', () => open(item), 'btn btn-sm'));
         const remove = button('删除', async () => {
           if(!window.confirm('确定删除类别「' + item.name + '」？已上传材料的类别文字保留，但不再按该类别选模型。'))
             return;
@@ -261,7 +298,7 @@
             status.textContent = error.message || '删除失败，请重试';
             remove.disabled = false;
           }
-        }, 'btn link danger');
+        }, 'btn btn-sm danger');
         ops.appendChild(remove);
         row.appendChild(ops);
         body.appendChild(row);

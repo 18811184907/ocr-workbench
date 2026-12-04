@@ -567,3 +567,19 @@ test('设置页只有当前分页标题是 h1，左栏没有「设置」标题',
  }
  h.management.hide();
 });
+test('账号列表默认只读，点编辑后才可修改，保存后恢复只读',async()=>{
+ const updates=[];const people=[{id:7,username:'zhang',display_name:'张三',role:'operator',disabled:false}];
+ const h=harness('admin',{listUsers:async()=>({items:people.map(x=>Object.assign({},x))}),updateUser:async(id,v)=>{updates.push([id,v]);Object.assign(people[0],v);return {};}});
+ h.management.showSettings();await settle();
+ flat(h.nodes.settings).find(n=>n.attrs['data-testid']==='admin-tab-users').click();await settle();
+ const inputs=()=>flat(h.nodes.settings).filter(n=>n.attrs['aria-label']==='zhang 姓名');
+ assert.equal(inputs().length,0,'只读时没有输入框');
+ flat(h.nodes.settings).find(n=>n.attrs['data-testid']==='admin-user-edit-zhang').click();await settle();
+ assert.equal(inputs().length,1,'编辑后出现输入框');
+ inputs()[0].value='张三丰';
+ const pane=flat(h.nodes.settings).find(n=>n.attrs['aria-label']==='账号管理'&&n.tagName==='section');
+ flat(pane).find(n=>n.tagName==='button'&&n.textContent==='保存').click();await settle();
+ assert.deepEqual(updates,[[7,{display_name:'张三丰',role:'operator',disabled:false}]]);
+ assert.equal(inputs().length,0,'保存后恢复只读');
+ h.management.hide();
+});

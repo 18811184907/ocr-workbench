@@ -1271,6 +1271,8 @@ html {
 .ti-ship:before { content: "\ec84"; }
 .ti-forms:before { content: "\ee8f"; }
 .ti-files:before { content: "\edef"; }
+.ti-clock:before { content: "\ea70"; }
+.ti-loader-2:before { content: "\f226"; }
 .ti-folder:before { content: "\eaad"; }
 /* 作业台识别中插画（T27）：手机宽度缩到 160。 */
 @media(max-width:760px) {

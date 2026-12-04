@@ -750,8 +750,46 @@
       }
     }
 
+    // PDF 由服务器拆页时，材料先建立、再上传原文件。上传失败或中断（刷新页面、断网、服务重启）后材料没有页面，
+    // 智能分类无从开始；此时不显示「正在重新判断」，改为提示重传或删除。
+    function renderUploadNotice(card, doc) {
+      const progress = uploadStates.get(doc.id), mode = !progress ? 'lost' : progress.failed ? 'failed' : 'sending';
+      const key = 'upload:' + doc.id + ':' + mode + ':' + doc.editable;
+      if(key === cardKey) return;
+      cardKey = key;
+      cardDocument = doc.id;
+      card.textContent = '';
+      card.hidden = mode === 'sending';
+      if(mode === 'sending') return;
+      const header = el('div', undefined, 'classify-heading');
+      header.append(el('strong', mode === 'failed' ? 'PDF 上传失败' : 'PDF 还没有上传完成'));
+      card.append(header, el('p', mode === 'failed' ? '可以点「重传」再试一次；也可以删除这份材料后重新上传。' :
+        '上传过程中断（可能是刷新了页面、网络中断或服务重启），服务器上没有这份 PDF，' +
+        '所以还不能分类和识别。请重新选择原 PDF 文件上传，或删除这份材料。'));
+      const actions = el('div', undefined, 'classify-options');
+      card.append(actions);
+      if(doc.editable === false) return;
+      const again = button(mode === 'failed' ? '重传' : '重新选择 PDF 上传', ui.guard(async () => {
+        if(mode === 'failed' && options.retryUpload) await options.retryUpload();
+        else if(options.reuploadPdf) await options.reuploadPdf(doc);
+      }), 'classify-action');
+      again.setAttribute('data-testid', 'upload-again');
+      const remove = button('删除这份材料', () => {
+        deleteTarget = doc;
+        $('delete-message').textContent = '删除后「' + doc.name + '」将从列表和历史记录中移除。确定删除？';
+        $('delete-dialog').showModal();
+      }, 'classify-action');
+      remove.setAttribute('data-testid', 'upload-delete');
+      actions.append(again, remove);
+    }
+
     function renderClassification() {
       const card = $('classification-card');
+      if(current && !current.sample && current.split_status === 'uploading') {
+        renderUploadNotice(card, current);
+        return;
+      }
+      if(String(cardKey).startsWith('upload:')) cardKey = '';
       const doc = current, state = doc && core.classificationCard(doc, options.categories ? options.categories() : []);
       card.hidden = !state;
       if(!state || doc.id !== cardDocument) {
@@ -930,6 +968,8 @@
       if(!current)
         return;
       renderMeta();
+      // 没有页面的材料（如 PDF 上传中断）renderMeta 会提前返回，分类卡片在这里补渲染。
+      renderClassification();
       renderSource();
       renderPageStates();
       renderText();
@@ -1363,8 +1403,10 @@
         if(!cache.has(doc.id))
           cache.set(doc.id, doc);
         uploadStates.set(doc.id, progress);
-        if(current && current.id === doc.id)
+        if(current && current.id === doc.id) {
           renderMeta();
+          renderClassification();
+        }
         renderList();
       },
       uploadDone: async (id) => {

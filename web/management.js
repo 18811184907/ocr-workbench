@@ -182,7 +182,9 @@
     var tableNode = make('table', undefined, 'hxTable'), head = make('thead'), headRow = make('tr'),
       body = make('tbody');
     columns.forEach(function(column) {
-      headRow.appendChild(make('th', column, column === '操作' ? 'hxActions' : undefined));
+      // 列宽与对齐按列名定（management.css 的 hxCol*），短内容列固定宽度，材料列占满剩余空间。
+      headRow.appendChild(make('th', column, {'操作': 'hxActions', '经办人': 'hxColUser', '页数': 'hxColNum',
+        '识别': 'hxColStatus', '核对': 'hxColReview', '上传时间': 'hxColTime'}[column]));
     });
     head.appendChild(headRow);
     tableNode.appendChild(head);

@@ -343,7 +343,7 @@
       table.setAttribute('role', 'table');
       const header = el('div', undefined, 'model-row model-row-head');
       header.setAttribute('role', 'row');
-      ['名称', '模型名', '接口', '用途', ''].forEach(text => {
+      ['名称', '模型名', '接口', '用途', '操作'].forEach(text => {
         const cell = el('span', text);
         cell.setAttribute('role', 'columnheader');
         header.appendChild(cell);

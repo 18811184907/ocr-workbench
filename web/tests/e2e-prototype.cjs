@@ -255,6 +255,21 @@ async function main(){
     await wait(()=>b.evaluate(`document.querySelector('[data-testid=setting-timeout_seconds]').value==='180'`),'discard restores saved value');
     assert.equal(await b.text(summary),'没有未保存的修改');
     assert.equal(await b.evaluate(`document.querySelector('[data-testid=settings-save]').disabled`),true,'save disabled without changes');
+    // 2026-12-04 美化：账号管理、审计日志、运行状态三页截图；账号表固定列宽，各行同列左边缘对齐。
+    for(const [tab,ready] of [['users','#settings .users-table tbody tr'],['audit','[data-testid=admin-audit-table] tr'],['stats','#settings .v2StatCard']]){
+      await b.click('[data-testid="admin-tab-'+tab+'"]');
+      await wait(()=>b.evaluate(`!!document.querySelector('${ready}')&&!/正在处理/.test(document.querySelector('#settings>.v2Status').textContent)`),'admin '+tab);
+      for(const [w,h] of [[1536,900],[1366,768]]){await p.shot('admin-'+tab,w,h);
+        assert.ok(await b.evaluate('document.documentElement.scrollWidth<=innerWidth'),'admin '+tab+' overflow '+w);}
+    }
+    assert.ok(await b.evaluate(`Array.from(document.querySelectorAll('#settings .users-table tr')).map(r=>Math.round(r.children[1].getBoundingClientRect().left)).every((v,i,a)=>v===a[0])`),'users columns aligned');
+    await b.click('[data-testid="admin-tab-users"]');
+    await wait(()=>b.visible('[data-testid="admin-user-edit-protooperator"]'),'users read-only');
+    assert.equal(await b.evaluate(`document.querySelectorAll('#settings .users-table input:not([type=checkbox])').length`),0,'users read-only by default');
+    await b.click('[data-testid="admin-user-edit-protooperator"]');
+    await wait(()=>b.evaluate(`!!document.querySelector('#settings .users-table tr.is-editing input')`),'user edit row');
+    await p.shot('admin-users-edit',1536,900);
+    await b.click('[data-testid="admin-tab-settings"]');
     await p.logout();await p.login('protooperator','OperatorTemp1234','OperatorFinal1234');
     assert.equal(await b.visible('[data-route="settings"]'),false,'operator settings navigation hidden');
     const forbidden=await b.evaluate('(async()=>{const r=await fetch("/api/admin/settings");return r.status})()');assert.equal(forbidden,403);assert.equal(await b.visible('[data-testid=admin-tab-models]'),false);assert.equal(await b.visible('#settings .v2AdminTabs'),false,'operator settings nav hidden');const modelsForbidden=await b.evaluate('(async()=>{const r=await fetch("/api/admin/models");return r.status})()');assert.equal(modelsForbidden,403);

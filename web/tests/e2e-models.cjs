@@ -95,6 +95,7 @@ async function modelsFlow(b, p, temp) {
   const report = await b.request('/admin/categories', 'POST', {name: '对公报表', description: '多表格报表', layout_mode: true});
   await b.click('[data-testid="admin-tab-categories"]');
   await wait(async () => /开启/.test(await b.text('[data-testid="category-table"]')), 'category layout tag');
+  for(const [w, h] of [[1536, 900], [1366, 768]]) await p.shot('categories-list', w, h);
   await b.click('[data-testid="category-add"]');
   await wait(() => b.visible('[data-testid="category-layout"]'), 'category layout toggle');
   await p.shot('categories-form', 1366, 768);

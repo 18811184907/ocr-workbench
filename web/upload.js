@@ -361,6 +361,37 @@
       }
     }
     ui.$('retry-upload').onclick = ui.guard(retry);
+
+    // 上传中断后（本次会话里已没有原文件）由用户重新选择 PDF，接着上传到同一份材料。
+    function reuploadPdf(doc) {
+      return new Promise((resolve, reject) => {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = '.pdf,application/pdf';
+        input.onchange = async () => {
+          const file = input.files && input.files[0];
+          if(!file) return resolve();
+          if(!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf')
+            return reject(new Error('请选择 PDF 文件'));
+          if(busy)
+            return reject(new Error('正在上传其他材料，请稍后再试'));
+          busy = true;
+          try {
+            await sendPdf(doc, file);
+            ui.toast(file.name + '：已上传，服务器正在拆页');
+            resolve();
+          }
+          catch(error) {
+            reject(error);
+          }
+          finally {
+            busy = false;
+            renderRetry();
+          }
+        };
+        input.click();
+      });
+    }
     for(const id of ['upload-home', 'upload-work'])
       ui.$(id).onclick = () => ui.$('file-input').click();
     ui.$('file-input').onchange = ui.guard(e => importFiles(e.target.files));
@@ -381,6 +412,8 @@
     return {
       importFiles: importFiles,
       renderRetry: renderRetry,
+      retry: retry,
+      reuploadPdf: reuploadPdf,
       refreshCategories: () => (loadingCategories = refreshCategories()),
       categories: () => categories,
       batchIds: id => batches.get(id) || [],

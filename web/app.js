@@ -93,6 +93,8 @@
     settings: () => session.settings(),
     categories: () => uploads.categories(),
     batchIds: id => uploads.batchIds(id),
+    retryUpload: () => uploads.retry(),
+    reuploadPdf: doc => uploads.reuploadPdf(doc),
     route: route,
     onUploadRefresh: async () => work.refresh()
   });

@@ -22,7 +22,7 @@
     const form = el('form', undefined, 'api-client-form category-form');
     form.hidden = true;
     host.appendChild(form);
-    const body = table(host, ['系统名称', '状态', '今日调用', '今日页数', '今日失败', '最近调用', '操作']);
+    const body = table(host, ['系统名称', '状态', '今日调用', '今日页数', '今日失败', '最近调用', '操作'], 'api-clients-table');
     body.setAttribute('data-testid', 'api-client-table');
 
     function closeForm() {
