@@ -301,7 +301,7 @@ class V2Test(unittest.TestCase):
         for raw, mime in [(PNG, 'image/jpeg'), (b'bad', 'image/png'), (b'GIF89a', 'image/gif')]:
             status, value, _ = self.call('PUT', path, raw=raw, mime=mime)
             self.assertEqual((status, value['error']['code']), (415, 'UNSUPPORTED_TYPE'))
-        self.assertEqual(self.call('POST', '/api/documents', {'name': 'too-many', 'page_count': 101})[0], 413)
+        self.assertEqual(self.call('POST', '/api/documents', {'name': 'too-many', 'page_count': 501})[0], 413)
         self.assertEqual(self.call('POST', '/api/documents', {'name': 'bad', 'page_count': 0})[0], 400)
         status, _, _ = self.call('PUT', path, raw=b'', mime='image/png',
                                   headers={'Content-Length': str(self.config.max_image_bytes + 1)})

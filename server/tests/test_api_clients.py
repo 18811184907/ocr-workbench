@@ -54,7 +54,7 @@ class ApiClientTests(unittest.TestCase):
         self.assertEqual(duplicate.exception.code, 'DUPLICATE_NAME')
         self.assertEqual(self.db.one('SELECT COUNT(*) n FROM users')['n'], 1)
         for field, value in [('name', ' '), ('rate_per_minute', True), ('rate_per_minute', 6001),
-                             ('daily_pages', 0), ('max_inflight_pages', 17), ('expires_at', 'bad date'),
+                             ('daily_pages', 0), ('max_inflight_pages', 129), ('expires_at', 'bad date'),
                              ('enabled', 1), ('allowed_ips', ',,')]:
             with self.subTest(field=field, value=value), self.assertRaises(ServiceError) as error:
                 clients.save({field: value}, created['id'])

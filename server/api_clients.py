@@ -12,10 +12,11 @@ import time
 
 from . import audit
 from .db import IntegrityError, now
+from .config import MAX_CONCURRENCY
 from .ocr_client import ServiceError
 
 
-LIMITS = dict(rate_per_minute=(1, 6000), daily_pages=(1, 1000000), max_inflight_pages=(0, 16))
+LIMITS = dict(rate_per_minute=(1, 6000), daily_pages=(1, 1000000), max_inflight_pages=(0, MAX_CONCURRENCY))
 DEFAULTS = dict(name='', allowed_ips='', rate_per_minute=60, daily_pages=2000, max_inflight_pages=0,
                 expires_at=None, enabled=True, note='')
 

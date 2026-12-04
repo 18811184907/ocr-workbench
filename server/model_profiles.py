@@ -7,10 +7,12 @@ from urllib.parse import urlsplit
 
 if __package__:
     from .db import now, IntegrityError
+    from .config import MAX_CONCURRENCY
     from .ocr_client import ServiceError
     from . import audit
 else:
     from db import now, IntegrityError
+    from config import MAX_CONCURRENCY
     from ocr_client import ServiceError
     import audit
 
@@ -82,7 +84,7 @@ def validate(values, builtin=False):
         if field == 'max_tokens' and (type(value) is not int or not 16 <= value <= 65536):
             invalid(field)
         if field in ('timeout_seconds', 'max_concurrency') and value is not None:
-            low, high = (10, 1800) if field == 'timeout_seconds' else (1, 16)
+            low, high = (10, 1800) if field == 'timeout_seconds' else (1, MAX_CONCURRENCY)
             if type(value) is not int or not low <= value <= high:
                 invalid(field)
         if field == 'temperature' and value is not None:

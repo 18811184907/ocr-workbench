@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 DEFAULTS = dict(api_url='', api_key='', model='PaddleOCR-VL-1.6', prompt='OCR:',
                 max_tokens=4096, timeout_seconds=180, max_concurrency=4,
                 queue_wait_seconds=300, max_image_bytes=15728640, upstream_retries=1,
-                max_pages=30, max_file_bytes=31457280, host='127.0.0.1', port=8765,
+                max_pages=500, max_file_bytes=314572800, host='127.0.0.1', port=8765,
                 data_dir=str(Path('/var/lib/ocr-workbench') if sys.platform.startswith('linux')
                              else Path(__file__).resolve().parent.parent / 'data'),
                 cookie_secure=False, trusted_proxy=False, mock=False,
@@ -23,6 +23,9 @@ DEFAULTS.update(pdf_long_edge=2000, image_long_edge=2560, image_retention_days=9
                 session_idle_minutes=30, password_min_length=8, password_require_mix=True)
 DEFAULTS.update(classify_enabled=True, classify_model_id=-1, classify_threshold=80,
                 classify_option_min=10, classify_timeout=15, classify_await_minutes=0)
+# 页识别并发上限（全局、内置模型、按模型、对外接口同时识别页数共用；队列按此数开工作线程）。
+MAX_CONCURRENCY = 128
+
 CLASSIFY_LIMITS = {'classify_model_id': (-1, 2147483647), 'classify_threshold': (50, 99),
                    'classify_option_min': (0, 50), 'classify_timeout': (5, 120),
                    'classify_await_minutes': (0, 1440), 'layout_model_id': (-1, 2147483647)}

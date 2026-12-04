@@ -4,11 +4,11 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 if __package__:
-    from .config import DEFAULTS, CLASSIFY_LIMITS
+    from .config import DEFAULTS, CLASSIFY_LIMITS, MAX_CONCURRENCY
     from .ocr_client import ServiceError
     from . import audit
 else:
-    from config import DEFAULTS, CLASSIFY_LIMITS
+    from config import DEFAULTS, CLASSIFY_LIMITS, MAX_CONCURRENCY
     from ocr_client import ServiceError
     import audit
 
@@ -26,7 +26,7 @@ SPECS = {
     # Hidden per-builtin-model overrides. They are persisted like settings but
     # intentionally omitted from the runtime-parameters page.
     'builtin_timeout_seconds': spec('model', '内置模型超时', 'integer', 10, 1800, '秒'),
-    'builtin_max_concurrency': spec('model', '内置模型并发', 'integer', 1, 16),
+    'builtin_max_concurrency': spec('model', '内置模型并发', 'integer', 1, MAX_CONCURRENCY),
     'classify_enabled': spec('classify', '启用智能识别', 'boolean'),
     'classify_model_id': spec('classify', '分类模型 ID（-1 跟随当前模型）', 'integer',
                               *CLASSIFY_LIMITS['classify_model_id']),
@@ -48,14 +48,14 @@ SPECS = {
     'max_tokens': spec('model', '输出上限', 'integer', 16, 65536),
     'timeout_seconds': spec('model', '模型超时', 'integer', 10, 1800, '秒'),
     'upstream_retries': spec('model', '重试次数', 'integer', 0, 5),
-    'max_concurrency': spec('model', '页识别并发', 'integer', 1, 16),
+    'max_concurrency': spec('model', '页识别并发', 'integer', 1, MAX_CONCURRENCY),
     'max_region_concurrency': spec('model', '局部识别并发', 'integer', 1, 8),
     'pdf_long_edge': spec('image', 'PDF页图长边', 'integer', 1000, 4000, '像素'),
     'pdf_split_concurrency': spec('image', 'PDF 同时拆分数', 'integer', 1, 4),
     'image_long_edge': spec('image', '图片长边', 'integer', 1000, 4096, '像素'),
     'max_image_bytes': spec('image', '单页图片上限', 'integer', 1048576, 50 * 1048576, '字节'),
     'max_file_bytes': spec('image', '文件大小上限', 'integer', 1048576, 500 * 1048576, '字节'),
-    'max_pages': spec('image', '材料页数上限', 'integer', 1, 1000),
+    'max_pages': spec('image', '材料页数上限', 'integer', 1, 2000),
     'max_documents_per_batch': spec('quota', '每人每日材料数上限', 'integer', 1, 5000),
     'max_pages_per_batch': spec('quota', '每人每日页数上限', 'integer', 1, 50000),
     'min_free_disk_mb': spec('quota', '最小可用磁盘空间', 'integer', 100, 1048576, 'MiB'),

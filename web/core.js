@@ -124,7 +124,7 @@
           fail(field, '附加请求体不能含 messages，且不得超过 8 KB');
       }
       else if(field === 'timeout_seconds' || field === 'max_concurrency') {
-        const range = field === 'timeout_seconds' ? [10, 1800] : [1, 16];
+        const range = field === 'timeout_seconds' ? [10, 1800] : [1, 128];
         value = value === null || String(value).trim() === '' ? null : Number(value);
         if(value !== null && (!Number.isInteger(value) || value < range[0] || value > range[1]))
           fail(field, (field === 'timeout_seconds' ? '超时' : '并发上限') + '应为 ' + range[0] + ' 至 ' +

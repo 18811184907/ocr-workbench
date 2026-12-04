@@ -283,8 +283,10 @@ class Revision8Test(unittest.TestCase):
         self.assertEqual(self.detail(doc)['pages'][0]['status'], 'done')
 
     def test_defaults_labels_and_limit_boundaries(self):
-        self.assertEqual(self.app.config.max_file_bytes, 30 * 1024 * 1024)
-        self.assertEqual(self.app.config.max_pages, 30)
+        self.assertEqual(self.app.config.max_file_bytes, 300 * 1024 * 1024)
+        self.assertEqual(self.app.config.max_pages, 500)
+        self.assertEqual(SPECS['max_pages']['max'], 2000)
+        self.app.config.base.max_pages = 30
         self.assertEqual(SPECS['max_documents_per_batch']['label'], '每人每日材料数上限')
         self.assertEqual(SPECS['max_pages_per_batch']['label'], '每人每日页数上限')
         self.create(count=30)

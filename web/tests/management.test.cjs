@@ -176,8 +176,8 @@ test('编辑抽屉：超时与并发留空沿用全局，Esc 与遮罩关闭前�
  drawer.handlers.keydown({key:'Escape',preventDefault(){}});assert.equal(asked,1);assert.equal(drawer.hidden,false);
  mask.handlers.click();assert.equal(asked,2);assert.equal(drawer.hidden,false);
  window.confirm=()=>true;
- limit.value='17';await findTest(h.host,'model-form').handlers.submit({preventDefault(){}});
- assert.equal(h.saved.length,0);assert.match(drawer.textContent,/并发上限应为 1 至 16/);
+ limit.value='129';await findTest(h.host,'model-form').handlers.submit({preventDefault(){}});
+ assert.equal(h.saved.length,0);assert.match(drawer.textContent,/并发上限应为 1 至 128/);
  limit.value='2';await findTest(h.host,'model-form').handlers.submit({preventDefault(){}});
  assert.equal(h.saved[0].id,1);
  assert.equal(h.saved[0].body.timeout_seconds,600);assert.equal(h.saved[0].body.max_concurrency,2);

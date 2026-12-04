@@ -106,7 +106,7 @@ sudo -u ocr /opt/ocr-workbench/.python /opt/ocr-workbench/server/manage.py reset
 | body_timeout_seconds | 请求体整体读取时限，默认 60 秒 | 否 |
 | upstream_retries | 重试 1 次；后端同时接受 retries 别名，主键优先 | 是 |
 | max_image_bytes | 单页图片上限，示例 15728640 字节（15 MiB） | 是 |
-| max_pages / max_file_bytes | 示例单份 100 页、52428800 字节（50 MiB）；PDF 由浏览器转页图后逐页上传 | 是 |
+| max_pages / max_file_bytes | 默认单份 500 页、314572800 字节（300 MiB），页数最多可设 2000；服务器可拆分时整份 PDF 流式上传、服务器逐页拆分，否则浏览器转页图后逐页上传 | 是 |
 | host | 监听地址，默认 127.0.0.1 | 否 |
 | port | 监听端口，默认 8765，范围 1–65535 | 否 |
 | data_dir | 安装固定 /var/lib/ocr-workbench；修改需同时调整服务可写路径、备份和恢复流程 | 否 |

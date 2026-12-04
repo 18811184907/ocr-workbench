@@ -17,6 +17,7 @@ from .grounding import render
 from .categories import Categories
 from .documents import layout_state
 from .model_profiles import ModelProfiles
+from .config import MAX_CONCURRENCY
 
 
 NEAR_LIMIT_RATIO = 0.85
@@ -120,7 +121,8 @@ class QueueWorker:
                                     "AND COALESCE(d.category_status,'routed')='routed' AND d.deleted_at IS NULL ORDER BY p.id")
             for item in pending:
                 self.enqueue(item['id'])
-        for number in range(16):
+        # 工作线程数等于并发上限；实际同时识别页数由 max_concurrency 名额控制。
+        for number in range(MAX_CONCURRENCY):
             thread = threading.Thread(target=self.run, name='ocr-worker-' + str(number), daemon=True)
             self.threads.append(thread)
             thread.start()

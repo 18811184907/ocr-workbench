@@ -38,7 +38,7 @@ class RuntimeSettingsTest(unittest.TestCase):
     def test_four_layers_reset_and_secret_metadata(self):
         settings = self.settings()
         self.assertEqual(settings.max_tokens, 1024)
-        self.assertEqual(settings.max_pages, 30)
+        self.assertEqual(settings.max_pages, 500)
         settings.update({'max_tokens': 2048, 'api_key': 'fictional-secret'})
         self.assertEqual(settings.max_tokens, 2048)
         self.assertNotIn('fictional-secret', json.dumps(settings.items()))
@@ -66,7 +66,7 @@ class RuntimeSettingsTest(unittest.TestCase):
         self.assertEqual(sources['max_tokens'], 'file')
         self.assertEqual(sources['max_pages'], 'default')
         for key, value in [('max_tokens', 15), ('max_tokens', 65537), ('max_pages', True),
-                           ('timeout_seconds', 9), ('max_concurrency', 17), ('api_key', '\n'),
+                           ('timeout_seconds', 9), ('max_concurrency', 129), ('api_key', '\n'),
                            ('api_url', 'ftp://localhost'), ('api_url', 'https://localhost/' + 'x' * 500)]:
             with self.subTest(key=key, value=value), self.assertRaises(ServiceError):
                 settings.update({key: value})

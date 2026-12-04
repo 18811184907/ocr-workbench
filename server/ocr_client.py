@@ -3,6 +3,7 @@ import base64
 import binascii
 import http.client
 import json
+import logging
 import random
 import re
 import socket
@@ -33,6 +34,17 @@ class ServiceError(Exception):
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+
+
+LOG = logging.getLogger('ocr.upstream')
+RETRY_STATUSES = (429, 500, 502, 503, 504)
+
+
+def _retry_after(exc):
+    """Retry-After 只认秒数（0–30），其余形式按指数退避处理。"""
+    value = (exc.headers.get('Retry-After') if exc.headers is not None else None) or ''
+    return min(30, int(value)) if value.strip().isdigit() else None
 
 
 def validate_page(data, config):
@@ -148,9 +160,13 @@ def recognize(data, size, config, mock=False):
                 body = response.read()
             break
         except HTTPError as exc:
-            if exc.code in (502, 503, 504) and attempt < config.upstream_retries:
+            # 限流与服务端错误按指数退避重试（1、2、4 秒，最长 8 秒），服务给了 Retry-After 时按它等待（最长 30 秒）。
+            # 2026-12-03 500 页实测：网关满载时偶发 5xx/429，原先只重试 502–504 且固定等 1 秒，约 2% 页失败。
+            LOG.warning('upstream http %s attempt %s/%s', exc.code, attempt + 1, config.upstream_retries + 1)
+            if exc.code in RETRY_STATUSES and attempt < config.upstream_retries:
+                delay = _retry_after(exc)
                 exc.close()
-                time.sleep(1)
+                time.sleep(delay if delay is not None else min(8, 2 ** attempt))
                 continue
             try:
                 with exc:

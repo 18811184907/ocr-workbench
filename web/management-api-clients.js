@@ -106,7 +106,7 @@
       form.appendChild(label);
       for(const [key, text, initial, min, max] of [
         ['rate_per_minute', '每分钟请求数', 60, 1, 6000], ['daily_pages', '每日页数', 2000, 1, 1000000],
-        ['max_inflight_pages', '同时识别页数（0 表示使用默认值）', 0, 0, 16]
+        ['max_inflight_pages', '同时识别页数（0 表示使用默认值）', 0, 0, 128]
       ]) {
         const number = field(key, text, 'number', initial);
         number.min = min;

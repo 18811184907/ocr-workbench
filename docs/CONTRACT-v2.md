@@ -165,8 +165,8 @@ PageDetail      = {id,page_no,status,text,model_text,model_text_changed:bool,fin
 - 2026-11-14 修订 7（运行参数改由管理员在界面配置，保存即生效，无需改配置文件或重启）：
   - **取值顺序**：环境变量 `OCR_*` > 管理界面保存值（`settings` 表）> 配置文件 > 内置默认。被环境变量锁定的项在界面只读，`source='env'`。配置文件只保留启动与网络安全项：`host`、`port`、`data_dir`、`cookie_secure`、`trusted_proxy`、`mock`、`max_connections`、`body_timeout_seconds`、`header_timeout_seconds`、`service_user`，这些不进界面。
   - **可配置项**（`GET /admin/settings` 返回 `{ok,settings:{items:[Item],mode,upstream_configured}}`，`Item={key,group,label,type,value,default,min?,max?,unit?,source:'ui'|'file'|'default'|'env',editable:bool}`）：
-    - 模型（group=`model`）：`api_url`（仅 http/https，最长 500）、`model`（1–100 字）、`api_key`（只写，见下）、`prompt`（1–500 字，默认 `OCR:`）、`max_tokens`（256–32768，默认 4096）、`timeout_seconds`（10–1800，默认 180）、`upstream_retries`（0–5，默认 1）、`max_concurrency`（1–16，默认 2）、`max_region_concurrency`（1–8，默认 1）。
-    - 页图（group=`image`）：`pdf_long_edge`（1000–4000 像素，默认 2000，PDF 页渲染后长边）、`image_long_edge`（1000–4096，默认 2560，图片缩放后长边）、`max_image_bytes`（1–50 MB，默认 15 MB）、`max_file_bytes`（1–500 MB，默认 50 MB）、`max_pages`（1–1000，默认 100）。
+    - 模型（group=`model`）：`api_url`（仅 http/https，最长 500）、`model`（1–100 字）、`api_key`（只写，见下）、`prompt`（1–500 字，默认 `OCR:`）、`max_tokens`（256–32768，默认 4096）、`timeout_seconds`（10–1800，默认 180）、`upstream_retries`（0–5，默认 1；2026-12-03 起对 429、500、502、503、504 都重试，按 1、2、4 秒指数退避，最长 8 秒，响应带秒数形式的 Retry-After 时按其等待，最长 30 秒）、`max_concurrency`（1–128，默认 2；2026-12-03 上限由 16 改为 128）、`max_region_concurrency`（1–8，默认 1）。
+    - 页图（group=`image`）：`pdf_long_edge`（1000–4000 像素，默认 2000，PDF 页渲染后长边）、`image_long_edge`（1000–4096，默认 2560，图片缩放后长边）、`max_image_bytes`（1–50 MB，默认 15 MB）、`max_file_bytes`（1–500 MB，默认 300 MB）、`max_pages`（1–2000，默认 500）。
     - 配额（group=`quota`）：`max_documents_per_batch`（1–5000）、`max_pages_per_batch`（1–50000）、`min_free_disk_mb`（100–1048576）。
     - 账号与保留（group=`account`）：`image_retention_days`、`session_idle_minutes`（范围同前）、`password_min_length`（6–64，默认 8）、`password_require_mix`（布尔，默认 true，要求同时含字母和数字）。
   - **`PUT /admin/settings`**：`{values:{key:value,...}, reset:[key,...]}`，可只传改动项；`reset` 中的项删除界面保存值、回落到配置文件或默认值。任一项类型或范围不符整体 400（`error.details.key` 指出首个出错项），不部分生效；改 `source='env'` 的项返回 400。保存后立即生效：新请求、新入队页、新会话按新值执行；正在调用模型的页沿用旧值。`max_concurrency` 下调时不打断进行中的页，只限制新开始的页数。
@@ -187,7 +187,7 @@ PageDetail      = {id,page_no,status,text,model_text,model_text_changed:bool,fin
     - 新增 `POST /documents/{id}/recognize`（目标页中有尚未上传原件的页返回 400，什么都不改）：`{scope:'all'|'abnormal'}`。`all` 指全部页，`abnormal` 指 `failed/truncated/empty/cancelled` 页。目标页中有任何一页含人工修改则整体返回 409 `MANUAL_EDIT`（`error.details.pages` 为页码数组），什么都不改；有 `queued/recognizing` 页返回 409 `BUSY_DOCUMENT`；没有目标页返回 400；有原件已清理的目标页返回 410 `IMAGE_PURGED`。成功则目标页全部改 `queued` 入队，返回 `{ok,document:DocumentDetail}`，记一条审计 `recognize_request`（detail `{scope,pages:[页码]}`）。
     - 任何重新识别（单页或整份）若材料已核对，自动退回 `pending` 并记 `review_reset`。
   - **核对放行**：沿用修订 3。界面在存在 `empty/truncated` 页（文本非空）时先弹窗列出这些页，使用者确认后才以 `acknowledged_warnings=true` 提交。
-  - **默认值调整**：`max_file_bytes` 默认 30 MB，`max_pages` 默认 30（原型值，管理员可改）。加密 PDF 由前端拒绝，提示「PDF 已加密，请先解除密码保护」。
+  - **默认值调整**：`max_file_bytes` 默认 30 MB，`max_pages` 默认 30（原型值，管理员可改）。2026-12-03 起默认改为 300 MB、500 页，`max_pages` 上限由 1000 改为 2000，以容纳长合同。加密 PDF 由前端拒绝，提示「PDF 已加密，请先解除密码保护」。
   - **导出**：界面只提供 `txt`、`json` 两种，仍在前端生成后调 `POST /documents/{id}/export` 登记，`masked=false`。
   - **界面不再使用的接口**（保留，不删）：结束作业、局部识别、调整页序、字段与核对清单更新、取消识别。
   - **模型地址**：`api_url` 允许保存为空字符串（未配置），此时识别返回 503 `NOT_CONFIGURED`。
@@ -320,7 +320,7 @@ PageDetail      = {id,page_no,status,text,model_text,model_text_changed:bool,fin
 调用端的请求、返回字段、状态、错误及调用示例见 [OCR 对外接口 v1](API-v1.md)。
 
 - **路由和身份**。六个对外入口为 `POST /api/v1/jobs`、`GET /api/v1/jobs/{id}`、`GET /api/v1/jobs?external_id=…`、`POST /api/v1/jobs/{id}/cancel`、`DELETE /api/v1/jobs/{id}`、`GET /api/v1/categories`。v1 使用 Bearer 密钥，来源地址沿用 trusted_proxy 规则。同一调用方可按业务流水号重复提交并取回原任务。跨调用方访问返回 404。网页接口继续使用原有会话及写请求校验头。
-- **管理员接口**。在 `/api/admin/api-clients` 上 GET 列表、POST 新建，在 `/{id}` 上 PUT 更新，在 `/{id}/rotate` 上 POST 换钥。列表 items 含 name、key_id、allowed_ips、rate_per_minute、daily_pages、max_inflight_pages、expires_at、enabled、note、时间字段和当日 requests/pages/failures。新建与换钥额外返回一次性 api_key。允许 IP 可用逗号或换行分隔，支持单地址和 CIDR。每分钟请求数范围 1–6000，每日页数范围 1–1000000，同时识别页数范围 0–16。默认值分别为 60、2000、0。0 表示页识别并发数的一半，至少 1。
+- **管理员接口**。在 `/api/admin/api-clients` 上 GET 列表、POST 新建，在 `/{id}` 上 PUT 更新，在 `/{id}/rotate` 上 POST 换钥。列表 items 含 name、key_id、allowed_ips、rate_per_minute、daily_pages、max_inflight_pages、expires_at、enabled、note、时间字段和当日 requests/pages/failures。新建与换钥额外返回一次性 api_key。允许 IP 可用逗号或换行分隔，支持单地址和 CIDR。每分钟请求数范围 1–6000，每日页数范围 1–1000000，同时识别页数范围 0–128。默认值分别为 60、2000、0。0 表示页识别并发数的一半，至少 1。
 - **存储与归属**。schema_version 升至 7。新增 api_clients 和按调用方、自然日统计的 api_usage。documents 增加可空 api_client_id 与 external_id，两列组成唯一索引。users.kind 缺省为 person。每个调用方绑定一个 role=operator、kind=service 的内部账号，用于作业归属和审计。其作业每天首次提交时轮换；上一天的未完成页继续识别。服务账号使用调用方的日页额度。旧密钥宽限 24 小时。停用即时生效。
 - **识别结果**。材料和页图沿用网页的存储与入队逻辑。接口材料分类低于阈值或分类失败时转通用模型，保留候选并记 fallback。网页材料沿用修订 17 的确认流程。达到调用方并发上限时，待识别页保持 queued，让出识别位。按任务号查询支持最长 30 秒等待，同时等待上限为每调用方 10 个请求。
 - **历史与审计**。`GET /api/documents` 的列表项增加 api_client（系统名或 null）。管理员可用 api_client_id 过滤，省略表示全部，0 表示网页，正整数表示指定调用方。新增审计动作 api_client_create、api_client_update、api_key_rotate、api_job_create、api_job_cancel、api_job_delete。任务操作归属于内部账号。查询只累计用量。可归属的失败计入 failures，日志与审计详情省略凭据、图片及识别正文。
@@ -345,7 +345,7 @@ PageDetail      = {id,page_no,status,text,model_text,model_text_changed:bool,fin
 
 ### 2026-12-02 修订 22　模型配置页改版与按模型参数
 
-- **按模型参数**。`model_profiles` 增加可空列 `timeout_seconds`（10–1800）与 `max_concurrency`（1–16），SQLite 与 MySQL 升级到 `schema_version=9`。`POST/PUT /api/admin/models` 与列表项都带这两个字段；null 或省略表示沿用运行参数的全局值，超出范围返回 400 `BAD_REQUEST`。默认模型（id 0）的这两项存放在隐藏设置 `builtin_timeout_seconds`、`builtin_max_concurrency`，不在运行参数页显示。
+- **按模型参数**。`model_profiles` 增加可空列 `timeout_seconds`（10–1800）与 `max_concurrency`（1–128，2026-12-03 由 16 放宽），SQLite 与 MySQL 升级到 `schema_version=9`。`POST/PUT /api/admin/models` 与列表项都带这两个字段；null 或省略表示沿用运行参数的全局值，超出范围返回 400 `BAD_REQUEST`。默认模型（id 0）的这两项存放在隐藏设置 `builtin_timeout_seconds`、`builtin_max_concurrency`，不在运行参数页显示。
 - **生效规则**。识别、分类、带坐标定位和拆分前的调用都用所选模型自己的超时（为空时用全局 `timeout_seconds`）。并发按模型计数：同一模型同时进行的调用数不超过 min(模型并发上限, 全局 `max_concurrency`)。某模型满额时，其待识别页挂起等待，不占全局识别位，其他模型的页照常调度。分类、定位等直接调用先等模型名额再等全局名额，超过时限返回 BUSY。修改后对新调用立即生效。
 - **页面**。「设置 → 模型配置」改为上下两部分：上方「识别用」「分类用」两张卡片，各用一个下拉选择模型，改动即保存（外部服务先确认），下方显示该模型的内网或外部、超时、并发；下方「模型库」表格列出名称、模型名、接口、用途（识别、分类、类别：名称、带坐标定位）和操作（测试连接、编辑、删除），正被识别或分类使用的模型不可删除。新增和编辑在右侧抽屉中进行，分基本、调用参数（提示词、输出上限、温度、超时、并发）、高级三组；手机上抽屉占满全屏。原「设为当前使用」按钮取消，改用「识别用」下拉。
 - **删除**。删除被某材料类别单独指定的模型时，该类别改回跟随识别用模型（`categories.model_id` 置空）。

@@ -90,7 +90,7 @@ class ProfileUnitTest(unittest.TestCase):
 
     def test_per_model_timeout_and_concurrency(self):
         # 契约修订 22：两字段可空（沿用全局），超时覆盖全局值，并发交给识别队列按模型计数。
-        for field, low, high in (('timeout_seconds', 10, 1800), ('max_concurrency', 1, 16)):
+        for field, low, high in (('timeout_seconds', 10, 1800), ('max_concurrency', 1, 128)):
             for bad in (low - 1, high + 1, '5', 2.5, True):
                 with self.assertRaises(ServiceError):
                     validate({field: bad})

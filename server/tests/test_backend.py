@@ -103,8 +103,8 @@ class BackendTest(unittest.TestCase):
 
 
     def test_upstream_errors_and_retry_counts(self):
-        for status, count, retryable in [(500, 1, True), (400, 1, False), (502, 2, True),
-                                         (503, 2, True), (504, 2, True), (429, 1, True)]:
+        for status, count, retryable in [(500, 2, True), (400, 1, False), (502, 2, True),
+                                         (503, 2, True), (504, 2, True), (429, 2, True)]:
             with self.subTest(status=status), self.upstream(status, b'fictional-key' + b'x' * 400) as (url, calls):
                 with self.assertRaises(ServiceError) as raised:
                     recognize(page(), len(PNG), self.config(API_URL=url, API_KEY='fictional-key'))
@@ -115,6 +115,13 @@ class BackendTest(unittest.TestCase):
                 self.assertEqual(error.message, '识别失败，请重试或联系管理员')
                 self.assertNotIn('x' * 10, error.message)
                 self.assertEqual(len(calls), count)
+
+    def test_retry_after_seconds_only_and_capped(self):
+        from types import SimpleNamespace
+        from server.ocr_client import _retry_after
+        make = lambda value: SimpleNamespace(headers={} if value is None else {'Retry-After': value})
+        self.assertEqual([_retry_after(make(v)) for v in ('3', '120', 'Wed, 21 Oct 2026 07:28:00 GMT', None)],
+                         [3, 30, None, None])
 
     def test_timeout_no_retry(self):
         with self.upstream(delay=0.15) as (url, calls):

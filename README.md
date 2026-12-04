@@ -53,7 +53,7 @@ PDF 拆页：安装包带上 `pypdfium2` 与 `Pillow`（放在程序目录 `lib/
 | `timeout_seconds` | 180 | 单次调用模型的超时秒数（模型配置里可按模型覆盖） |
 | `max_concurrency` | 4 | 同时识别的页数（模型配置里可按模型再设上限） |
 | `max_documents_per_batch` / `max_pages_per_batch` | 200 / 2000 | 每人每日新建的材料数与页数上限 |
-| `max_file_bytes` / `max_pages` | 30 MB / 30 | 单个文件大小与页数上限 |
+| `max_file_bytes` / `max_pages` | 300 MB / 500 | 单个文件大小与页数上限 |
 | `pdf_split_concurrency` | 1 | 服务器同时拆分的 PDF 份数（1～4） |
 | `min_free_disk_mb` | 1024 | 数据目录剩余空间低于此值时拒绝上传 |
 | `cookie_secure` / `trusted_proxy` | false / false | 经 HTTPS 反向代理部署时均设为 true |
