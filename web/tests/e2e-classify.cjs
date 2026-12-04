@@ -14,6 +14,10 @@ async function classifyFlow(b, p, temp, fresh = false) {
   await wait(() => b.visible('#upload-note'), '智能识别默认选中');
   assert.deepEqual(await b.evaluate('Array.from(document.querySelector("#upload-category").options, x => x.textContent)'),
     ['智能识别（推荐）', '不指定类别', ...names]);
+  // 首页按启用类别展示卡片，仅作说明（修订 24）。
+  await wait(() => b.visible('#home-categories li'), 'home category cards');
+  assert.deepEqual(await b.evaluate('Array.from(document.querySelectorAll("#home-categories b"), x => x.textContent)'), names);
+  assert.equal(await b.evaluate('document.querySelectorAll("#home-categories button,#home-categories a").length'), 0);
   await b.fill('#upload-note', '本次开户使用');
   async function upload(name) {
     const file = path.join(temp, name);

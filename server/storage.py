@@ -19,6 +19,17 @@ def validate_image(raw, mime):
         raise ServiceError('UNSUPPORTED_TYPE', '文件头与图片类型不符或类型不支持', 415)
 
 
+EXTENDED = '\\\\?\\'
+
+
+def _resolve(path):
+    # Windows 下多线程同时建目录时，resolve() 偶尔返回带 \\?\ 扩展前缀的路径，去掉后再比较。
+    text = str(Path(path).resolve())
+    if text.startswith(EXTENDED) and not text.startswith(EXTENDED + 'UNC\\'):
+        text = text[len(EXTENDED):]
+    return Path(text)
+
+
 class Storage:
     def __init__(self, data_dir):
         self.root = Path(data_dir).resolve()
@@ -26,12 +37,12 @@ class Storage:
         self.images.mkdir(parents=True, exist_ok=True)
 
     def _path(self, relative):
-        path = (self.root / relative).resolve()
+        path = _resolve(self.root / relative)
         try:
-            path.relative_to(self.images.resolve())
+            path.relative_to(_resolve(self.images))
         except ValueError:
             raise ValueError('图片路径不在存储目录内')
-        if path == self.images.resolve():
+        if path == _resolve(self.images):
             raise ValueError('图片路径无效')
         return path
 

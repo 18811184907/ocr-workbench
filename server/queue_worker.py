@@ -15,7 +15,7 @@ from .ocr_client import ServiceError, recognize
 from .tidy import tidy, join_strips
 from .grounding import render
 from .categories import Categories
-from .documents import layout_state
+from .documents import layout_state, load_strategy
 from .model_profiles import ModelProfiles
 from .config import MAX_CONCURRENCY
 
@@ -357,7 +357,7 @@ class QueueWorker:
                     self.db.execute("UPDATE pages SET status='queued' WHERE id=? AND status='recognizing'", (page_id,))
                     self.recovering.discard(page_id)
             page = self.db.one('SELECT p.*,d.name,d.page_count,d.user_id,d.batch_id,d.category,d.api_client_id,'
-                               'd.layout_mode,d.layout_source FROM pages p '
+                               'd.layout_mode,d.layout_source,d.strategy FROM pages p '
                                'JOIN documents d ON d.id=p.document_id '
                                "WHERE p.id=? AND p.status='queued' AND d.deleted_at IS NULL "
                                "AND COALESCE(d.category_status,'routed')='routed'",
@@ -369,9 +369,20 @@ class QueueWorker:
             if client_id is not None and self._client_capacity(client_id) <= 0:
                 self.deferred.setdefault(client_id, deque()).append(page_id)
                 return
-            # 按材料类别选模型和提示词；类别未配置或已停用时用当前启用模型。
-            config = Categories(self.config).route(page['category'])
-            fallback = self._layout_config(page, config)
+            # 契约修订 24：按材料取得类别时固定的策略选模型、提示词和版面分析；旧材料按当前类别配置。
+            strategy = load_strategy(page) if hasattr(self.config, 'snapshot') else None
+            unavailable = None
+            if strategy is not None:
+                try:
+                    config = Categories(self.config).route_strategy(strategy)
+                except ServiceError as exc:
+                    config, unavailable = Categories(self.config).route(page['category']), exc
+            else:
+                config = Categories(self.config).route(page['category'])
+            try:
+                fallback = None if unavailable else self._layout_config(page, config, strategy)
+            except ServiceError as exc:
+                fallback, unavailable = None, exc
             if fallback is not None:
                 config, fallback = fallback, config
             model_id, model_limit = model_key(config)
@@ -394,10 +405,12 @@ class QueueWorker:
             data = dict(image='data:{};base64,{}'.format(page['image_mime'], base64.b64encode(raw).decode('ascii')),
                         filename=page['name'], page=page['page_no'], pages=page['page_count'], request_id=str(page_id))
             try:
+                if unavailable is not None:
+                    raise unavailable
                 text, finish, usage = self._recognize(dict(data), len(raw), self.slots, admitted=True,
                                                       config=config, raw=True)
             except ServiceError:
-                if fallback is None or not getattr(config, 'layout_fallback', True):
+                if unavailable is not None or fallback is None or not getattr(config, 'layout_fallback', False):
                     raise
                 # 契约修订 23：版面分析失败时本页改用常规识别一次，并在结束原因中留下标记。
                 config, fallback = fallback, None
@@ -426,17 +439,28 @@ class QueueWorker:
                         regions if not error else None)
             self._release_deferred(page['api_client_id'])
 
-    def _layout_config(self, page, routed):
-        """复杂版面材料的调用配置；未启用、服务被删除或材料不走复杂版面时返回 None。"""
-        if not hasattr(self.config, 'snapshot') or getattr(routed, 'layout_model_id', -1) == -1:
+    def _layout_config(self, page, routed, strategy=None):
+        """复杂版面材料的调用配置；材料不走复杂版面或未配置服务时返回 None。
+        按固定策略走版面分析而服务已被删除时明确报错，不静默改为常规识别（契约修订 24）。"""
+        if not hasattr(self.config, 'snapshot'):
             return None
-        if not layout_state(self.db, page)['layout_mode']:
+        if strategy is not None:
+            if not strategy.get('layout'):
+                return None
+            layout_id = strategy.get('layout_model_id', -1)
+        else:
+            if not layout_state(self.db, page)['layout_mode']:
+                return None
+            layout_id = getattr(routed, 'layout_model_id', -1)
+        if layout_id in (-1, None):
             return None
         try:
-            profile = ModelProfiles(self.config).get(routed.layout_model_id)
+            profile = ModelProfiles(self.config).get(layout_id)
         except ServiceError:
-            return None
-        if profile['protocol'] != 'paddlex_layout':
+            profile = None
+        if not profile or profile['protocol'] != 'paddlex_layout':
+            if strategy is not None:
+                raise ServiceError('MODEL_UNAVAILABLE', '该材料所用版面分析服务已删除，请联系管理员', 409)
             return None
         config = self.config.snapshot(profile)
         config.model_label = '版面分析 · ' + profile['name'] if not config.mock else '模拟模式 · 版面分析'

@@ -138,18 +138,6 @@
   }));
   logout.id = 'logout';
   $('user-menu').append(password, logout);
-  OCRSamples.forEach((sample, i) => {
-    const b = ui.button('', ui.guard(() => work.addSample(i)), 'sample-card');
-    b.setAttribute('aria-label', '体验' + sample.category + '示例');
-    const preview = ui.el('div', undefined, 'sample-preview'), paper = ui.el('div', sample
-      .title, 'mini-paper');
-    for(let n = 0;n < 5;n++)
-      paper.append(ui.el('i'));
-    preview.append(paper);
-    b.append(preview, ui.el('b', sample.category), ui.el('small', sample.tag), ui.el('span',
-      '↗', 'arrow'));
-    $('sample-grid').append(b);
-  });
   document.addEventListener('click', e => {
     if(!$('user-menu').contains(e.target) && e.target !== $('user-menu-btn'))
       $('user-menu').hidden = true;

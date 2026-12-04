@@ -8,7 +8,8 @@ import time
 from datetime import datetime, timedelta
 
 from .db import now
-from .documents import Documents, fail
+from .documents import Documents, fail, save_strategy
+from .categories import Categories
 from .model_profiles import ModelProfiles
 from .ocr_client import ServiceError
 
@@ -196,7 +197,10 @@ class Classifier:
         cfg = self.settings.snapshot()
         try:
             items, question = self._predict(doc, self._categories(), cfg, previous)
-        except (ServiceError, OSError):
+        except (ServiceError, OSError) as exc:
+            # 分类服务异常：记录日志，交给问答确认或（对外接口）落到「其他材料」。
+            logging.getLogger('ocr.classify').warning('classify failed for document %s: %s', doc['id'],
+                                                     getattr(exc, 'code', type(exc).__name__))
             items, question = [], QUESTION
         with self.db.lock:
             if self.stopping.is_set():
@@ -229,7 +233,7 @@ class Classifier:
                 if auto:
                     self._route(doc, top['category'], 'model')
                 elif fallback:
-                    self._route(doc, '未分类', 'fallback')
+                    self._route(doc, Categories(self.settings).fallback_name(), 'fallback')
                 else:
                     self.db.execute("UPDATE documents SET category_status='awaiting',version=version+1,updated_at=? "
                                     "WHERE id=?", (now(), doc['id']))
@@ -240,6 +244,8 @@ class Classifier:
         stamp = now()
         self.db.execute("UPDATE documents SET category=?,category_source=?,category_status='routed',updated_at=?,"
                         'version=version+1 WHERE id=?', (category, source, stamp, doc['id']))
+        user_layout = bool(doc['layout_mode']) if doc.get('layout_source') == 'user' and             doc.get('layout_mode') is not None else None
+        save_strategy(self.db, self.worker.config, doc['id'], category, user_layout)
         self.db.execute('UPDATE category_feedback SET final=? WHERE document_id=? AND final IS NULL',
                         (category, doc['id']))
         pages = self.db.query("SELECT id FROM pages WHERE document_id=? AND status='waiting' AND image_path IS NOT NULL "
@@ -267,7 +273,7 @@ class Classifier:
                 self._choice(value)
                 final = value
             elif kind == 'use_default' and value is True:
-                final = '未分类'
+                final = Categories(self.settings).fallback_name()
             elif kind == 'description' and isinstance(value, str) and 1 <= len(value.strip()) <= 200:
                 if previous['round'] >= 2:
                     fail('CONFLICT', '请选择类别或使用通用模型', 409)
@@ -312,5 +318,5 @@ class Classifier:
             for doc in docs:
                 since = json.loads(doc['classify_result'] or '{}').get('awaiting_since') or doc['updated_at']
                 if since <= cutoff:
-                    self._route(doc, '未分类', 'fallback')
+                    self._route(doc, Categories(self.settings).fallback_name(), 'fallback')
                     self.docs.event('classify_timeout', doc, None, '', detail={'minutes': minutes})

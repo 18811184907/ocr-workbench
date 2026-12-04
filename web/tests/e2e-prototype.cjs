@@ -239,7 +239,7 @@ async function main(){
     await wait(()=>b.visible('[data-testid="setting-timeout_seconds"]'),'settings loaded');
     assert.equal(await b.evaluate('document.querySelectorAll("#settings h1").length'),1,'settings single h1');
     assert.equal(await b.text('#settings h1'),'运行参数');
-    assert.equal(await b.evaluate('getComputedStyle(document.querySelector("#settings h1")).fontSize'),'18px');
+    assert.equal(await b.evaluate('getComputedStyle(document.querySelector("#settings h1")).fontSize'),'15px');
     const setting='[data-testid="setting-timeout_seconds"]';await b.fill(setting,'1');await b.click('[data-testid="settings-save"]');
     await wait(()=>b.evaluate('document.querySelector("[data-testid=setting-timeout_seconds]").getAttribute("aria-invalid")==="true"||!!document.querySelector("[data-testid=setting-timeout_seconds]:invalid")'),'invalid settings rejected');
     assert.notEqual((await b.request('/admin/settings')).settings.items.find(i=>i.key==='timeout_seconds').value,1,'invalid setting must not persist');
@@ -269,16 +269,12 @@ async function main(){
     await pendingFlow(b,p,temp);
     await p.route('home');
     for(const [w,h] of [[1536,900],[1366,768]])await p.shot('home',w,h);
-    await b.click('#sample-grid button');
-    await wait(async()=>/示例/.test(await b.text('#current-meta')),'sample workspace');
-    await wait(async()=>{
-      const rows=await b.evaluate('Array.from(document.querySelectorAll("#document-list button b"),e=>e.textContent)');
-      return /示例/.test(rows[0]||'')&&rows.includes(names[0]);
-    },'sample first and uploaded material both in recent list');
-    const sampleName=await b.text('#current-name');
-    for(const [w,h] of [[1536,900],[1366,768]])await p.shot('sample-workspace',w,h,sampleName);
+    // 首页展示启用的材料类别（修订 24），原示例卡片已去掉。
+    assert.equal(await b.evaluate('!!document.querySelector("#sample-grid")'),false,'sample cards removed');
+    assert.equal(await b.visible('#home-categories-section'),false,'no enabled categories, section hidden');
+    await p.route('workspace');
     await b.clickText('#document-list button b',names[0]);
-    await wait(async()=>(await b.text('#current-name'))===names[0],'reopen uploaded material after sample');
+    await wait(async()=>(await b.text('#current-name'))===names[0],'reopen uploaded material');
     const edited='虚构测试材料\n人工修改自动保存验证 123.00';await p.edit(edited);
     await wait(async()=>(await p.detail(names[0])).pages[0].text===edited,'saved to server');
     await p.reload();await wait(()=>b.visible('#home'),'home after refresh');await p.route('workspace');await wait(async()=>/proto-main/.test(await b.text('#document-list')),'refresh document list');await b.clickText('#document-list button b',names[0]);await wait(async()=>(await b.text('#current-name'))===names[0],'reopen after refresh');

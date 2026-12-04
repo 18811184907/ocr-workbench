@@ -4,10 +4,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
     <title>勘文·OCR</title>
-    <link rel="stylesheet" href="style.css?v=20261203a">
+    <link rel="stylesheet" href="style.css?v=20261203d">
     <link rel="stylesheet" href="workspace.css?v=20261129b">
-    <link rel="stylesheet" href="responsive.css?v=20261202a">
-    <link rel="stylesheet" href="management.css?v=20261203c">
+    <link rel="stylesheet" href="responsive.css?v=20261203b">
+    <link rel="stylesheet" href="management.css?v=20261203e">
   </head>
   <body>
     <header class="topbar">
@@ -62,15 +62,14 @@
         </label>
         <div class="home-hint" id="retention-hint"></div>
       </section>
-      <section class="samples">
+      <section class="samples" id="home-categories-section" hidden>
         <div class="section-heading">
           <div>
-            <h2>先用示例体验</h2>
-            <p>五类银行常见材料，均为虚构样张</p>
+            <h2>支持的材料类别</h2>
+            <p>智能识别自动归类，各类按配置选用识别模型与版面分析</p>
           </div>
-          <span>点击任意示例进入核对工作台 ↗</span>
         </div>
-        <div id="sample-grid" class="sample-grid"></div>
+        <ul class="category-grid" id="home-categories" aria-label="支持的材料类别"></ul>
       </section>
       <div class="home-flow">
         <span>
@@ -303,14 +302,14 @@
     <script src="samples.js?v=20261120a"></script>
     <script src="editor.js?v=20261120a"></script>
     <script src="session.js?v=20261127a"></script>
-    <script src="management-common.js?v=20261201a"></script>
+    <script src="management-common.js?v=20261203a"></script>
     <script src="management-models.js?v=20261203c"></script>
-    <script src="management-categories.js?v=20261203a"></script>
+    <script src="management-categories.js?v=20261203b"></script>
     <script src="management-api-clients.js?v=20261203a"></script>
     <script src="management-admin.js?v=20261203a"></script>
     <script src="management.js?v=20261130a"></script>
     <script src="workspace.js?v=20261201a"></script>
-    <script src="upload.js?v=20261203a"></script>
-    <script src="app.js?v=20261129b"></script>
+    <script src="upload.js?v=20261203c"></script>
+    <script src="app.js?v=20261203a"></script>
   </body>
 </html>

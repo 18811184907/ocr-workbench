@@ -233,7 +233,7 @@ MYSQL_CATEGORIES = """CREATE TABLE IF NOT EXISTS categories(id INTEGER PRIMARY K
 MYSQL_SCHEMA = [sql + ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci'
                 for sql in MYSQL_SCHEMA]
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 CLASSIFY_COLUMNS = (('category_source', 'VARCHAR(16)'), ('category_status', 'VARCHAR(16)'),
                     ('classify_result', 'TEXT'), ('classify_ms', 'INTEGER'), ('user_note', 'TEXT'))
 
@@ -273,7 +273,7 @@ class Database:
                     self.execute(statement)
                 self.execute('INSERT INTO schema_version VALUES(3)')
                 version = 3
-            elif version not in (3, 4, 5, 6, 7, 8, 9, 10):
+            elif version not in (3, 4, 5, 6, 7, 8, 9, 10, 11):
                 raise ValueError('Unsupported MySQL schema version')
             if version < 4:
                 # MySQL DDL commits implicitly: tolerate a restart after ADD COLUMN.
@@ -293,6 +293,8 @@ class Database:
                 self._migrate_model_profiles()
             if version < 10:
                 self._migrate_layout()
+            if version < 11:
+                self._migrate_strategy()
             return
         with self.transaction():
             self.conn.execute('CREATE TABLE IF NOT EXISTS schema_version(version INTEGER NOT NULL)')
@@ -336,11 +338,27 @@ class Database:
                 self._migrate_model_profiles()
             if version < 10:
                 self._migrate_layout()
+            if version < 11:
+                self._migrate_strategy()
 
     def _columns(self, table):
         if self.backend == 'mysql':
             return {row['Field'] for row in self.query('SHOW COLUMNS FROM ' + table)}
         return {row['name'] for row in self.query('PRAGMA table_info(' + table + ')')}
+
+    def _migrate_strategy(self):
+        """契约修订 24：类别编码、类别级版面分析服务、材料提交时固定的识别策略。"""
+        for table, name, definition in (('categories', 'code', 'VARCHAR(32) NULL'),
+                                        ('categories', 'layout_model_id', 'INTEGER NULL'),
+                                        ('documents', 'strategy', 'TEXT NULL')):
+            if name not in self._columns(table):
+                self.execute('ALTER TABLE {} ADD COLUMN {} {}'.format(table, name, definition))
+        if self.backend == 'mysql':
+            if not self.one("SHOW INDEX FROM categories WHERE Key_name='categories_code'"):
+                self.execute('CREATE UNIQUE INDEX categories_code ON categories(code)')
+        else:
+            self.execute('CREATE UNIQUE INDEX IF NOT EXISTS categories_code ON categories(code)')
+        self.execute('UPDATE schema_version SET version=11')
 
     def _migrate_layout(self):
         """契约修订 23：复杂版面模式。类别默认值、材料本次模式，以及版面分析服务协议。"""

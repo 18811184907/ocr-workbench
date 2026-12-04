@@ -55,7 +55,9 @@ class Jobs:
         candidates = json.loads(doc['classify_result'] or '{}').get('candidates') or []
         classification = dict(source=doc['category_source'], candidates=candidates,
                               p=candidates[0].get('p') if candidates else None)
+        code = self.db.one('SELECT code FROM categories WHERE name=?', (doc['category'],))
         return dict(id=doc['id'], name=doc['name'], external_id=doc['external_id'], category=doc['category'],
+                    category_code=code['code'] if code else None,
                     layout_mode=layout_state(self.db, doc)['layout_mode'], classification=classification, pages=pages, text='\n\n'.join(p['text'] for p in pages),
                     status=status, created_at=doc['created_at'],
                     finished_at=max(p['updated_at'] for p in rows) if status in TERMINAL else None)
@@ -142,6 +144,15 @@ class Jobs:
             staged.append((item, kind, len(image)))
 
     def category(self, fields, default):
+        # 契约修订 24：可用 category_code（类别编码）指定类别，优先于 category。
+        code = fields.get('category_code')
+        if code is not None:
+            row = None
+            if isinstance(code, str) and code:
+                row = self.db.one('SELECT name FROM categories WHERE code=? AND enabled=1', (code,))
+            if not row:
+                fail(message='类别编码无效或类别已停用')
+            return row['name']
         category = fields.get('category', default)
         if 'category' in fields and category != '智能识别':
             if not isinstance(category, str) or not self.db.one(

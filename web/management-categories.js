@@ -12,7 +12,7 @@
   // 不用 form.name 取控件：HTMLFormElement.name 是表单自身的属性。
   function formValues(form) {
     const model = form.model.value;
-    return {
+    const values = {
       name: form.name.value.trim(),
       description: form.description.value,
       model_id: model === '' ? null : Number(model),
@@ -21,6 +21,12 @@
       layout_mode: !!(form.layout && form.layout.checked),
       sort: Number(form.sort.value) || 0
     };
+    // 契约修订 24：编码与版面分析模型。
+    if(form.code)
+      values.code = form.code.value.trim();
+    if(form.layoutModel)
+      values.layout_model_id = form.layoutModel.value === '' ? null : Number(form.layoutModel.value);
+    return values;
   }
 
   function mount(host, options) {
@@ -28,7 +34,8 @@
     let items = [], models = [], editing = null, serial = 0;
     const head = el('div', undefined, 'v2PaneHead'), headText = el('div', undefined, 'v2PaneTitle');
     headText.appendChild(el('h2', '材料类别'));
-    headText.appendChild(el('p', '每类可指定识别模型和专用提示词；上传时选了该类别的材料按此识别。', 'v2PaneDesc'));
+    headText.appendChild(el('p', '每类独立配置识别模型、提示词和版面分析；智能识别分类后或上传时手动指定的材料按此识别。' +
+      '配置修改只影响之后提交的材料。', 'v2PaneDesc'));
     head.appendChild(headText);
     const add = button('新增类别', () => open(null), 'btn primary');
     add.setAttribute('data-testid', 'category-add');
@@ -42,7 +49,7 @@
     host.appendChild(layout);
     const list = el('div', undefined, 'table-card management-table category-list');
     const tableNode = el('table', undefined, 'v2Table'), thead = el('thead'), headRow = el('tr');
-    ['类别', '说明', '识别方式', '启用', '操作'].forEach(text => headRow.appendChild(el('th', text)));
+    ['材料类别', '识别模型', '版面分析', '启用', '操作'].forEach(text => headRow.appendChild(el('th', text)));
     thead.appendChild(headRow);
     const body = el('tbody');
     body.setAttribute('data-testid', 'category-table');
@@ -64,21 +71,33 @@
       if(hint)
         wrap.appendChild(el('small', hint, 'category-hint'));
       form.appendChild(wrap);
+      node.fieldWrap = wrap;
       return node;
     }
     const name = field('名称', el('input'));
     name.name = 'category_name';
     name.maxLength = 50;
+    const code = field('编码', el('input'), '小写字母开头，可含数字、下划线、短横线，最长 32 位；唯一，供系统和对外接口指定类别。');
+    code.name = 'category_code';
+    code.maxLength = 32;
+    code.setAttribute('data-testid', 'category-code');
     const description = field('说明', el('textarea'), '写清这类材料长什么样、有哪些标志性内容、和相近类别怎么区分。');
     description.name = 'category_description';
     description.maxLength = 2000;
     description.rows = 5;
     const model = field('识别模型', el('select'));
     model.name = 'category_model';
-    const prompt = field('专用提示词（选填）', el('textarea'), '留空则使用所选模型自己的提示词。');
+    const prompt = field('识别提示词（选填）', el('textarea'),
+      '留空则使用所选模型自己的提示词。默认模型 PaddleOCR-VL 只认「OCR:」指令，请留空；通用视觉模型可填入本类建议提示词。');
     prompt.name = 'category_prompt';
     prompt.maxLength = 2000;
-    prompt.rows = 3;
+    prompt.rows = 4;
+    const suggest = button('填入本类建议提示词', () => {
+      if(editing && editing.suggested_prompt)
+        prompt.value = editing.suggested_prompt;
+    }, 'btn link');
+    suggest.setAttribute('data-testid', 'category-suggest');
+    form.appendChild(suggest);
     const sort = field('排序', el('input'), '数字小的排前面。');
     sort.name = 'category_sort';
     sort.type = 'number';
@@ -89,8 +108,16 @@
     layoutMode.name = 'category_layout';
     layoutMode.setAttribute('data-testid', 'category-layout');
     layoutWrap.appendChild(layoutMode);
-    layoutWrap.appendChild(el('span', '复杂版面：默认先做版面分析再识别（表格多、多栏、表单类材料）'));
+    layoutWrap.appendChild(el('span', '版面分析：先做版面分析再识别（表格多、多栏的材料）'));
     form.appendChild(layoutWrap);
+    const layoutModel = field('版面分析模型', el('select'), '留空则用「模型配置」页所选的版面分析模型。');
+    layoutModel.name = 'category_layout_model';
+    layoutModel.setAttribute('data-testid', 'category-layout-model');
+    const layoutModelField = layoutModel.fieldWrap;
+    function syncLayout() {
+      layoutModelField.hidden = !layoutMode.checked;
+    }
+    layoutMode.addEventListener('change', syncLayout);
     const enabledWrap = el('label', undefined, 'category-check');
     const enabled = el('input');
     enabled.type = 'checkbox';
@@ -124,16 +151,33 @@
       model.value = selected === null || selected === undefined ? '' : String(selected);
     }
 
+    function fillLayoutModels(selected) {
+      layoutModel.textContent = '';
+      const follow = el('option', '默认（模型配置页所选）');
+      follow.value = '';
+      layoutModel.appendChild(follow);
+      models.filter(item => item.protocol === 'paddlex_layout').forEach(item => {
+        const option = el('option', item.name);
+        option.value = String(item.id);
+        layoutModel.appendChild(option);
+      });
+      layoutModel.value = selected === null || selected === undefined ? '' : String(selected);
+    }
+
     function open(item) {
       editing = item;
       formTitle.textContent = item ? '编辑：' + item.name : '新增类别';
       name.value = item ? item.name : '';
+      code.value = item && item.code ? item.code : '';
+      suggest.hidden = !(item && item.suggested_prompt);
       description.value = item ? item.description : '';
       prompt.value = item ? item.prompt : '';
       sort.value = String(item ? item.sort : (items.length ? items[items.length - 1].sort + 1 : 0));
       enabled.checked = item ? item.enabled : true;
       layoutMode.checked = !!(item && item.layout_mode);
       fillModels(item ? item.model_id : null);
+      fillLayoutModels(item ? item.layout_model_id : null);
+      syncLayout();
       form.hidden = false;
       name.focus();
     }
@@ -144,7 +188,9 @@
     }
 
     async function submit() {
-      const values = formValues({name, description, model, prompt, enabled, sort, layout: layoutMode});
+      const values = formValues({name, code, description, model, prompt, enabled, sort, layout: layoutMode, layoutModel});
+      if(!values.layout_mode)
+        values.layout_model_id = null;
       if(!values.name) {
         status.textContent = '请填写类别名称';
         name.focus();
@@ -161,7 +207,10 @@
         await load();
       }
       catch(error) {
-        status.textContent = error.code === 'DUPLICATE_NAME' ? '类别名称已存在' : (error.message || '保存失败，请重试');
+        status.textContent = error.code === 'DUPLICATE_NAME' ? '类别名称已存在' :
+          error.code === 'DUPLICATE_CODE' ? '类别编码已存在' :
+          error.details && error.details.field === 'code' ? '编码格式不对：小写字母开头，可含数字、下划线、短横线' :
+          (error.message || '保存失败，请重试');
       }
       finally {
         save.disabled = false;
@@ -179,15 +228,22 @@
       }
       items.forEach(item => {
         const row = el('tr');
-        row.appendChild(el('td', item.name, 'category-name'));
-        const desc = el('td', item.description || '—', 'category-desc');
-        desc.title = item.description;
-        row.appendChild(desc);
-        const how = el('td');
-        how.appendChild(el('span', item.model_id === null ? '跟随当前启用模型' : (item.model_name || '模型已删除')));
-        if(item.layout_mode)
-          how.appendChild(el('span', '复杂版面', 'category-tag-layout'));
-        row.appendChild(how);
+        const nameCell = el('td', undefined, 'category-name');
+        nameCell.appendChild(el('span', item.name));
+        if(item.code)
+          nameCell.appendChild(el('small', item.code, 'category-code'));
+        nameCell.title = item.description || '';
+        row.appendChild(nameCell);
+        row.appendChild(el('td', item.model_id === null ? '跟随当前启用模型' : (item.model_name || '模型已删除')));
+        const layoutCell = el('td');
+        if(item.layout_mode) {
+          layoutCell.appendChild(el('span', '开启', 'category-tag-layout'));
+          layoutCell.appendChild(el('small', item.layout_model_id === null || item.layout_model_id === undefined ?
+            '默认服务' : (item.layout_model_name || '服务已删除'), 'category-code'));
+        }
+        else
+          layoutCell.appendChild(el('span', '关闭', 'muted'));
+        row.appendChild(layoutCell);
         row.appendChild(el('td', item.enabled ? '启用' : '停用', item.enabled ? '' : 'muted'));
         const ops = el('td', undefined, 'category-ops');
         ops.appendChild(button('编辑', () => open(item), 'btn link'));

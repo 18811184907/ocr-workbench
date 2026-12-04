@@ -109,6 +109,15 @@ class FoundationTest(unittest.TestCase):
         for content, mime in [(raw, 'image/jpeg'), (b'\x89PNG', 'image/png'), (raw, 'image/gif')]:
             with self.assertRaises(ServiceError): storage.save(content, mime)
         with self.assertRaises((ValueError, ServiceError)): storage.read('../escape')
+        # Windows 多线程下 resolve() 偶尔带扩展前缀：仍应判为存储目录内。
+        from unittest.mock import patch
+        from server import storage as storage_module
+        real = Path.resolve
+        def prefixed(path, *args, **kwargs):
+            value = real(path, *args, **kwargs)
+            return Path(storage_module.EXTENDED + str(value)) if value.name.endswith('.png') else value
+        with patch.object(Path, 'resolve', prefixed):
+            self.assertEqual(storage.read(relative), raw)
         user, _ = self.security.create_user('tester', 'Tester', 'operator')
         batch = self.db.execute("INSERT INTO batches(user_id,status,created_at) VALUES (?,'open',?)", (user['id'], now())).lastrowid
         old = (datetime.now().astimezone() - timedelta(days=91)).isoformat()

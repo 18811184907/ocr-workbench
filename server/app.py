@@ -28,6 +28,7 @@ if __package__:
     from .db import now
     from .config import load_config
     from .api import Application, route_exists
+    from .categories import Categories
     from .ocr_client import ServiceError
     from .pdf_jobs import receive
 else:
@@ -38,6 +39,7 @@ else:
         if _directory not in sys.path:
             sys.path.insert(0, _directory)
     from server.api_clients import add_usage
+    from server.categories import Categories
     from server.db import now
     from server.config import load_config
     from server.api import Application, route_exists
@@ -514,6 +516,14 @@ def main():
         else:
             print('启动失败：{}'.format(exc), file=sys.stderr)
         return 2
+    # 契约修订 24：正式启动时补建预置九类材料（只执行一次；测试直接建服务，不走这里）。
+    if getattr(config, 'seed_categories', True):
+        try:
+            result = Categories(server.application.config).seed_presets()
+            if result and result['created']:
+                logging.getLogger('ocr.server').info('category presets created: %s', len(result['created']))
+        except Exception:
+            logging.getLogger('ocr.server').exception('category presets failed')
     import os
     pidfile = Path(config.data_dir) / 'server.pid'
     pidfile.write_text(json.dumps(dict(pid=os.getpid(), host=server.server_address[0], port=server.server_port)), encoding='utf-8')

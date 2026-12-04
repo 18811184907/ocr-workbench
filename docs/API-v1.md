@@ -35,7 +35,19 @@
 
 PDF 整份提交与单页直传相同：请求体为 PDF 文件原始字节，`Content-Type: application/pdf`，参数放查询串。服务器检查文件大小、页数上限和当日页数额度后立即返回任务号，随后在后台逐页拆成图片，拆出一页识别一页。拆分期间 `job.status` 为 `splitting`，`pages` 中尚未拆出的页为 `waiting`。加密 PDF 返回 400 `PDF_ENCRYPTED`，损坏的 PDF 返回 400 `PDF_INVALID`。拆分中途失败时，已拆出的页照常识别，其余页为 `failed`，错误码为 `PDF_SPLIT_FAILED` 或 `PDF_SPLIT_TIMEOUT`，任务最终为 `partial` 或 `failed`。JSON 多页提交不接受 `application/pdf`。
 
-`external_id` 最多 100 字。建议在首次提交前生成并保存。网络超时后用同一流水号重试，服务返回原任务，页数只计一次。流水号在本调用方内唯一。软删除后仍保留流水号，用原流水号查询或重提将返回 404。省略类别时按“图片”处理。也可填写启用的类别名或“智能识别”。智能分类达到阈值时按类别选模型；低于阈值或分类失败时使用通用模型，类别为“未分类”，候选保存在结果中。
+`external_id` 最多 100 字。建议在首次提交前生成并保存。网络超时后用同一流水号重试，服务返回原任务，页数只计一次。流水号在本调用方内唯一。软删除后仍保留流水号，用原流水号查询或重提将返回 404。省略类别时按“图片”处理。也可填写启用的类别名或“智能识别”。智能分类达到阈值时按类别选模型；低于阈值或分类失败时使用通用模型，类别为“其他材料”（管理员未启用该类别时为“未分类”），候选保存在结果中。
+
+也可用 `category_code` 按类别编码指定类别（JSON 字段或查询串），同时给出时优先于 `category`。编码须属于启用中的类别，否则返回 400 `BAD_REQUEST`。系统预置九类材料的编码如下，管理员自建类别的编码以「材料类别」页为准：
+
+| 编码 | 类别 | 编码 | 类别 |
+|---|---|---|---|
+| `certificate` | 证照证件 | `trade_document` | 贸易单据 |
+| `bank_statement` | 银行流水 | `business_form` | 业务表单 |
+| `voucher` | 票据凭证 | `general_document` | 通用文档 |
+| `financial_statement` | 财务报表 | `other` | 其他材料 |
+| `contract` | 合同协议 | | |
+
+返回的 `job.category_code` 为最终类别的编码，无编码时为 `null`。
 
 可选 `layout` 指定是否走复杂版面模式（先做版面分析再逐块识别，适合表格多、多栏、表单类材料）。JSON 提交填布尔值，查询串填 `true`、`false`、`1` 或 `0`。省略时按材料最终类别的默认设置；管理员未启用版面分析服务时按常规识别。取值无效返回 400 `BAD_REQUEST`。返回的 `job.layout_mode` 为本任务实际采用的模式。
 
@@ -48,7 +60,7 @@ PDF 整份提交与单页直传相同：请求体为 PDF 文件原始字节，`C
   "ok": true,
   "job": {
     "id": 1024, "external_id": "CRM-001", "name": "开户申请",
-    "status": "done", "category": "未分类", "layout_mode": false,
+    "status": "done", "category": "其他材料", "category_code": "other", "layout_mode": false,
     "classification": {"source":"fallback","p":0.62,"candidates":[{"category":"开户","p":0.62,"reason":"首页含申请人信息"}]},
     "pages": [{"page_no":1,"status":"done","text":"示例正文","error_code":null,"error_message":null}],
     "text": "示例正文", "created_at": "2026-11-29T10:00:00+08:00", "finished_at": "2026-11-29T10:00:12+08:00"

@@ -259,7 +259,7 @@ class MigrationTest(unittest.TestCase):
             conn.close()
             db = database(self, folder)
             try:
-                self.assertEqual(db.one('SELECT version FROM schema_version')['version'], 10)
+                self.assertEqual(db.one('SELECT version FROM schema_version')['version'], 11)
                 self.assertEqual(db.one("SELECT value FROM settings WHERE `key`='model'")['value'], '"preserved"')
                 self.assertIn('model_label', [r['name'] for r in db.query('PRAGMA table_info(pages)')])
                 self.assertEqual(db.query('SELECT * FROM model_profiles'), [])
@@ -270,7 +270,7 @@ class MigrationTest(unittest.TestCase):
     def test_future_schema_rejected(self):
         with tempfile.TemporaryDirectory() as folder:
             db = database(self, folder)
-            db.execute('UPDATE schema_version SET version=11')
+            db.execute('UPDATE schema_version SET version=12')
             db.close()
             with self.assertRaises(ValueError):
                 database(self, folder)
@@ -458,9 +458,13 @@ class ModelsHTTPTest(unittest.TestCase):
             self.admin_call('PUT', '/active', {'id': two['id']})
             self.upload(document, 2)
             detail = self.wait_document(document)
-            self.assertEqual([p['text'] for p in detail['pages']], ['first', 'second'])
-            self.assertEqual([p['model_label'] for p in detail['pages']], ['First · vision', 'Second · vision'])
-            self.assertEqual((len(calls1), len(calls2)), (1, 1))
+            # 契约修订 24：已提交材料保留提交时的模型，切换只影响之后新建的材料。
+            self.assertEqual([p['text'] for p in detail['pages']], ['first', 'first'])
+            self.assertEqual([p['model_label'] for p in detail['pages']], ['First · vision', 'First · vision'])
+            fresh = self.create_document()
+            self.upload(fresh)
+            self.assertEqual(self.wait_document(fresh)['pages'][0]['text'], 'second')
+            self.assertEqual((len(calls1), len(calls2)), (2, 1))
             settings = self.call('GET', '/api/auth/me')[1]['settings']
             self.assertEqual(settings['model_label'], 'Second · vision')
             self.assertNotIn(url2, json.dumps(settings))

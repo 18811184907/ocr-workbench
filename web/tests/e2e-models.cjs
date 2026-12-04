@@ -94,7 +94,7 @@ async function modelsFlow(b, p, temp) {
   // 材料类别表单的「复杂版面」开关（修订 23）。
   const report = await b.request('/admin/categories', 'POST', {name: '对公报表', description: '多表格报表', layout_mode: true});
   await b.click('[data-testid="admin-tab-categories"]');
-  await wait(async () => /复杂版面/.test(await b.text('[data-testid="category-table"]')), 'category layout tag');
+  await wait(async () => /开启/.test(await b.text('[data-testid="category-table"]')), 'category layout tag');
   await b.click('[data-testid="category-add"]');
   await wait(() => b.visible('[data-testid="category-layout"]'), 'category layout toggle');
   await p.shot('categories-form', 1366, 768);

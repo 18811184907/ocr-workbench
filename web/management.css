@@ -1327,6 +1327,7 @@
 
   #history .hxSearch input {
     height: 44px;
+    font-size: 14px;
     border-radius: 10px;
     background: #fff;
   }
@@ -1391,7 +1392,7 @@
     width: 100%;
     min-width: 0;
     height: 44px;
-    font-size: 12px;
+    font-size: 14px;
     padding: 0 10px;
   }
 
@@ -1415,7 +1416,7 @@
   #history .hxQuery,
   #history [data-testid=history-query] {
     height: 44px;
-    font-size: 12px;
+    font-size: 14px;
   }
 
   #history .hxReset {
@@ -2593,6 +2594,20 @@
   white-space: nowrap;
 }
 
+/* 契约修订 24：类别编码、版面分析服务名以小字显示在主文字下方。 */
+.category-code {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 400;
+  color: #8a8fa5;
+}
+
+.category-form [data-testid="category-suggest"] {
+  align-self: flex-start;
+  margin: -6px 0 6px;
+}
+
 .category-ops {
   white-space: nowrap;
 }
@@ -2706,4 +2721,16 @@
 #history,
 #settings {
   font-size: 12px;
+}
+
+/* 手机上设置页与历史记录的输入控件统一 14px，便于阅读和点按（桌面端保持与工作台一致的小字号）。 */
+@media(max-width:760px) {
+  #history input,
+  #history select,
+  #history textarea,
+  #settings input,
+  #settings select,
+  #settings textarea {
+    font-size: 14px !important;
+  }
 }

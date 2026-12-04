@@ -39,7 +39,7 @@ class CategoryUnitTest(unittest.TestCase):
         two = self.categories.save({'name': '合同', 'sort': 1, 'enabled': False})['category']
         self.assertEqual([c['name'] for c in self.categories.listing()['items']], ['合同', '对公开户'])
         self.assertEqual([c['name'] for c in self.categories.listing(True)['items']], ['对公开户'])
-        self.assertEqual(set(self.categories.listing(True)['items'][0]), {'id', 'name', 'description', 'layout_mode'})
+        self.assertEqual(set(self.categories.listing(True)['items'][0]), {'id', 'name', 'description', 'layout_mode', 'code'})
         with self.assertRaises(ServiceError) as raised:
             self.categories.save({'name': '对公开户'})
         self.assertEqual(raised.exception.code, 'DUPLICATE_NAME')

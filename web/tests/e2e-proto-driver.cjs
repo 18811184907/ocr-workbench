@@ -53,7 +53,7 @@ async function start(){
   await free(8801);await free(9251);fs.mkdirSync(shots,{recursive:true});
   const temp=fs.mkdtempSync(path.join(os.tmpdir(),'ocr-proto-e2e-')),children=[],url='http://127.0.0.1:8801',env={...process.env};let browser;
   for(const key of Object.keys(env))if(key.startsWith('OCR_'))delete env[key];
-  const config=path.join(temp,'config.json');fs.writeFileSync(config,JSON.stringify({host:'127.0.0.1',port:8801,data_dir:path.join(temp,'data'),mock:true,min_free_disk_mb:100,
+  const config=path.join(temp,'config.json');fs.writeFileSync(config,JSON.stringify({host:'127.0.0.1',port:8801,data_dir:path.join(temp,'data'),mock:true,min_free_disk_mb:100,seed_categories:false,
     // 显式附加配置（如 MySQL 走查）；OCR_* 环境变量仍被清除，避免本机配置混入
     ...(process.env.E2E_EXTRA_CONFIG?JSON.parse(process.env.E2E_EXTRA_CONFIG):{})}),{encoding:'utf8'});
   async function close(){if(browser)browser.socket.close();for(const child of children.reverse())if(child.exitCode===null)child.kill();await pause(400);const target=path.resolve(temp);assert.ok(target.startsWith(path.resolve(os.tmpdir())+path.sep)&&path.basename(target).startsWith('ocr-proto-e2e-'));try{fs.rmSync(target,{recursive:true,force:true,maxRetries:3,retryDelay:100});}catch(_){console.warn('Temporary fixture retained: '+target);}}

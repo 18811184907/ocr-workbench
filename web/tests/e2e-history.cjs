@@ -54,7 +54,7 @@ async function summaryAndRow(b){
     const reviewed=await b.request('/documents?page=1&page_size=1&review_status=reviewed');
     assert.equal(await b.text('[data-testid="history-summary"]'),'共 '+reviewed.total+' 份','summary reviewed');
     assert.match(await b.text('#history .hxCount'),/^第 \d+ \/ \d+ 页$/,'pager text');
-    assert.equal(await b.evaluate(`getComputedStyle(document.querySelector('#history .hxTitles h1')).fontSize`),'18px','history h1 size');
+    assert.equal(await b.evaluate(`getComputedStyle(document.querySelector('#history .hxTitles h1')).fontSize`),'15px','history h1 size');
     for(const [width,height] of [[1536,800],[1366,768]]){
       await b.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
       const tops=await b.evaluate(`Array.from(document.querySelectorAll('#history .hxFilters>.hxSearchRow,#history .hxSeg,#history .hxBox,#history .hxReset,#history [data-testid="history-query"]'))

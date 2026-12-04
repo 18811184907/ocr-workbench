@@ -88,6 +88,7 @@
     api_job_delete: "接口删除任务",
     category_update: "修改材料类别",
     category_delete: "删除材料类别",
+    category_presets: "预置材料类别",
     classify_auto: "智能分类自动路由",
     classify_awaiting: "智能分类待确认",
     classify_answer: "确认材料类别",

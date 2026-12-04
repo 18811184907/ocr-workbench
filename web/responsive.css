@@ -58,15 +58,6 @@ html {
     margin-top: 30px;
   }
 
-  .sample-preview {
-    height: 120px;
-  }
-
-  .mini-paper {
-    height: 105px;
-    width: 95px;
-  }
-
   .document-paper {
     padding: 40px;
     min-height: 620px;
@@ -121,7 +112,8 @@ html {
     font-size: 34px;
   }
 
-  .sample-grid {
+  .category-grid {
+    grid-template-columns: repeat(2,1fr);
     gap: 10px;
   }
 
@@ -195,16 +187,8 @@ html {
     display: none;
   }
 
-  .sample-grid {
-    grid-template-columns: repeat(2,1fr);
-  }
-
-  .sample-card:last-child {
-    grid-column: span 2;
-  }
-
-  .sample-preview {
-    height: 80px;
+  .category-grid {
+    grid-template-columns: 1fr;
   }
 
   .home-flow {
@@ -1278,6 +1262,16 @@ html {
 .ti-plug-connected:before { content: "\f00a"; }
 .ti-trash:before { content: "\eb41"; }
 .ti-users:before { content: "\ebf2"; }
+/* 首页材料类别（修订 24）用到的图标，码位取自 vendor/tabler-icons 3.49.0。 */
+.ti-id-badge-2:before { content: "\f076"; }
+.ti-building-bank:before { content: "\ebe2"; }
+.ti-receipt:before { content: "\edfd"; }
+.ti-report-money:before { content: "\eecd"; }
+.ti-license:before { content: "\ebc0"; }
+.ti-ship:before { content: "\ec84"; }
+.ti-forms:before { content: "\ee8f"; }
+.ti-files:before { content: "\edef"; }
+.ti-folder:before { content: "\eaad"; }
 /* 作业台识别中插画（T27）：手机宽度缩到 160。 */
 @media(max-width:760px) {
   #parsed-text .pending-art { width: 160px; height: 160px; }

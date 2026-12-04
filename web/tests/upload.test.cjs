@@ -7,7 +7,7 @@ function harness(extra={}){
  const api={createDocument:async body=>{events.push('create');const doc={id:1,name:body.name,page_count:body.page_count,pages:[]};docs.push(body);return {document:doc};},listCategories:async()=>({items:extra.categories||[]}),uploadPage:async(id,n,blob,mime)=>{concurrent++;max=Math.max(max,concurrent);assert.equal(mime,'image/png');await Promise.resolve();concurrent--;events.push('put'+n);}};
  const work={flush:async()=>{},open:async()=>{current={id:1};},current:()=>current,refresh:async()=>{},uploadDone:async()=>{},uploadProgress(){}};
  const media={convert:async()=>[{type:'image/png'}],stream:async(file,limits,consume)=>consume(3,async emit=>{for(let i=0;i<3;i++){events.push('render'+i);await emit({type:'image/png'},i);}})};
- const context={window:{addEventListener(){}},document:{createElement:()=>({})},OCRCore:core,OCRUI:{$,toast:s=>pending.push(s),guard:f=>f},OCRMedia:media,Map,Array,Promise,Error};vm.runInNewContext(fs.readFileSync(require.resolve('../upload.js'),'utf8'),context);
+ const context={window:{addEventListener(){}},document:{createElement:()=>({setAttribute(){},appendChild(){}})},OCRCore:core,OCRUI:{$,toast:s=>pending.push(s),guard:f=>f},OCRMedia:media,Map,Array,Promise,Error};vm.runInNewContext(fs.readFileSync(require.resolve('../upload.js'),'utf8'),context);
  const controller=context.window.OCRUpload.create({api,work,settings:()=>({limits:{max_file_bytes:1000,max_pages:30},capabilities:extra.capabilities||{},classify_enabled:true})});return{controller,events,docs,pending,nodes,api,max:()=>max};
 }
 test('PDF先建材料再逐页渲染，单页上传并发不超过2',async()=>{
@@ -48,4 +48,9 @@ test('复杂版面复选框跟随类别默认值，只有经办人改过才随�
  assert.equal(h.nodes['upload-layout'].checked,false);
  const off=harness({categories:[{name:'报表',layout_mode:true}]});await off.controller.refreshCategories();
  assert.equal(off.nodes['upload-layout-row'].hidden,true);
+});
+test('首页按启用类别展示图标与名称，无类别时隐藏',async()=>{
+ const h=harness({categories:[{name:'银行流水',code:'bank_statement'},{name:'自定义'}]});await h.controller.refreshCategories();
+ assert.equal(h.nodes['home-categories-section'].hidden,false);
+ const none=harness();await none.controller.refreshCategories();assert.equal(none.nodes['home-categories-section'].hidden,true);
 });

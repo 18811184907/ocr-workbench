@@ -67,6 +67,38 @@
         ui.$('upload-layout').checked : null;
     }
 
+    // 首页按启用类别展示图标与名称，仅作能力说明，不可点击。
+    const ICONS = {certificate: 'id-badge-2', bank_statement: 'building-bank', voucher: 'receipt',
+      financial_statement: 'report-money', contract: 'license', trade_document: 'ship',
+      business_form: 'forms', general_document: 'file-text', other: 'files'};
+    function renderShowcase(items) {
+      const list = ui.$('home-categories');
+      list.textContent = '';
+      for(const item of items) {
+        const li = document.createElement('li');
+        const badge = document.createElement('span');
+        badge.className = 'category-icon';
+        const icon = document.createElement('i');
+        icon.className = 'ti ti-' + (ICONS[item.code] || 'folder');
+        icon.setAttribute('aria-hidden', 'true');
+        badge.appendChild(icon);
+        const text = document.createElement('div');
+        const name = document.createElement('b');
+        name.textContent = item.name;
+        text.appendChild(name);
+        if(item.description) {
+          const note = document.createElement('small');
+          note.textContent = item.description;
+          text.appendChild(note);
+          li.title = item.description;
+        }
+        li.appendChild(badge);
+        li.appendChild(text);
+        list.appendChild(li);
+      }
+      ui.$('home-categories-section').hidden = !items.length;
+    }
+
     // 首页与工作台各有一个类别下拉框，选择互相同步；没有启用类别时隐藏。
     async function refreshCategories() {
       restoreBatches();
@@ -108,6 +140,7 @@
         }
         select.value = selection || '';
       }
+      renderShowcase(items);
       ui.$('upload-category-row').hidden = !items.length;
       ui.$('upload-category-work').hidden = !items.length;
       updateNote();

@@ -361,3 +361,16 @@ PageDetail      = {id,page_no,status,text,model_text,model_text_changed:bool,fin
 - **失败回退**。新运行参数 `layout_fallback`（布尔，默认开，模型组）。版面分析调用最终失败时，本页改用常规识别一次，`model_label` 末尾加「（版面分析失败，已按常规识别）」，`finish_reason` 为 `layout_fallback`（常规识别被截断时仍为 `length`）。关闭时本页按上游错误失败。服务被删除或改为未启用时，复杂版面材料按常规识别。
 - **存储**。schema_version 升至 10：`categories.layout_mode`、`documents.layout_mode`（可空）、`documents.layout_source`；`model_profiles.protocol` 检查约束放宽为含 `paddlex_layout`（SQLite 重建该表并保留全部行和 id，MySQL 替换检查约束）。
 - **模拟模式**。复杂版面页返回固定的三块内容（标题、正文、表格）和坐标；文件名含 `layout-broken` 时模拟版面分析超时，用于走查回退。
+
+### 2026-12-03 修订 24　材料分类与识别策略
+
+依据《勘文·OCR材料分类及智能识别策略优化方案 V1.0》。实施计划与差异见 [docs/plans/2026-12-03-category-strategy.md](plans/2026-12-03-category-strategy.md)。
+
+- **类别编码**。`categories` 增加 `code`（可空，唯一，`^[a-z][a-z0-9_-]{0,31}$`）和 `layout_model_id`（可空）。管理员接口读写这两个字段；空字符串视为空。格式不符返回 400，details 字段为 `code`；重复返回 409 `DUPLICATE_CODE`。`layout_model_id` 只能取 `paddlex_layout` 协议的模型 id，为空表示用「模型配置」页所选的版面分析服务。`GET /api/admin/categories` 每项另含 `layout_model_name`、`suggested_prompt`（按编码给出的建议提示词，供界面一键填入）；`GET /api/categories` 每项增加 `code`。
+- **预置九类**。正式启动（`server/app.py` 主程序）时，若 `settings` 中没有 `category_presets` 键，建立九类：证照证件 `certificate`、银行流水 `bank_statement`、票据凭证 `voucher`、财务报表 `financial_statement`、合同协议 `contract`、贸易单据 `trade_document`、业务表单 `business_form`、通用文档 `general_document`、其他材料 `other`。新建时银行流水、财务报表、合同协议默认开启版面分析，其余关闭；提示词留空（沿用识别模型的提示词）。已有同名类别只补编码，其余设置不动。已有启用类别按名称关键词能归入九类之一的（如「身份证件」归证照证件、「对公开户」归业务表单），改为停用并保留历史；归不进的保持原样。排序为预置九类在前，仍启用的其他类别其次，停用类别最后。完成后写入 `category_presets` 并记审计 `category_presets`，此后不再执行，管理员删改预置类别不会被补回。配置项 `seed_categories`（默认是）为否时不建立。
+- **识别策略固定**。`documents` 增加 `strategy`（JSON 文本）：类别名、编码、识别模型 id、提示词、是否版面分析、版面分析服务 id。材料确定类别时写入（创建时已选类别、人工改类别、智能分类路由完成）。识别队列按材料的 `strategy` 取模型和提示词，管理员之后修改类别配置只影响新材料。`strategy` 为空的旧材料仍按识别时的类别配置。所记模型已删除时本页失败，错误码 `MODEL_UNAVAILABLE`，不换用其他模型；所记版面分析服务已删除时同样失败。
+- **分类失败去向**。智能分类低于阈值、分类服务失败或未配置时，材料归入编码为 `other` 的启用类别（「其他材料」）；没有该类别时仍为「未分类」。分类服务失败写警告日志。
+- **版面分析不静默回退**。运行参数 `layout_fallback` 默认改为否：版面分析最终失败时本页按上游错误失败，可重试。管理员可手动开启修订 23 的回退行为。
+- **对外接口**。`POST /api/v1/jobs` 接受 `category_code`，优先于 `category`；编码无效或类别已停用返回 400。`job` 增加 `category_code`。
+- **首页**。原「先用示例体验」的五张示例卡片去掉（使用者 2026-12-03 要求），该位置改为「支持的材料类别」：每个启用类别一张卡片，显示图标、名称和说明，仅作能力说明，不可点击；没有启用类别时整块隐藏。
+- **存储**。schema_version 升至 11：`categories.code`（唯一索引 `categories_code`）、`categories.layout_model_id`、`documents.strategy`。SQLite 与 MySQL 两条路径均有迁移，旧数据为空。

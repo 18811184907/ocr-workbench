@@ -16,8 +16,32 @@ RECOGNITION_SQL = (
 KIND_SQL = "CASE WHEN lower(substr(d.name,-4))='.pdf' THEN 'pdf' ELSE 'image' END"
 
 
+def load_strategy(doc):
+    """契约修订 24：材料取得类别时固定的识别策略；旧材料没有时返回 None，按当前类别配置识别。"""
+    raw = doc.get('strategy')
+    if not raw:
+        return None
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def save_strategy(db, settings, doc_id, category, layout=None):
+    from .categories import Categories
+    strategy = Categories(settings).strategy(category, layout)
+    db.execute('UPDATE documents SET strategy=? WHERE id=?',
+               (json.dumps(strategy, ensure_ascii=False) if strategy else None, doc_id))
+    return strategy
+
+
 def layout_state(db, doc):
     """契约修订 23：本材料实际所用模式。用户设定优先，否则取当前类别的默认值（智能识别分类后自然跟随新类别）。"""
+    strategy = load_strategy(doc)
+    if strategy is not None:
+        return dict(layout_mode=bool(strategy.get('layout')),
+                    layout_source='user' if doc.get('layout_source') == 'user' else 'category')
     if doc.get('layout_source') == 'user' and doc.get('layout_mode') is not None:
         return dict(layout_mode=bool(doc['layout_mode']), layout_source='user')
     row = db.one('SELECT layout_mode FROM categories WHERE name=? AND enabled=1', (doc.get('category'),))
@@ -197,6 +221,8 @@ class Documents:
                                   'uploading' if server_split else None,
                                   None if layout is None else int(layout), None if layout is None else 'user'))
         document_id = cursor.lastrowid
+        if category_status == 'routed':
+            save_strategy(self.db, self.worker.config, document_id, category, layout)
         for number in range(1, count + 1):
             self.db.execute("INSERT INTO pages(document_id,page_no,status,updated_at) VALUES(?,?,'waiting',?)",
                             (document_id, number, stamp))
@@ -247,6 +273,8 @@ class Documents:
             # Column is selected exclusively from the literal whitelist above.
             self.db.execute('UPDATE documents SET ' + column + '=? WHERE id=?', (value, doc['id']))
             if key == 'category':
+                user_layout = bool(doc['layout_mode']) if doc.get('layout_source') == 'user' else None
+                save_strategy(self.db, self.worker.config, doc['id'], value, user_layout)
                 self.event('category_change', doc, user, ip)
             if key in ('fields', 'checklist'):
                 changes = []

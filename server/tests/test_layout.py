@@ -175,6 +175,8 @@ class LayoutHTTPTest(unittest.TestCase):
         with upstream(status=500, message={'errorCode': 500, 'errorMsg': 'down'}) as (layout_url, layout_calls), \
                 upstream() as (ocr_url, ocr_calls):
             self.register(layout_url, ocr_url)
+            # 契约修订 24：默认不回退（失败即标记异常）；管理员打开回退时才改用常规识别。
+            self.adm('PUT', '/api/admin/settings', dict(values=dict(layout_fallback=True), reset=[]))
             doc = self.create('fallback.png', '报表')
             self.upload(doc)
             page = self.settle(doc)['pages'][0]
@@ -239,7 +241,7 @@ class LayoutMigrationTest(unittest.TestCase):
             for _ in range(2):
                 db = database(self, folder)
                 try:
-                    self.assertEqual(db.one('SELECT version FROM schema_version')['version'], 10)
+                    self.assertEqual(db.one('SELECT version FROM schema_version')['version'], 11)
                     self.assertEqual(db.one('SELECT name FROM model_profiles WHERE id=7')['name'], '旧模型')
                     db.execute("UPDATE model_profiles SET protocol='paddlex_layout' WHERE id=7")
                     db.execute("UPDATE model_profiles SET protocol='openai' WHERE id=7")
