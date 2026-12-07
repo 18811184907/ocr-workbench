@@ -126,7 +126,8 @@ def html_table(content, flags=None):
 
 
 # 长度放到 200 是为了整段带下划线的正文；超过 60 字的只做去壳，不做符号还原。
-INLINE_MATH = re.compile(r'\$\s*([^$\n]{1,200}?)\s*\$')
+# 常规识别常用 \( … \) 与 \[ … \] 作公式定界符，规则相同（2026-12-06 实测第 14 号材料）。
+INLINE_MATH = re.compile(r'\$\s*([^$\n]{1,200}?)\s*\$|\\\(\s*([^\n]{1,200}?)\s*\\\)|\\\[\s*([^\n]{1,200}?)\s*\\\]')
 SUPERSCRIPT = str.maketrans('0123456789+-', '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻')
 SIMPLE_SYMBOLS = re.compile(r'[0-9*+\-×·%°.,]{1,4}')
 # 只含数字与运算符号的短算式，如尺寸 3133×625、1400+316。
@@ -140,7 +141,8 @@ def plain_inline_math(text):
     `$ 3133 \\times 625 $` → `3133×625`、`$ \\underline{3} $` → `3`。
     只处理去掉上下标记号后剩 1–4 个数字或常见符号，或只含数字与运算符号的算式；其余公式原样保留。"""
     def plain(match):
-        inner, wrapped = match.group(1), False
+        source = next(g for g in match.groups() if g is not None)
+        inner, wrapped = source, False
         while True:  # 可能嵌套：\underline{\text{…}}
             unwrapped = WRAPPER_COMMAND.sub(lambda m: m.group(1), inner)
             if unwrapped == inner:
@@ -152,7 +154,7 @@ def plain_inline_math(text):
             return match.group(0)
         if wrapped:  # 带下划线的正文、填空：去壳留字，空的留作填空线
             return inner.strip() or '___'
-        if len(match.group(1)) > 60:
+        if len(source) > 60:
             return match.group(0)
         value = re.sub(r'[\s{}^_]', '', inner)
         if '^' in inner and value.isdigit() and len(value) <= 3:

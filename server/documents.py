@@ -58,8 +58,8 @@ PAGE_WARNINGS = {
 
 
 def page_warnings(finish_reason):
-    message = PAGE_WARNINGS.get(finish_reason)
-    return [dict(code=finish_reason, message=message)] if message else []
+    codes = ['length', 'repetition'] if finish_reason == 'length_repetition' else [finish_reason]
+    return [dict(code=code, message=PAGE_WARNINGS[code]) for code in codes if code in PAGE_WARNINGS]
 
 
 def fail(code='BAD_REQUEST', message='请求参数无效', status=400):

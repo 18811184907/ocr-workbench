@@ -397,3 +397,5 @@ PageDetail      = {id,page_no,status,text,model_text,model_text_changed:bool,fin
 
 - **页级 `warnings`**：`PageDetail` 与外部接口 `job.pages[]` 增加 `warnings:[{code,message}]`，由 `finish_reason` 生成（`server.documents.page_warnings`），无提示时为空列表。`code` 取值：`length`（达到长度上限）、`near_limit`（接近长度上限）、`repetition`（重复循环已压缩）、`layout_fallback`（版面分析失败已按常规识别）。`status` 与 `finish_reason` 不变。
 - **导出 JSON**：工作台导出的 JSON 增加 `category`（类别名，无则 null）与 `classification:{source,p}`（来源 `user`/`model`/`answered`/`fallback`，`p` 为模型判定的第一名置信度，人工指定或改过时为 null），每页增加 `warnings`。外部接口 `job` 已有 `category`、`category_code`、`classification`，不变。
+- **长度上限与重复同时出现**：常规识别因循环到长度上限而停止时，`finish_reason` 记为新值 `length_repetition`（状态 `truncated`），`warnings` 同时给出 `length` 与 `repetition` 两条；工作台自动分段按 `length` 处理（3 段）。分段重识别的拼接结果同样做重复压缩：压缩过时 `split` 改记 `repetition`、`length` 改记 `length_repetition`。
+- **常规识别的公式残留**：修订 25 的行内公式还原（`server.layout_client.plain_inline_math`）同样用于常规识别整页结果（无坐标时，在整理与重复压缩之后）和分段拼接结果。定界符除 `$…$` 外增加 `\(…\)` 与 `\[…\]`，规则不变：只还原数字、常见符号与纯算式，以及下划线等包装内的文字，真公式原样保留。

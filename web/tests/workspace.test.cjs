@@ -206,10 +206,10 @@ async function settled(check) {
 }
 function splitDoc() {
  return {id:18,name:'long.png',editable:true,category:'图片',version:1,pages:[
-  {id:181,page_no:1,status:'truncated',finish_reason:'length',version:1,image_url:'/api/pages/181/image'},
+  {id:181,page_no:1,status:'truncated',finish_reason:'length_repetition',version:1,image_url:'/api/pages/181/image'},
   {id:182,page_no:2,status:'truncated',finish_reason:'near_limit',version:1,image_url:'/api/pages/182/image'}]};
 }
-test('自动分段逐页排队，length 三段、near_limit 两段，本会话重开不重复',async()=>{
+test('自动分段逐页排队，length（此处用 length_repetition）三段、near_limit 两段，本会话重开不重复',async()=>{
  const doc=splitDoc(),parts=[],requests=[],storage=new Map();let running=0,maximum=0;
  const environment={sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},
   OCRMedia:{split:async(url,count)=>{parts.push(count);return ['image','image'];}}};

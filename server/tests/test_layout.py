@@ -329,6 +329,20 @@ class LayoutHTTPTest(unittest.TestCase):
                 # 契约修订 26：页详情带 warnings，供导出 JSON 使用。
                 self.assertEqual([w['code'] for w in page['warnings']], ['repetition'])
 
+    def test_regular_length_loop_keeps_both_reasons_and_cleans_math(self):
+        # 契约修订 26：常规识别循环到长度上限 → length_repetition，两条提示；\( \) 公式还原。
+        content = '立面 \\(3133 \\times 625\\)\n' + '前沿直段 3073\n' * 30
+        reply = dict(choices=[dict(message=dict(content=content), finish_reason='length')])
+        with upstream(message=reply) as (ocr_url, _):
+            self.register('http://127.0.0.1:9', ocr_url)  # 证件走常规识别，不会调用版面分析服务
+            doc = self.create('loop-length.png', '证件')
+            self.upload(doc)
+            page = self.settle(doc)['pages'][0]
+        self.assertEqual((page['status'], page['finish_reason']), ('truncated', 'length_repetition'))
+        self.assertEqual([w['code'] for w in page['warnings']], ['length', 'repetition'])
+        self.assertIn('立面 3133×625', page['text'])
+        self.assertEqual(page['text'].count('前沿直段 3073'), 1)
+
     def test_mock_mode_layout(self):
         layout = self.adm('POST', '/api/admin/models', dict(
             name='版面分析服务', protocol='paddlex_layout', base_url='http://127.0.0.1:9', model='x'))['model']

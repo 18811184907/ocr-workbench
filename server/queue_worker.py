@@ -13,6 +13,7 @@ from . import audit
 from .db import now, OperationalError, is_busy
 from .ocr_client import ServiceError, recognize
 from .tidy import tidy, join_strips
+from .layout_client import plain_inline_math
 from .repeats import collapse_repeats
 from .grounding import render
 from .categories import Categories
@@ -22,6 +23,7 @@ from .config import MAX_CONCURRENCY
 
 
 NEAR_LIMIT_RATIO = 0.85
+TRUNCATED_REASONS = ('length', 'repetition', 'length_repetition')
 
 
 class DynamicSlots:
@@ -194,6 +196,11 @@ class QueueWorker:
                 usage['completion_tokens'] >= NEAR_LIMIT_RATIO * config.max_tokens
                 for _, _, usage in results):
             finish = 'near_limit'
+        # 契约修订 26：分段结果与整页常规识别做同样的重复压缩和公式还原。
+        text, repeated = collapse_repeats(text)
+        if repeated and finish in ('split', 'length'):
+            finish = 'repetition' if finish == 'split' else 'length_repetition'
+        text = plain_inline_math(text)
         status = 'empty' if not text else ('truncated' if finish != 'split' else 'done')
         return text, finish, status
 
@@ -421,11 +428,14 @@ class QueueWorker:
                 text = tidy(text)
                 # 契约修订 25：常规识别的重复循环同样压缩（版面分析已在 layout_client 中按区块处理）。
                 text, repeated = collapse_repeats(text)
-                if repeated and finish != 'length':
-                    finish = 'repetition'
-            status = 'truncated' if finish in ('length', 'repetition') else ('empty' if not text.strip() else 'done')
+                if repeated:
+                    # 契约修订 26：循环到长度上限时两个原因都保留（length_repetition），仍按 length 自动分段。
+                    finish = 'length_repetition' if finish == 'length' else 'repetition'
+                # 契约修订 26：常规识别也还原被误当公式的数字与符号（含 \( \)、\[ \] 定界符）。
+                text = plain_inline_math(text)
+            status = 'truncated' if finish in TRUNCATED_REASONS else ('empty' if not text.strip() else 'done')
             completion_tokens = usage.get('completion_tokens') if isinstance(usage, dict) else None
-            if (not config.mock and finish not in ('length', 'repetition') and status != 'empty' and
+            if (not config.mock and finish not in TRUNCATED_REASONS and status != 'empty' and
                     type(completion_tokens) in (int, float) and
                     completion_tokens >= NEAR_LIMIT_RATIO * config.max_tokens):
                 status, finish = 'truncated', 'near_limit'

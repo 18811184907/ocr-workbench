@@ -299,7 +299,7 @@
             if(current === doc)
               render();
             const response = await api.request('/auth/me');
-            const parts = item.automatic && page.finish_reason === 'length' ? 3 : 2;
+            const parts = item.automatic && ['length', 'length_repetition'].includes(page.finish_reason) ? 3 : 2;
             const strips = await OCRMedia.split(page.image_url, parts, response.settings.limits);
             await editor.flush(doc);
             if(item.epoch !== splitEpoch || !options.user())
