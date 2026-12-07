@@ -48,6 +48,20 @@ def layout_state(db, doc):
     return dict(layout_mode=bool(row and row['layout_mode']), layout_source='category')
 
 
+# 契约修订 26：结果需复核的原因，供导出 JSON 与外部接口使用（参照主流文档解析服务的 warnings 列表）。
+PAGE_WARNINGS = {
+    'length': '模型输出达到长度上限，内容可能不完整',
+    'near_limit': '模型输出接近长度上限，内容可能不完整',
+    'repetition': '模型输出出现重复循环，已压缩，内容可能不完整',
+    'layout_fallback': '版面分析失败，本页已按常规识别',
+}
+
+
+def page_warnings(finish_reason):
+    message = PAGE_WARNINGS.get(finish_reason)
+    return [dict(code=finish_reason, message=message)] if message else []
+
+
 def fail(code='BAD_REQUEST', message='请求参数无效', status=400):
     raise ServiceError(code, message, status)
 
@@ -101,6 +115,7 @@ class Documents:
     def page_detail(page):
         keys = ('id', 'page_no', 'status', 'finish_reason', 'latency_ms', 'error_code', 'error_message', 'attempts', 'version', 'model_label')
         result = {key: page[key] for key in keys}
+        result['warnings'] = page_warnings(page['finish_reason'])
         regions = None
         if page['text'] == page['model_text'] and page.get('regions'):
             try:

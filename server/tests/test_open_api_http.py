@@ -70,6 +70,7 @@ class OpenHTTP(unittest.TestCase):
         job = result['job']
         self.assertEqual((job['status'], job['category'], job['classification']['source']), ('done', '未分类', 'fallback'))
         self.assertTrue(job['classification']['candidates'])
+        self.assertEqual(job['pages'][0]['warnings'], [])  # 契约修订 26：每页带 warnings，正常页为空列表
 
     def test_ten_waiters_release_on_cancel(self):
         headers = self.client()

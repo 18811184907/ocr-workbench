@@ -118,6 +118,11 @@ test('v2 导出保留页序模型原文和状态，阅读块不生成HTML',()=>{
  a.match(c.combinedText(d),/第 3 页 · 识别完成\n<img onerror=x>/); a.match(c.combinedText(d),/第 4 页 · 空结果/);
  const result=JSON.parse(c.resultJSON(d,'2026-01-01T00:00:00Z')); a.equal(result.source,'模型识别结果'); a.equal(result.document_id,4);a.equal(result.review_status,'pending');a.equal(result.exported_at,'2026-01-01T00:00:00Z');a.equal(result.pages[0].original,'原文');
  a.ok(c.combinedText({pages:[]}));a.deepEqual(JSON.parse(c.resultJSON({id:1,pages:[]})).pages,[]);
+ // 修订 26：类别、来源与置信度，页级 warnings 原样带出；缺省时为 null 与空列表。
+ const warn=[{code:'repetition',message:'模型输出出现重复循环，已压缩，内容可能不完整'}];
+ const tagged=JSON.parse(c.resultJSON({id:5,category:'报表',classification:{source:'model',candidates:[{category:'报表',p:0.9}]},pages:[{page_no:1,status:'truncated',warnings:warn,text:'x'}]}));
+ a.equal(tagged.category,'报表');a.deepEqual(tagged.classification,{source:'model',p:0.9});a.deepEqual(tagged.pages[0].warnings,warn);
+ a.deepEqual(result.classification,{source:null,p:null});a.equal(result.category,null);a.deepEqual(result.pages[0].warnings,[]);
 
 });
 test('v2 设置只发送改动，MB转换与布尔保留，错误定位key',()=>{

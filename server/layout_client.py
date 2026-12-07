@@ -125,15 +125,14 @@ def html_table(content, flags=None):
     return '\n'.join([line(grid[0]), '| ' + ' | '.join(['---'] * width) + ' |'] + [line(row) for row in grid[1:]])
 
 
-INLINE_MATH = re.compile(r'\$\s*([^$\n]{1,60}?)\s*\$')
+# 长度放到 200 是为了整段带下划线的正文；超过 60 字的只做去壳，不做符号还原。
+INLINE_MATH = re.compile(r'\$\s*([^$\n]{1,200}?)\s*\$')
 SUPERSCRIPT = str.maketrans('0123456789+-', '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻')
 SIMPLE_SYMBOLS = re.compile(r'[0-9*+\-×·%°.,]{1,4}')
 # 只含数字与运算符号的短算式，如尺寸 3133×625、1400+316。
 ARITHMETIC = re.compile(r'[0-9.,]+(?:[×÷±+\-*/=·][0-9.,]+)*[%°]?')
 SYMBOL_COMMANDS = (('\\times', '×'), ('\\div', '÷'), ('\\pm', '±'), ('\\cdot', '·'), ('\\circ', '°'), ('\\%', '%'))
 WRAPPER_COMMAND = re.compile(r'\\(?:underline|text|mathrm)\s*\{([^{}]*)\}')
-# 整段公式只是一个包着中文的 \underline{…}/\text{…}：模型把带下划线的正文当成公式，去壳留字，不限长度。
-WRAPPED_PROSE = re.compile(r'\$\s*\\(?:underline|text|mathrm)\s*\{([^{}$\n]*[\u4e00-\u9fff][^{}$\n]*)\}\s*\$')
 
 
 def plain_inline_math(text):
@@ -141,10 +140,19 @@ def plain_inline_math(text):
     `$ 3133 \\times 625 $` → `3133×625`、`$ \\underline{3} $` → `3`。
     只处理去掉上下标记号后剩 1–4 个数字或常见符号，或只含数字与运算符号的算式；其余公式原样保留。"""
     def plain(match):
-        inner = WRAPPER_COMMAND.sub(lambda m: m.group(1), match.group(1))
+        inner, wrapped = match.group(1), False
+        while True:  # 可能嵌套：\underline{\text{…}}
+            unwrapped = WRAPPER_COMMAND.sub(lambda m: m.group(1), inner)
+            if unwrapped == inner:
+                break
+            inner, wrapped = unwrapped, True
         for command, symbol in SYMBOL_COMMANDS:
             inner = inner.replace(command, symbol)
         if '\\' in inner:
+            return match.group(0)
+        if wrapped:  # 带下划线的正文、填空：去壳留字，空的留作填空线
+            return inner.strip() or '___'
+        if len(match.group(1)) > 60:
             return match.group(0)
         value = re.sub(r'[\s{}^_]', '', inner)
         if '^' in inner and value.isdigit() and len(value) <= 3:
@@ -152,7 +160,6 @@ def plain_inline_math(text):
         if SIMPLE_SYMBOLS.fullmatch(value) or ARITHMETIC.fullmatch(value):
             return value
         return match.group(0)
-    text = WRAPPED_PROSE.sub(lambda m: m.group(1).strip(), text)
     return INLINE_MATH.sub(plain, text)
 
 
@@ -161,7 +168,8 @@ def _block_text(label, content, flags=None):
     if not content:
         return ''
     if label not in FORMULA_LABELS:
-        content = plain_inline_math(content)
+        # 实测正文块里也会出现字面 \n（2026-12-06，第 23 号材料第 12 页），还原为换行。
+        content = plain_inline_math(content.replace('\\n', '\n'))
     if '<table' in content.lower():
         return html_table(content, flags) or content
     if label not in FORMULA_LABELS:

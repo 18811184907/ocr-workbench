@@ -412,9 +412,16 @@
       reviewed: doc.review_status === 'reviewed',
       review_status: doc.review_status ||
         'pending',
+      // 修订 26：类别及其来源（user 上传时指定或人工改过，model 模型判定，answered 人工答复确认），p 为模型置信度。
+      category: doc.category || null,
+      classification: {
+        source: (doc.classification || {}).source || null,
+        p: (((doc.classification || {}).candidates || [])[0] || {}).p ?? null
+      },
       pages: (doc.pages || []).map((p, index) => ({
         page: p.page_no || index + 1,
         status: p.status,
+        warnings: p.warnings || [],
         original: p.model_text || '',
 
         text: p.text || ''

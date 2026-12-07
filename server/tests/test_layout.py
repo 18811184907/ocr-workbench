@@ -115,6 +115,15 @@ class LayoutConversionTest(unittest.TestCase):
         self.assertEqual(clean('外框 $ 320 \\times 1716 $，下划线 $ \\underline{3} $'), '外框 320×1716，下划线 3')
         long_prose = '（①是②不是）甲方在乙方处开立的专门贷款发放账户，办理借款的发放、支付及归还本息业务'
         self.assertEqual(clean('该账户 $ \\underline{' + long_prose + '} $'), '该账户 ' + long_prose)
+        # JSON 抽查发现的漏网：嵌套包装、圈号、空填空线；真公式与美元金额不动。
+        self.assertEqual(clean('$ \\underline{\\text{（BP）。在贷款期限内利率保持不变。}} $'), '（BP）。在贷款期限内利率保持不变。')
+        self.assertEqual(clean('选 $ \\underline{②} $，填 $ \\underline{\\text{}} $ 和 $ \\underline{ } $'), '选 ②，填 ___ 和 ___')
+        for kept in ('$ E = mc^2 $', '$ \\{f\\}_{0} = 1, f = 1, \\forall l $', '价格 $5 和 $6'):
+            self.assertEqual(clean(kept), kept)
+        text = layout_client.to_grounded({'layoutParsingResults': [{'prunedResult': dict(
+            width=100, height=100, parsing_res_list=[dict(block_label='text', block_bbox=[1, 1, 50, 50],
+                                                          block_content='安全感。\\n8. 社会责任。')])}]})
+        self.assertIn('安全感。\n8. 社会责任。', text)
         self.assertEqual(clean('$ \\frac{1}{2} $'), '$ \\frac{1}{2} $')
         flags = []
         reply = layout_reply([dict(block_label='text', block_bbox=[10, 10, 500, 60], block_content='附件：1. ___'),
@@ -317,6 +326,8 @@ class LayoutHTTPTest(unittest.TestCase):
                 page = self.settle(doc)['pages'][0]
                 self.assertEqual((page['status'], page['finish_reason']), ('truncated', 'repetition'), name)
                 self.assertLess(len(page['text']), 40, page['text'])
+                # 契约修订 26：页详情带 warnings，供导出 JSON 使用。
+                self.assertEqual([w['code'] for w in page['warnings']], ['repetition'])
 
     def test_mock_mode_layout(self):
         layout = self.adm('POST', '/api/admin/models', dict(
