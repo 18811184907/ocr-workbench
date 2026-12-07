@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
     <title>勘文·OCR</title>
     <link rel="stylesheet" href="style.css?v=20261203d">
-    <link rel="stylesheet" href="workspace.css?v=20261129b">
+    <link rel="stylesheet" href="workspace.css?v=20261206a">
     <link rel="stylesheet" href="responsive.css?v=20261204a">
-    <link rel="stylesheet" href="management.css?v=20261204n">
+    <link rel="stylesheet" href="management.css?v=20261206a">
   </head>
   <body>
     <header class="topbar">
@@ -171,7 +171,10 @@
         <div id="work-detail" class="work-detail" data-mobile-pane="text" hidden>
           <div class="work-title">
             <div>
-              <div class="category-title"><h1 id="current-name"></h1><span id="category-badge"></span></div>
+              <div class="category-title">
+                <h1 id="current-name"></h1><span id="category-badge"></span>
+                <i id="category-edit-hint" class="ti ti-edit" aria-hidden="true" hidden></i>
+              </div>
               <div class="file-meta">
                 <span id="current-meta"></span>
                 <span id="doc-status" class="status"></span>
@@ -284,6 +287,36 @@
         <button id="apply-delete" class="primary">确定删除</button>
       </div>
     </dialog>
+    <dialog id="category-dialog" aria-labelledby="category-dialog-title">
+      <h2 id="category-dialog-title">修改材料类别</h2>
+      <label class="category-dialog-field">材料类别
+        <select id="category-select" aria-label="材料类别"></select>
+      </label>
+      <label class="recognize-layout">
+        <input type="checkbox" id="category-recognize" checked>
+        <span>按新类别重新识别整份材料<small>新类别可能使用不同的识别模型、提示词或版面分析；不勾选则只改类别</small></span>
+      </label>
+      <div class="dialog-actions">
+        <button id="cancel-category" class="secondary">取消</button>
+        <button id="apply-category" class="primary">保存</button>
+      </div>
+    </dialog>
+    <dialog id="recognize-dialog" aria-labelledby="recognize-title">
+      <h2 id="recognize-title">重新识别</h2>
+      <div class="recognize-options" role="radiogroup" aria-label="识别范围">
+        <label><input type="radio" id="recognize-scope-page" name="recognize-scope" value="page" checked> <span id="recognize-page-label">本页</span></label>
+        <label><input type="radio" id="recognize-scope-all" name="recognize-scope" value="all"> 整份材料</label>
+      </div>
+      <label id="recognize-layout-row" class="recognize-layout" hidden>
+        <input type="checkbox" id="recognize-layout">
+        <span>使用版面分析<small>识别表格，并可点击文字定位原件；整份材料改用此方式</small></span>
+      </label>
+      <p>重新识别会替换目标页的模型结果，并撤销整份核对状态。含人工修改的页需先恢复模型原文。</p>
+      <div class="dialog-actions">
+        <button id="cancel-recognize" class="secondary">取消</button>
+        <button id="apply-recognize" class="primary">开始识别</button>
+      </div>
+    </dialog>
     <dialog id="reset-dialog">
       <h2>恢复本页模型原文</h2>
       <p>此操作将替换本页人工修改内容，并撤销整份核对状态。</p>
@@ -295,7 +328,7 @@
     <script src="vendor/pdfjs/pdf.min.js"></script>
     <script src="vendor/marked/marked.umd.js"></script>
     <script src="vendor/dompurify/purify.min.js"></script>
-    <script src="core.js?v=20261203c"></script>
+    <script src="core.js?v=20261206b"></script>
     <script src="api.js?v=20261201a"></script>
     <script src="media.js?v=20261124d"></script>
     <script src="ui.js?v=20261120a"></script>
@@ -307,8 +340,8 @@
     <script src="management-categories.js?v=20261204b"></script>
     <script src="management-api-clients.js?v=20261204a"></script>
     <script src="management-admin.js?v=20261204e"></script>
-    <script src="management.js?v=20261204a"></script>
-    <script src="workspace.js?v=20261204a"></script>
+    <script src="management.js?v=20261206a"></script>
+    <script src="workspace.js?v=20261206a"></script>
     <script src="upload.js?v=20261204a"></script>
     <script src="app.js?v=20261204a"></script>
   </body>

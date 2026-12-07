@@ -1,4 +1,5 @@
 """Version 2 API dispatch. Body parsing and transport live in app.py."""
+import json
 import time
 import re
 import shutil
@@ -9,7 +10,7 @@ from . import audit
 from .api_v1 import Jobs
 from .admin_api import AdminAPI, pagination
 from .db import Database, now
-from .documents import ABNORMAL_STATES, KIND_SQL, RECOGNITION_SQL, Documents, fail
+from .documents import ABNORMAL_STATES, KIND_SQL, RECOGNITION_SQL, Documents, fail, load_strategy
 from .ocr_client import ServiceError
 
 
@@ -418,11 +419,19 @@ class Application:
 
     def recognize_document(self, doc, data, user, ip):
         self.documents.require_routed(doc)
-        scope = data.get('scope')
-        if scope not in ('all', 'abnormal'):
+        scope, layout = data.get('scope'), data.get('layout')
+        if scope not in ('all', 'abnormal', 'page') or (layout is not None and type(layout) is not bool):
+            fail()
+        page_no = data.get('page_no')
+        if scope == 'page' and (type(page_no) is not int or page_no < 1):
             fail()
         pages = self.db.query('SELECT * FROM pages WHERE document_id=? ORDER BY page_no', (doc['id'],))
-        targets = pages if scope == 'all' else [p for p in pages if p['status'] in ABNORMAL_STATES]
+        if scope == 'page':
+            targets = [p for p in pages if p['page_no'] == page_no]
+            if not targets:
+                fail('NOT_FOUND', '页不存在', 404)
+        else:
+            targets = pages if scope == 'all' else [p for p in pages if p['status'] in ABNORMAL_STATES]
         edited = [p['page_no'] for p in targets if (p['text'] or '') != (p['model_text'] or '')]
         if edited:
             raise ServiceError('MANUAL_EDIT', '目标页含人工修改，请先恢复模型原文或导出后再重新识别',
@@ -435,18 +444,37 @@ class Application:
             fail('IMAGE_PURGED', '原件已清理，请重新上传', 410)
         if any(not p['image_path'] for p in targets):
             fail('BAD_REQUEST', '目标页尚未上传原件，请先上传', 400)
+        strategy = self._switch_layout(doc, layout) if layout is not None else None
         # All validation precedes changes; dispatch holds the transaction and DB lock.
         stamp = now()
+        if strategy is not None:
+            self.db.execute("UPDATE documents SET strategy=?,layout_mode=?,layout_source='user',updated_at=? WHERE id=?",
+                            (json.dumps(strategy, ensure_ascii=False), int(layout), stamp, doc['id']))
         for page in targets:
             self.db.execute("UPDATE pages SET status='queued',error_code=NULL,error_message=NULL,"
                             'version=version+1,updated_at=? WHERE id=?', (stamp, page['id']))
         self.documents.reset_review(doc, user, ip)
-        self.documents.event('recognize_request', doc, user, ip,
-                             detail={'scope': scope, 'pages': [p['page_no'] for p in targets]})
+        detail = {'scope': scope, 'pages': [p['page_no'] for p in targets]}
+        if layout is not None:
+            detail['layout'] = layout
+        self.documents.event('recognize_request', doc, user, ip, detail=detail)
         result = dict(ok=True, document=self.documents.summary(self.documents.get(doc['id'], user), user, True))
         for page in targets:
             self.worker.enqueue(page['id'])
         return result
+
+    def _switch_layout(self, doc, layout):
+        """契约修订 25：重新识别时改用（或停用）版面分析，改写本材料固定的识别策略；模型与提示词保持不变。"""
+        fresh = Categories(self.config).strategy(doc['category'], layout)
+        if fresh is None:
+            fail('LAYOUT_UNAVAILABLE', '未配置版面分析服务，请管理员在「模型配置」中选择版面分析服务', 409)
+        strategy = load_strategy(doc) or fresh
+        strategy = dict(strategy, layout=layout, layout_model_id=fresh['layout_model_id'] if layout else -1)
+        if layout:
+            row = self.db.one('SELECT protocol FROM model_profiles WHERE id=?', (strategy['layout_model_id'],))                 if strategy['layout_model_id'] not in (-1, None) else None
+            if not row or row['protocol'] != 'paddlex_layout':
+                fail('LAYOUT_UNAVAILABLE', '未配置版面分析服务，请管理员在「模型配置」中选择版面分析服务', 409)
+        return strategy
 
     def history(self, query, user):
         allowed = {'mine': ('1',), 'favorite': ('1',), 'kind': ('pdf', 'image'),

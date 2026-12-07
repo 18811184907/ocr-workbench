@@ -176,14 +176,14 @@
     filters.addEventListener('input', updateFilters);
     updateFilters();
 
-    var columns = ['材料'].concat(isAdmin ? ['经办人'] : [], ['页数', '识别', '核对', '上传时间', '操作']);
+    var columns = ['材料', '类别'].concat(isAdmin ? ['经办人'] : [], ['页数', '识别', '核对', '上传时间', '操作']);
     var card = make('section', undefined, 'hxCard'), scroll = make('div', undefined, 'hxScroll');
     card.setAttribute('aria-label', '材料列表');
     var tableNode = make('table', undefined, 'hxTable'), head = make('thead'), headRow = make('tr'),
       body = make('tbody');
     columns.forEach(function(column) {
       // 列宽与对齐按列名定（management.css 的 hxCol*），短内容列固定宽度，材料列占满剩余空间。
-      headRow.appendChild(make('th', column, {'操作': 'hxActions', '经办人': 'hxColUser', '页数': 'hxColNum',
+      headRow.appendChild(make('th', column, {'操作': 'hxActions', '类别': 'hxColCategory', '经办人': 'hxColUser', '页数': 'hxColNum',
         '识别': 'hxColStatus', '核对': 'hxColReview', '上传时间': 'hxColTime'}[column]));
     });
     head.appendChild(headRow);
@@ -238,7 +238,8 @@
         'hxName');
       name.setAttribute('title', item.name || '');
       box.appendChild(name);
-      box.appendChild(make('span', sub, 'hxSub'));
+      if(sub)
+        box.appendChild(make('span', sub, 'hxSub'));
       return box;
     }
 
@@ -275,11 +276,14 @@
       var row = make('tr'), done = item.review_status === 'reviewed', material = make('div', undefined,
         'hxMaterial');
       material.appendChild(badge(item));
-      material.appendChild(nameBlock(item, core.categoryBadge(item).text));
+      material.appendChild(nameBlock(item));
+      // 类别单列显示，样式与工作台标题旁的类别标签一致（智能判断 / 手选 / 经办人确认）。
+      var info = core.categoryBadge(item), category = make('span', info.text, 'category-badge ' + info.tone);
+      category.setAttribute('title', info.text);
       var reviewBox = make('div', undefined, 'hxReview');
       reviewBox.appendChild(reviewText(item));
       reviewBox.appendChild(progress(item, done));
-      var cells = [material].concat(isAdmin ? [operator(item)] : [], [String(item.page_count || 0),
+      var cells = [material, category].concat(isAdmin ? [operator(item)] : [], [String(item.page_count || 0),
         tag(item), reviewBox, core.historyTime(item.created_at)]);
       cells.forEach(function(content, index) {
         var cell = make('td', typeof content === 'string' ? content : undefined);

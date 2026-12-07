@@ -901,7 +901,12 @@
       $('current-name').textContent = doc.name;
       const badge = core.categoryBadge(doc);
       $('category-badge').textContent = badge.text;
-      $('category-badge').className = 'category-badge ' + badge.tone;
+      const editable = categoryEditable(doc);
+      $('category-badge').className = 'category-badge ' + badge.tone + (editable ? ' is-editable' : '');
+      $('category-badge').setAttribute('role', editable ? 'button' : 'note');
+      $('category-badge').setAttribute('tabindex', editable ? '0' : '-1');
+      $('category-badge').setAttribute('title', editable ? '点击修改类别' : '');
+      $('category-edit-hint').hidden = !editable;
       renderClassification();
       $('current-meta').textContent = doc.pages.length + ' 页 · ' +
         (doc.sample ? '示例，不保存' : ui.time(doc.created_at)) + (options.user()
@@ -997,13 +1002,80 @@
       }
     }
 
-    async function recognize(scope) {
+    // 识别后可改类别：仅限可编辑、已确定类别的正式材料（判断中、待确认时走分类卡片）。
+    function categoryEditable(doc) {
+      const status = (doc.classification || {}).status;
+      return !!doc && !doc.sample && doc.editable !== false && status !== 'classifying' && status !== 'awaiting' &&
+        doc.split_status !== 'uploading';
+    }
+
+    function openCategory() {
+      if(!current || !categoryEditable(current))
+        return;
+      const select = $('category-select'), list = (options.categories ? options.categories() : [])
+        .map(c => c.name).filter(name => name && name !== '智能识别');
+      if(current.category && !list.includes(current.category))
+        list.unshift(current.category);
+      select.textContent = '';
+      for(const name of list) {
+        const option = el('option', name);
+        option.value = name;
+        select.append(option);
+      }
+      select.value = current.category || '';
+      $('category-recognize').checked = true;
+      $('category-dialog').showModal();
+    }
+
+    async function applyCategory() {
+      const value = $('category-select').value, again = $('category-recognize').checked;
+      if(!value || value === current.category) {
+        $('category-dialog').close();
+        return;
+      }
+      await flush();
+      const result = await api.updateDocument(current.id, {version: current.version, category: value});
+      $('category-dialog').close();
+      applyRemote(current, result.document || (await api.getDocument(current.id)).document);
+      render();
+      await loadList();
+      if(again)
+        await recognize('all');
+      else
+        ui.toast('类别已改为「' + value + '」，已识别的页未重新识别');
+    }
+
+    function openRecognize() {
+      if(!current)
+        return;
+      const settings = (options.settings && options.settings()) || {};
+      const available = !current.sample && !!(settings.capabilities && settings.capabilities.layout);
+      $('recognize-page-label').textContent = '本页（第 ' + p().page_no + ' 页）';
+      $('recognize-layout-row').hidden = !available;
+      $('recognize-layout').checked = !!current.layout_mode;
+      $('recognize-scope-page').checked = true;
+      $('recognize-scope-all').checked = false;
+      $('recognize-dialog').showModal();
+    }
+
+    async function applyRecognize() {
+      const scope = $('recognize-scope-all').checked ? 'all' : 'page';
+      const extra = {};
+      if(!$('recognize-layout-row').hidden && $('recognize-layout').checked !== !!current.layout_mode)
+        extra.layout = $('recognize-layout').checked;
+      if(scope === 'page')
+        extra.page_no = p().page_no;
+      $('recognize-dialog').close();
+      await recognize(scope, extra);
+    }
+
+    async function recognize(scope, extra) {
       await flush();
       if(!current)
         return;
       if(current.sample) {
-        const targets = current.pages.filter(x => scope === 'all' || ['empty',
-          'truncated', 'failed', 'cancelled'].includes(x.status));
+        const targets = current.pages.filter(x => scope === 'all' || (scope === 'page' ? x.page_no === (extra || {}).page_no
+          : ['empty', 'truncated', 'failed', 'cancelled'].includes(x.status)));
         if(targets.some(x => x.text !== x.model_text)) {
           ui.toast('目标页含人工修改。请先导出，或恢复模型原文后重试。');
           return;
@@ -1024,9 +1096,7 @@
       try {
         const response = await api.request('/documents/' + current.id + '/recognize', {
           method: 'POST',
-          body: {
-            scope: scope
-          }
+          body: Object.assign({scope: scope}, extra || {})
         });
         applyRemote(current, response.document);
         render();
@@ -1035,6 +1105,8 @@
       catch(error) {
         if(error.code === 'MANUAL_EDIT')
           ui.toast('目标页含人工修改。请先导出，或恢复模型原文后重试；不会直接替换人工文本。');
+        else if(error.code === 'LAYOUT_UNAVAILABLE')
+          ui.toast('未配置版面分析服务，请联系管理员在「模型配置」中设置。');
         else
           throw error;
       }
@@ -1250,7 +1322,19 @@
       render();
       ui.toast('已恢复本页模型原文');
     });
-    $('recognize').onclick = ui.guard(() => recognize('all'));
+    $('recognize').onclick = ui.guard(openRecognize);
+    $('cancel-recognize').onclick = () => $('recognize-dialog').close();
+    $('category-badge').onclick = ui.guard(openCategory);
+    $('category-edit-hint').onclick = ui.guard(openCategory);
+    $('category-badge').onkeydown = event => {
+      if(event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        ui.guard(openCategory)();
+      }
+    };
+    $('cancel-category').onclick = () => $('category-dialog').close();
+    $('apply-category').onclick = ui.guard(applyCategory);
+    $('apply-recognize').onclick = ui.guard(applyRecognize);
     $('retry').onclick = ui.guard(() => recognize('abnormal'));
     $('confirm-review').onclick = ui.guard(confirmReview);
     $('export-txt').onclick = ui.guard(exportResult);

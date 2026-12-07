@@ -311,8 +311,10 @@ test('history cells expose labels for both operator and administrator mobile car
  for(const role of ['operator','admin']){
   const h=harness(role);await h.management.showHistory();
   const cells=flat(h.nodes.history).find(n=>n.tagName==='tbody').children[0].children;
-  const labels=['材料',...(role==='admin'?['经办人']:[]),'页数','识别','核对','上传时间','操作'];
+  const labels=['材料','类别',...(role==='admin'?['经办人']:[]),'页数','识别','核对','上传时间','操作'];
   assert.deepEqual(cells.map(n=>n.attrs['data-label']),labels);
+  const badge=cells[1].children[0];assert.match(badge.className,/^category-badge /);assert.ok(badge.textContent);
+  assert.equal(flat(cells[0]).some(n=>n.className==='hxSub'),false);
   h.management.hide();
  }
 });

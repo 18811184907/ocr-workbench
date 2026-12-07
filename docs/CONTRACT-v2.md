@@ -374,3 +374,11 @@ PageDetail      = {id,page_no,status,text,model_text,model_text_changed:bool,fin
 - **对外接口**。`POST /api/v1/jobs` 接受 `category_code`，优先于 `category`；编码无效或类别已停用返回 400。`job` 增加 `category_code`。
 - **首页**。原「先用示例体验」的五张示例卡片去掉（使用者 2026-12-03 要求），该位置改为「支持的材料类别」：每个启用类别一张卡片，显示图标、名称和说明，仅作能力说明，不可点击；没有启用类别时整块隐藏。
 - **存储**。schema_version 升至 11：`categories.code`（唯一索引 `categories_code`）、`categories.layout_model_id`、`documents.strategy`。SQLite 与 MySQL 两条路径均有迁移，旧数据为空。
+
+### 2026-12-06 修订 25　用版面分析重新识别
+
+已识别的材料不用重新上传，就能改用版面分析补上表格和原件定位。
+
+- **接口**。`POST /documents/{id}/recognize` 的 `scope` 增加 `'page'`，此时必须带 `page_no`（正整数），页不存在返回 404。新增可选参数 `layout`（布尔）：不带时识别方式不变；带上时先改写本材料的 `strategy`，识别模型和提示词保持不变，只改「是否版面分析」和版面分析服务 id，并把 `documents.layout_mode` 写为该值、`layout_source` 写为 `user`。识别方式按整份材料记录，所以只重识一页也会让此后的识别都用新方式。`layout` 为 `true` 而管理员没有配置可用的版面分析服务时返回 409 `LAYOUT_UNAVAILABLE`，什么都不改。其余校验与原接口相同；`BUSY_DOCUMENT` 仍按整份材料判断。审计 `recognize_request` 的 detail 在带 `layout` 时增加 `layout` 字段。
+- **界面**。工作区「重新识别」按钮先打开对话框：范围可选「本页（第 n 页）」或「整份材料」，默认本页。管理员已配置版面分析服务时，对话框里显示「使用版面分析」勾选框，默认按本材料当前方式勾选。只有勾选状态和当前方式不同时才发送 `layout`。
+- **合并单元格表格**。修订 23 中「合并单元格展开填入同一文字」改为：版面分析返回的表格含合并单元格（`rowspan`/`colspan` 大于 1）时，页文本里保留精简 HTML 表格（只留 `table/tr/td` 和这两个属性，文字转义），界面按原件合并显示；不含合并单元格的表格仍转为 Markdown。结果区的净化白名单只放行 `rowspan`、`colspan` 两个属性。复制全文和下载 TXT 时，这类表格转成每行一条、单元格之间用制表符分隔。已识别的旧材料要重新识别才会生效。

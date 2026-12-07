@@ -42,3 +42,15 @@ test('a detached table row such as 合计 is merged back into the preceding tabl
  a.ok(marked.parser(marked.lexer(items[1].source)).includes('<td>合计</td>'),'row renders inside the table');
  a.deepEqual(blocks(table+'\n\n普通说明，不含竖线。').map(b=>b.type),['table','text'],'prose after a table stays separate');
 });
+test('版面分析保留的合并单元格 HTML 表格按表格块渲染，并保留跨行跨列属性',()=>{
+ const html='<table><tr><td rowspan="2">基本信息</td><td>编号</td></tr><tr><td>名称</td></tr></table>';
+ const text='说明。\n\n'+html+'\n\n后文。';
+ const list=blocks(text);const block=list.find(b=>b.type==='table');
+ a.ok(block);a.equal(block.source,html);a.equal(text.slice(block.start,block.end),html);
+ let options;const fragment=c.resultFragment(block,marked,{sanitize:(value,o)=>{options=o;return value;}});
+ a.match(fragment,/rowspan="2"/);a.deepEqual(options.ALLOWED_ATTR,['rowspan','colspan']);a.ok(!options.ALLOWED_TAGS.includes('script'));
+});
+test('导出纯文本时合并单元格 HTML 表格转为制表符分隔的行',()=>{
+ const text=c.combinedText({name:'甲.pdf',review_status:'pending',pages:[{page_no:1,status:'done',text:'前\n<table><tr><td rowspan="2">基本&lt;信息&gt;</td><td>编号</td></tr><tr><td>名称</td></tr></table>\n后'}]});
+ a.match(text,/前\n基本<信息>\t编号\n名称\n后/);a.doesNotMatch(text,/<td/);
+});

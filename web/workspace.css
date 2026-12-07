@@ -723,6 +723,69 @@ dialog form {
   margin-top: 22px;
 }
 
+.category-badge.is-editable {
+  cursor: pointer;
+}
+
+.category-badge.is-editable:hover,
+.category-badge.is-editable:focus-visible {
+  outline: 1px solid currentColor;
+  outline-offset: 1px;
+}
+
+#category-edit-hint {
+  color: #9aa0b5;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.category-dialog-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+  font-size: 13px;
+}
+
+.category-dialog-field select {
+  flex: 1;
+  min-width: 220px;
+  height: 32px;
+  font-size: 13px;
+}
+
+.recognize-options {
+  display: flex;
+  gap: 24px;
+  margin-top: 16px;
+  font-size: 13px;
+}
+
+.recognize-options label,
+.recognize-layout {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.recognize-layout {
+  align-items: flex-start;
+  margin-top: 14px;
+  font-size: 13px;
+}
+
+.recognize-layout input {
+  margin-top: 3px;
+}
+
+.recognize-layout small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: #8b94ab;
+}
+
 #toast {
   display: none;
   position: fixed;

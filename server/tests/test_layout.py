@@ -56,8 +56,8 @@ class LayoutConversionTest(unittest.TestCase):
         sample = Path(__file__).with_name('fixtures') / 'layout-parsing.json'
         reply = json.loads(sample.read_text(encoding='utf-8'))
         text, regions = render(layout_client.to_grounded(reply['result']))
-        order = ['# 虚构单位', '## 一、', '右栏为第二段', '## 二、', '| 账户类型 | 币种 | 币种 | 备注 |',
-                 '| 基本存款账户 | 是 | 否 | 虚构 |', '## 三、', 'E = mc^2']
+        order = ['# 虚构单位', '## 一、', '右栏为第二段', '## 二、', '<table><tr><td rowspan="2">账户类型</td><td colspan="2">币种</td>',
+                 '<td>基本存款账户</td><td>是</td><td>否</td><td>虚构</td>', '## 三、', 'E = mc^2']
         positions = [text.find(part) for part in order]
         self.assertTrue(all(p >= 0 for p in positions), positions)
         self.assertEqual(positions, sorted(positions))
@@ -65,12 +65,16 @@ class LayoutConversionTest(unittest.TestCase):
         located = {text[r['start']:r['end']].split('\n')[0][:6]: r['bbox'] for r in regions}
         # 双栏块的框合并到右栏右边界（1152/1220）。
         self.assertGreater(located['本页全部内容'][2], 0.9)
-        self.assertAlmostEqual(located['| 账户类型'][1], round(327 / 1000 * 999) / 999)
+        self.assertAlmostEqual(located['<table'][1], round(327 / 1000 * 999) / 999)
 
-    def test_merged_cells_expand(self):
-        table = layout_client.html_table('<table><tr><td rowspan="2">甲</td><td colspan="2">乙|丙</td></tr>'
-                                         '<tr><td>丁</td><td>戊</td></tr></table>')
-        self.assertEqual(table, '| 甲 | 乙\\|丙 | 乙\\|丙 |\n| --- | --- | --- |\n| 甲 | 丁 | 戊 |')
+    def test_merged_cells_keep_html(self):
+        # 合并单元格不再展开重复，保留精简 HTML：只留文字与跨行跨列，其他属性丢弃，文字转义。
+        table = layout_client.html_table('<table><tr><td rowspan="2" style="x" onclick="y">甲</td>'
+                                         '<td colspan="2">乙&lt;b&gt;</td></tr><tr><td>丁</td><td>戊</td></tr></table>')
+        self.assertEqual(table, '<table><tr><td rowspan="2">甲</td><td colspan="2">乙&lt;b&gt;</td></tr>'
+                                '<tr><td>丁</td><td>戊</td></tr></table>')
+        plain = layout_client.html_table('<table><tr><td>a|b</td><td>c</td></tr><tr><td>1</td><td>2</td></tr></table>')
+        self.assertEqual(plain, '| a\\|b | c |\n| --- | --- |\n| 1 | 2 |')
 
     def test_transport_body_and_service_error(self):
         image = 'data:image/png;base64,' + __import__('base64').b64encode(test_v2.PNG).decode('ascii')
@@ -205,6 +209,38 @@ class LayoutHTTPTest(unittest.TestCase):
             self.assertEqual(body['error']['code'], 'MODEL_IN_USE')
             self.adm('PUT', '/api/admin/settings', dict(values=dict(layout_model_id=-1), reset=[]))
             self.adm('DELETE', '/api/admin/models/{}'.format(layout['id']))
+
+    def test_recognize_again_with_layout(self):
+        # 契约修订 25：已识别材料改用版面分析重新识别，不必重传；可只识别一页。
+        with upstream(message=layout_reply()) as (layout_url, layout_calls), upstream() as (ocr_url, ocr_calls):
+            self.register(layout_url, ocr_url)
+            doc = self.create('plain.png', '证件')
+            self.upload(doc)
+            self.assertEqual(self.settle(doc)['pages'][0]['status'], 'truncated')
+            path = '/api/documents/{}/recognize'.format(doc['id'])
+            for body in (dict(scope='page'), dict(scope='page', page_no=0), dict(scope='all', layout='yes')):
+                self.assertEqual(self.call('POST', path, body)[0], 400, body)
+            self.assertEqual(self.call('POST', path, dict(scope='page', page_no=9))[0], 404)
+            status, body, _ = self.call('POST', path, dict(scope='page', page_no=1, layout=True))
+            self.assertEqual(status, 200, body)
+            self.assertEqual((body['document']['layout_mode'], body['document']['layout_source']), (True, 'user'))
+            page = self.settle(doc)['pages'][0]
+            self.assertEqual((page['status'], len(page['regions'])), ('done', 2))
+            self.assertTrue(page['model_label'].startswith('版面分析'))
+            self.assertEqual((len(layout_calls), len(ocr_calls)), (1, 1))
+            events = self.server.application.db.query(
+                "SELECT detail_json FROM audit_log WHERE action='recognize_request' ORDER BY id")
+            self.assertTrue(json.loads(events[-1]['detail_json'])['layout'])
+            # 改回常规识别；未配置版面分析服务时明确报错，不静默改用常规识别。
+            self.assertEqual(self.call('POST', path, dict(scope='all', layout=False))[0], 200)
+            self.assertEqual(self.settle(doc)['pages'][0]['status'], 'truncated')
+            self.assertEqual(len(ocr_calls), 2)
+            self.adm('PUT', '/api/admin/settings', dict(values=dict(layout_model_id=-1), reset=[]))
+            self.adm('PUT', '/api/admin/categories/{}'.format(
+                self.adm('GET', '/api/admin/categories')['items'][0]['id']), dict(layout_mode=False))
+            status, body, _ = self.call('POST', path, dict(scope='all', layout=True))
+            self.assertEqual((status, body['error']['code']), (409, 'LAYOUT_UNAVAILABLE'))
+            self.assertFalse(self.get_document(doc)['layout_mode'])
 
     def test_mock_mode_layout(self):
         layout = self.adm('POST', '/api/admin/models', dict(

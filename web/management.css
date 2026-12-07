@@ -3674,6 +3674,16 @@
   }
 }
 
+/* 历史记录「类别」列：沿用工作台的类别标签色，过长时截断。 */
+#history .hxTable .category-badge {
+  display: inline-block;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
 /* 账号列表编辑行 */
 #settings .users-table tr.is-editing td {
   background: #fafbff;

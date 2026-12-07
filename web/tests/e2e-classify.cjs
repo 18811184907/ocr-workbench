@@ -38,6 +38,15 @@ async function classifyFlow(b, p, temp, fresh = false) {
   await p.finished(auto);
   await wait(async () => (await b.text('#category-badge')) === names[0] + ' · 智能 95%', '自动路由标签');
   await shot('classify-auto');
+  // 识别后改类别：点标签打开对话框，改选另一类且不重新识别。
+  await b.click('#category-badge');
+  await wait(() => b.visible('#category-dialog'), '修改类别对话框');
+  await shot('category-edit');
+  await b.evaluate(`(()=>{const s=document.querySelector('#category-select');s.value=${JSON.stringify(names[1])};
+    document.querySelector('#category-recognize').checked=false;})()`);
+  await b.click('#apply-category');
+  await wait(async () => (await b.text('#category-badge')) === names[1] + ' · 手选', '改类别后标签');
+  assert.equal((await p.detail(auto)).category, names[1]);
   const ask = 'cls-ask-选择.png';
   await upload(ask);
   const choice = '[data-testid="classify-choice"]';

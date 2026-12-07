@@ -382,6 +382,15 @@
     };
   }
 
+  // 修订 25：合并单元格表格以精简 HTML 保存；导出纯文本时转成每行一条、单元格以制表符分隔。
+  function plainTables(text) {
+    const entity = {'&lt;': '<', '&gt;': '>', '&amp;': '&', '&quot;': '"', '&#39;': "'"};
+    return String(text).replace(/<table>[\s\S]*?<\/table>/gi, table => (table.match(/<tr>[\s\S]*?<\/tr>/gi) || [])
+      .map(row => (row.match(/<td[^>]*>[\s\S]*?<\/td>/gi) || [])
+        .map(cell => cell.replace(/<[^>]+>/g, '').replace(/&(lt|gt|amp|quot|#39);/g, m => entity[m])).join('\t'))
+      .join('\n'));
+  }
+
   function combinedText(doc) {
     const pages = doc.pages || [];
     const header = '材料：' + String(doc.name || '') + '\n来源：' + exportSource(doc) + '\n识别状态：' +
@@ -389,7 +398,7 @@
         .review_status === 'reviewed' ?
         '已核对' : '未核对');
     return header + '\n\n' + pages.map((p, index) => '第 ' + (p.page_no || index + 1) +
-      ' 页 · ' + (statusNames[p.status] || '未知状态') + '\n' + String(p.text || '')).join('\n\n');
+      ' 页 · ' + (statusNames[p.status] || '未知状态') + '\n' + plainTables(p.text || '')).join('\n\n');
   }
 
   function resultJSON(doc, exportedAt) {
@@ -438,8 +447,10 @@
       cursor = start + token.raw.length;
       if(token.type === 'space')
         continue;
-      if(token.type === 'table' || token.type === 'heading') {
-        add(token.type === 'table' ? 'table' : 'heading', start, cursor);
+      // 版面分析的合并单元格表格以精简 HTML 保存（修订 25），同样按表格渲染。
+      const htmlTable = token.type === 'html' && /^\s*<table[\s>]/i.test(token.raw);
+      if(token.type === 'table' || token.type === 'heading' || htmlTable) {
+        add(token.type === 'heading' ? 'heading' : 'table', start, cursor);
         continue;
       }
       const first = token.raw.split('\n')[0].trim();
@@ -472,7 +483,7 @@
     return purifier.sanitize(marked.parser(marked.lexer(block.source, {gfm: true})), {
       ALLOWED_TAGS: ['table', 'thead', 'tbody', 'tr', 'th', 'td', 'br', 'strong', 'em', 'code',
         'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'blockquote', 'pre', 'hr', 'del', 'a'],
-      ALLOWED_ATTR: [],
+      ALLOWED_ATTR: ['rowspan', 'colspan'],
       FORBID_TAGS: ['script', 'style', 'img', 'iframe', 'form', 'input', 'object', 'embed', 'svg', 'math'],
       FORBID_ATTR: ['style', 'href', 'src', 'srcset', 'onerror', 'onclick'],
       ALLOW_DATA_ATTR: false,

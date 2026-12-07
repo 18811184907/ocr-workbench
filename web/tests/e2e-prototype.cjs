@@ -294,7 +294,7 @@ async function main(){
     await wait(async()=>(await p.detail(names[0])).pages[0].text===edited,'saved to server');
     await p.reload();await wait(()=>b.visible('#home'),'home after refresh');await p.route('workspace');await wait(async()=>/proto-main/.test(await b.text('#document-list')),'refresh document list');await b.clickText('#document-list button b',names[0]);await wait(async()=>(await b.text('#current-name'))===names[0],'reopen after refresh');
     assert.equal((await p.detail(names[0])).pages[0].text,edited);
-    await b.click('#recognize');await wait(async()=>/人工修改/.test(await b.text('#toast')),'manual edit rejection');
+    await b.click('#recognize');await wait(()=>b.visible('#recognize-dialog'),'recognize dialog');await b.click('#recognize-scope-all');await b.click('#apply-recognize');await wait(async()=>/人工修改/.test(await b.text('#toast')),'manual edit rejection');
     assert.equal((await p.detail(names[0])).pages[0].text,edited,'manual text retained');
     await b.click('#reset-text');await wait(()=>b.visible('#reset-dialog'),'restore dialog');await b.click('#apply-reset');await wait(async()=>(await p.detail(names[0])).pages[0].text===first.pages[0].model_text,'restore original');
     await b.click('#confirm-review');await wait(async()=>(await p.detail(names[0])).review_status==='reviewed','review ordinary');

@@ -4,6 +4,7 @@
 （<|ref|>标签<|/ref|><|det|>[[x0,y0,x1,y1]]<|/det|> 后跟内容，坐标按 0–999 归一化），
 交给已有的 grounding.render 统一整理文字、计算字符偏移和精确定位框。
 """
+import html
 import math
 import re
 from html.parser import HTMLParser
@@ -55,14 +56,27 @@ class _Table(HTMLParser):
             self.cell.append(data)
 
 
+def _clean_html(rows):
+    """含合并单元格的表格保留为精简 HTML：只留文字和 rowspan/colspan，便于界面按原件合并显示。"""
+    def cell(text, spans):
+        attrs = ''.join(' {}="{}"'.format(name, value) for name, value in zip(('rowspan', 'colspan'), spans)
+                        if value > 1)
+        return '<td{}>{}</td>'.format(attrs, html.escape(text, quote=False))
+    return '<table>' + ''.join('<tr>' + ''.join(cell(t, s) for t, s in row) + '</tr>' for row in rows if row)         + '</table>'
+
+
 def html_table(content):
-    """HTML 表格 → Markdown 表格；合并单元格按位置展开填入同一文字。解析不出时返回 None。"""
+    """HTML 表格 → Markdown 表格；含合并单元格时保留精简 HTML（Markdown 无法表达合并）。解析不出时返回 None。"""
     parser = _Table()
     try:
         parser.feed(content)
         parser.close()
     except Exception:
         return None
+    if not any(row for row in parser.rows):
+        return None
+    if any(spans != (1, 1) for row in parser.rows for _, spans in row):
+        return _clean_html(parser.rows)
     grid, pending = [], {}
     for row in parser.rows:
         cells, column = [], 0
