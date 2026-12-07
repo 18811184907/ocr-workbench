@@ -15,6 +15,11 @@ class RepeatsTest(unittest.TestCase):
         out, hit = collapse_repeats('开头\n' + group * 9)
         self.assertTrue(hit)
         self.assertEqual(out.count('持有人：丁'), 1)
+        # 修订 26：15 行一组的循环（真实材料「机构投诉」段）同样压缩。
+        block = '机构投诉4\n' + ''.join('第{}行：受理部门与处理时限\n'.format(i) for i in range(14))
+        out, hit = collapse_repeats('机构投诉3\n正文\n' + block * 30)
+        self.assertTrue(hit)
+        self.assertEqual(out.count('机构投诉4'), 1)
 
     def test_inline_loops_collapse(self):
         out, hit = collapse_repeats('高工工下及相线' + '印' * 300)
