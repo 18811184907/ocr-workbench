@@ -82,6 +82,53 @@ class LayoutConversionTest(unittest.TestCase):
         self.assertIn('| *文具 | 1 |', text)
         self.assertIn('$$\nx^{2}\n$$', text)  # 公式区块不处理
 
+    def test_low_score_looping_block_dropped(self):
+        # 透印误检块：置信度低且陷入循环 → 丢弃；置信度低但内容正常的标题、置信度高的循环块都保留。
+        def block(box, content, label='text'):
+            return dict(block_label=label, block_bbox=box, block_content=content)
+        looping = '高工工下及相线' + '印' * 200
+        blocks = [block([10, 10, 300, 40], '附件：1. ___'), block([10, 60, 900, 300], looping),
+                  block([10, 320, 600, 350], '第五条 提款先决条件', 'paragraph_title'),
+                  block([10, 400, 900, 500], looping)]
+        det = {'boxes': [dict(coordinate=[10.0, 10.0, 300.0, 40.0], score=0.73),
+                         dict(coordinate=[10.0, 60.0, 900.0, 300.0], score=0.33),
+                         dict(coordinate=[10.0, 320.0, 600.0, 350.0], score=0.36),
+                         dict(coordinate=[10.0, 400.0, 900.0, 500.0], score=0.9)]}
+        result = {'layoutParsingResults': [{'prunedResult': dict(width=1000, height=1000, parsing_res_list=blocks,
+                                                                   layout_det_res=det)}]}
+        flags = []
+        text = layout_client.to_grounded(result, flags)
+        self.assertEqual(text.count('高工工下及相线'), 1)
+        self.assertIn('[[10,400,899,500]]', text)
+        self.assertIn('第五条 提款先决条件', text)
+        self.assertEqual(flags, ['repetition'])
+
+    def test_real_material_fixes(self):
+        # 2026-12-06 真实材料实测：单元格里的字面 \n、尺寸算式公式、背面透字区块的重复循环。
+        table = layout_client.html_table('<table><tr><td rowspan="2">甲</td><td>牌照：许可证\\n编码：B01</td></tr>'
+                                         '<tr><td>a<br/>b</td></tr></table>')
+        self.assertEqual(table, '<table><tr><td rowspan="2">甲</td><td>牌照：许可证<br>编码：B01</td></tr>'
+                                '<tr><td>a<br>b</td></tr></table>')
+        self.assertEqual(layout_client.html_table('<table><tr><td>x\\ny</td></tr><tr><td>1</td></tr></table>'),
+                         '| x y |\n| --- |\n| 1 |')
+        clean = layout_client.plain_inline_math
+        self.assertEqual(clean('外框 $ 320 \\times 1716 $，下划线 $ \\underline{3} $'), '外框 320×1716，下划线 3')
+        long_prose = '（①是②不是）甲方在乙方处开立的专门贷款发放账户，办理借款的发放、支付及归还本息业务'
+        self.assertEqual(clean('该账户 $ \\underline{' + long_prose + '} $'), '该账户 ' + long_prose)
+        self.assertEqual(clean('$ \\frac{1}{2} $'), '$ \\frac{1}{2} $')
+        flags = []
+        reply = layout_reply([dict(block_label='text', block_bbox=[10, 10, 500, 60], block_content='附件：1. ___'),
+                              dict(block_label='text', block_bbox=[10, 100, 500, 900],
+                                   block_content='高工工下及相线' + '印' * 400)])
+        text, regions = render(layout_client.to_grounded(reply['result'], flags))
+        self.assertEqual(flags, ['repetition'])
+        self.assertIn('高工工下及相线印', text)
+        self.assertNotIn('印印', text)
+        self.assertEqual(len(regions), 2)
+        flags = []
+        layout_client.to_grounded(layout_reply()['result'], flags)
+        self.assertEqual(flags, [])
+
     def test_merged_cells_keep_html(self):
         # 合并单元格不再展开重复，保留精简 HTML：只留文字与跨行跨列，其他属性丢弃，文字转义。
         table = layout_client.html_table('<table><tr><td rowspan="2" style="x" onclick="y">甲</td>'
@@ -256,6 +303,20 @@ class LayoutHTTPTest(unittest.TestCase):
             status, body, _ = self.call('POST', path, dict(scope='all', layout=True))
             self.assertEqual((status, body['error']['code']), (409, 'LAYOUT_UNAVAILABLE'))
             self.assertFalse(self.get_document(doc)['layout_mode'])
+
+    def test_repetition_marks_page_truncated(self):
+        # 契约修订 25：两条流程压缩过重复循环的页都记为「可能截断」，finish_reason 为 repetition。
+        loop = dict(choices=[dict(message=dict(content='正文\n' + '前沿直段 3073\n' * 30), finish_reason='stop')])
+        noisy = layout_reply([dict(block_label='text', block_bbox=[10, 10, 900, 900],
+                                   block_content='附件' + '印' * 200)])
+        with upstream(message=noisy) as (layout_url, _), upstream(message=loop) as (ocr_url, _):
+            self.register(layout_url, ocr_url)
+            for name, category in (('loop-layout.png', '报表'), ('loop-plain.png', '证件')):
+                doc = self.create(name, category)
+                self.upload(doc)
+                page = self.settle(doc)['pages'][0]
+                self.assertEqual((page['status'], page['finish_reason']), ('truncated', 'repetition'), name)
+                self.assertLess(len(page['text']), 40, page['text'])
 
     def test_mock_mode_layout(self):
         layout = self.adm('POST', '/api/admin/models', dict(

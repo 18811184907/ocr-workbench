@@ -13,6 +13,7 @@ from . import audit
 from .db import now, OperationalError, is_busy
 from .ocr_client import ServiceError, recognize
 from .tidy import tidy, join_strips
+from .repeats import collapse_repeats
 from .grounding import render
 from .categories import Categories
 from .documents import layout_state, load_strategy
@@ -418,9 +419,13 @@ class QueueWorker:
             text, regions = render(text)
             if regions is None and not config.mock:
                 text = tidy(text)
-            status = 'truncated' if finish == 'length' else ('empty' if not text.strip() else 'done')
+                # 契约修订 25：常规识别的重复循环同样压缩（版面分析已在 layout_client 中按区块处理）。
+                text, repeated = collapse_repeats(text)
+                if repeated and finish != 'length':
+                    finish = 'repetition'
+            status = 'truncated' if finish in ('length', 'repetition') else ('empty' if not text.strip() else 'done')
             completion_tokens = usage.get('completion_tokens') if isinstance(usage, dict) else None
-            if (not config.mock and finish != 'length' and status != 'empty' and
+            if (not config.mock and finish not in ('length', 'repetition') and status != 'empty' and
                     type(completion_tokens) in (int, float) and
                     completion_tokens >= NEAR_LIMIT_RATIO * config.max_tokens):
                 status, finish = 'truncated', 'near_limit'

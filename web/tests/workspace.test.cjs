@@ -362,3 +362,7 @@ test('点类别标签可改类别，默认随后按新类别重新识别整份�
  assert.deepEqual(calls,[['update',7,'{"version":3,"category":"银行流水"}'],['recognize','/documents/7/recognize','{"scope":"all"}']]);
  calls.length=0;await h.nodes['category-badge'].onclick();h.nodes['category-select'].value='通用文档';h.nodes['category-recognize'].checked=false;await h.nodes['apply-category'].onclick();assert.equal(calls.length,1);assert.equal(calls[0][0],'update');});
 test('待确认类别和只读材料的类别标签不可点击修改',async()=>{for(const extra of [{classification:{status:'awaiting'}},{editable:false}]){const doc=Object.assign({id:8,name:'甲.png',category:'未分类',version:1,editable:true,review_status:'pending',pages:[{page_no:1,status:'done',text:'甲',model_text:'甲',version:1}]},extra);const h=harness(doc);await h.work.open(8);assert.doesNotMatch(h.nodes['category-badge'].className,/is-editable/);assert.equal(h.nodes['category-edit-hint'].hidden,true);await h.nodes['category-badge'].onclick();assert.notEqual((h.nodes['category-dialog']||{}).open,true);}});
+test('重复循环页（repetition）不自动分段重识别',async()=>{const doc=splitDoc();doc.pages.forEach(p=>{p.finish_reason='repetition';});const requests=[];const storage=new Map();
+ const api={request:async(route)=>{requests.push(route);return {settings:{limits:{}}};}};
+ const h=harness(doc,api,{sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},OCRMedia:{split:async()=>['image','image']}});
+ await h.work.open(18);await new Promise(r=>setTimeout(r,30));assert.equal(requests.filter(r=>r.includes('/split')).length,0);});

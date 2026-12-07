@@ -270,8 +270,9 @@
     function autoSplit(doc) {
       if(!active || !doc || doc.sample || !doc.editable)
         return;
+      // 重复循环页（修订 25）不自动分段：分段走常规识别，会丢掉版面分析的表格与定位。
       for(const page of doc.pages)
-        if(page.status === 'truncated' && page.finish_reason !== 'split')
+        if(page.status === 'truncated' && !['split', 'repetition'].includes(page.finish_reason))
           queueSplit(doc, page, true);
     }
 
@@ -293,7 +294,7 @@
             applyRemote(doc, (await api.getDocument(doc.id)).document);
             const page = doc.pages.find(x => x.id === item.pageId);
             if(!page || !doc.editable || !page.image_url || page.image_purged ||
-              item.automatic && (page.status !== 'truncated' || page.finish_reason === 'split'))
+              item.automatic && (page.status !== 'truncated' || ['split', 'repetition'].includes(page.finish_reason)))
               continue;
             if(current === doc)
               render();

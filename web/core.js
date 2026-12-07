@@ -387,7 +387,7 @@
     const entity = {'&lt;': '<', '&gt;': '>', '&amp;': '&', '&quot;': '"', '&#39;': "'"};
     return String(text).replace(/<table>[\s\S]*?<\/table>/gi, table => (table.match(/<tr>[\s\S]*?<\/tr>/gi) || [])
       .map(row => (row.match(/<td[^>]*>[\s\S]*?<\/td>/gi) || [])
-        .map(cell => cell.replace(/<[^>]+>/g, '').replace(/&(lt|gt|amp|quot|#39);/g, m => entity[m])).join('\t'))
+        .map(cell => cell.replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, '').replace(/&(lt|gt|amp|quot|#39);/g, m => entity[m])).join('\t'))
       .join('\n'));
   }
 

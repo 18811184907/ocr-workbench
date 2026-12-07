@@ -54,3 +54,7 @@ test('导出纯文本时合并单元格 HTML 表格转为制表符分隔的行',
  const text=c.combinedText({name:'甲.pdf',review_status:'pending',pages:[{page_no:1,status:'done',text:'前\n<table><tr><td rowspan="2">基本&lt;信息&gt;</td><td>编号</td></tr><tr><td>名称</td></tr></table>\n后'}]});
  a.match(text,/前\n基本<信息>\t编号\n名称\n后/);a.doesNotMatch(text,/<td/);
 });
+test('导出纯文本时表格单元格里的换行转为空格',()=>{
+ const text=c.combinedText({name:'甲.pdf',review_status:'pending',pages:[{page_no:1,status:'done',text:'<table><tr><td rowspan="2">甲</td><td>许可证<br>编码</td></tr><tr><td>乙</td></tr></table>'}]});
+ a.match(text,/甲\t许可证 编码\n乙/);
+});

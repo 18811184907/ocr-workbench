@@ -9,6 +9,11 @@ import math
 import re
 from html.parser import HTMLParser
 
+if __package__:
+    from .repeats import collapse_repeats
+else:
+    from repeats import collapse_repeats
+
 # 页码和页眉页脚里的装饰图不计入正文，与产线自带 Markdown 的默认处理一致。
 SKIP_LABELS = {'number', 'header_image', 'footer_image'}
 TITLE_LEVELS = {'doc_title': '# ', 'paragraph_title': '## '}
@@ -27,6 +32,7 @@ class _Table(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.rows, self.row, self.cell, self.spans = [], None, None, None
+        self.repeated = False
 
     def handle_starttag(self, tag, attrs):
         if tag == 'tr':
@@ -41,11 +47,16 @@ class _Table(HTMLParser):
                     return 1
             self.cell, self.spans = [], (span('rowspan'), span('colspan'))
         elif tag == 'br' and self.cell is not None:
-            self.cell.append(' ')
+            self.cell.append('\n')
 
     def handle_endtag(self, tag):
         if tag in ('td', 'th') and self.cell is not None and self.row is not None:
-            self.row.append((' '.join(''.join(self.cell).split()), self.spans))
+            # 实测（2026-12-06）：服务会在单元格里输出字面的 \n 表示换行；与 <br> 一样保留为换行。
+            raw = ''.join(self.cell).replace('\\n', '\n')
+            lines = [' '.join(part.split()) for part in raw.split('\n')]
+            text, repeated = collapse_repeats('\n'.join(line for line in lines if line))
+            self.repeated = self.repeated or repeated
+            self.row.append((text, self.spans))
             self.cell = None
         elif tag == 'tr' and self.row is not None:
             self.rows.append(self.row)
@@ -61,18 +72,22 @@ def _clean_html(rows):
     def cell(text, spans):
         attrs = ''.join(' {}="{}"'.format(name, value) for name, value in zip(('rowspan', 'colspan'), spans)
                         if value > 1)
-        return '<td{}>{}</td>'.format(attrs, html.escape(text, quote=False))
-    return '<table>' + ''.join('<tr>' + ''.join(cell(t, s) for t, s in row) + '</tr>' for row in rows if row)         + '</table>'
+        return '<td{}>{}</td>'.format(attrs, '<br>'.join(html.escape(part, quote=False) for part in text.split('\n')))
+    body = ''.join('<tr>' + ''.join(cell(t, s) for t, s in row) + '</tr>' for row in rows if row)
+    return '<table>' + body + '</table>'
 
 
-def html_table(content):
-    """HTML 表格 → Markdown 表格；含合并单元格时保留精简 HTML（Markdown 无法表达合并）。解析不出时返回 None。"""
+def html_table(content, flags=None):
+    """HTML 表格 → Markdown 表格；含合并单元格时保留精简 HTML（Markdown 无法表达合并）。解析不出时返回 None。
+    单元格内容出现重复循环时压缩，并在 flags（列表）里记一笔。"""
     parser = _Table()
     try:
         parser.feed(content)
         parser.close()
     except Exception:
         return None
+    if parser.repeated and flags is not None:
+        flags.append('repetition')
     if not any(row for row in parser.rows):
         return None
     if any(spans != (1, 1) for row in parser.rows for _, spans in row):
@@ -106,37 +121,53 @@ def html_table(content):
 
     def line(row):
         row = row + [''] * (width - len(row))
-        return '| ' + ' | '.join(cell.replace('|', '\\|') for cell in row) + ' |'
+        return '| ' + ' | '.join(cell.replace('|', '\\|').replace('\n', ' ') for cell in row) + ' |'
     return '\n'.join([line(grid[0]), '| ' + ' | '.join(['---'] * width) + ' |'] + [line(row) for row in grid[1:]])
 
 
-INLINE_MATH = re.compile(r'\$\s*([^$\n]{1,40}?)\s*\$')
+INLINE_MATH = re.compile(r'\$\s*([^$\n]{1,60}?)\s*\$')
 SUPERSCRIPT = str.maketrans('0123456789+-', '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻')
 SIMPLE_SYMBOLS = re.compile(r'[0-9*+\-×·%°.,]{1,4}')
+# 只含数字与运算符号的短算式，如尺寸 3133×625、1400+316。
+ARITHMETIC = re.compile(r'[0-9.,]+(?:[×÷±+\-*/=·][0-9.,]+)*[%°]?')
+SYMBOL_COMMANDS = (('\\times', '×'), ('\\div', '÷'), ('\\pm', '±'), ('\\cdot', '·'), ('\\circ', '°'), ('\\%', '%'))
+WRAPPER_COMMAND = re.compile(r'\\(?:underline|text|mathrm)\s*\{([^{}]*)\}')
+# 整段公式只是一个包着中文的 \underline{…}/\text{…}：模型把带下划线的正文当成公式，去壳留字，不限长度。
+WRAPPED_PROSE = re.compile(r'\$\s*\\(?:underline|text|mathrm)\s*\{([^{}$\n]*[\u4e00-\u9fff][^{}$\n]*)\}\s*\$')
 
 
 def plain_inline_math(text):
-    """把正文、表格里被误当公式的单个符号还原为普通字符，如 `$ ^{{*}} $` → `*`、`$ ^{2} $` → `²`。
-    只处理去掉上下标记号后剩 1–4 个数字或常见符号的短公式；其余公式原样保留。"""
+    """把正文、表格里被误当公式的符号还原为普通字符：`$ ^{{*}} $` → `*`、`m$^{2}$` → `m²`、
+    `$ 3133 \\times 625 $` → `3133×625`、`$ \\underline{3} $` → `3`。
+    只处理去掉上下标记号后剩 1–4 个数字或常见符号，或只含数字与运算符号的算式；其余公式原样保留。"""
     def plain(match):
-        inner = match.group(1).replace('\\circ', '°').replace('\\%', '%')
+        inner = WRAPPER_COMMAND.sub(lambda m: m.group(1), match.group(1))
+        for command, symbol in SYMBOL_COMMANDS:
+            inner = inner.replace(command, symbol)
         if '\\' in inner:
             return match.group(0)
         value = re.sub(r'[\s{}^_]', '', inner)
-        if not SIMPLE_SYMBOLS.fullmatch(value):
-            return match.group(0)
-        return value.translate(SUPERSCRIPT) if '^' in inner and value.isdigit() else value
+        if '^' in inner and value.isdigit() and len(value) <= 3:
+            return value.translate(SUPERSCRIPT)
+        if SIMPLE_SYMBOLS.fullmatch(value) or ARITHMETIC.fullmatch(value):
+            return value
+        return match.group(0)
+    text = WRAPPED_PROSE.sub(lambda m: m.group(1).strip(), text)
     return INLINE_MATH.sub(plain, text)
 
 
-def _block_text(label, content):
+def _block_text(label, content, flags=None):
     content = content.strip()
     if not content:
         return ''
     if label not in FORMULA_LABELS:
         content = plain_inline_math(content)
     if '<table' in content.lower():
-        return html_table(content) or content
+        return html_table(content, flags) or content
+    if label not in FORMULA_LABELS:
+        content, repeated = collapse_repeats(content)
+        if repeated and flags is not None:
+            flags.append('repetition')
     if label in TITLE_LEVELS and not content.startswith('#'):
         return TITLE_LEVELS[label] + content
     if label in FORMULA_LABELS and not content.startswith('$'):
@@ -163,8 +194,29 @@ def _det(bbox, width, height):
     return '[[{},{},{},{}]]'.format(x0, y0, x1, y1)
 
 
-def to_grounded(result):
-    """产线返回的 result → 带坐标标签的文本。缺区块列表时退回产线 Markdown（无坐标）。"""
+# 实测（真实材料 19 页，2026-12-06）：正常文字块检测置信度最低 0.36，透印误检块 0.33 且识别陷入
+# 重复循环。单看置信度会误删正常标题，所以只丢「置信度低于此值且出现重复循环」的块。
+GHOST_SCORE = 0.5
+
+
+def _key(box):
+    return tuple(int(round(v)) for v in box) if box else None
+
+
+def _det_scores(pruned):
+    """layout_det_res 里各检测框的置信度，按取整坐标索引；与 parsing_res_list 的 block_bbox 对应。"""
+    det = pruned.get('layout_det_res')
+    boxes = det.get('boxes') if isinstance(det, dict) else None
+    scores = {}
+    for item in boxes if isinstance(boxes, list) else []:
+        if isinstance(item, dict) and _number(item.get('score')) and _box(item.get('coordinate')):
+            scores[_key(item['coordinate'])] = item['score']
+    return scores
+
+
+def to_grounded(result, flags=None):
+    """产线返回的 result → 带坐标标签的文本。缺区块列表时退回产线 Markdown（无坐标）。
+    flags（列表）收集处理中发现的问题，目前只有 'repetition'（压缩过重复循环）。"""
     pages = result.get('layoutParsingResults') if isinstance(result, dict) else None
     if not isinstance(pages, list) or not pages or not isinstance(pages[0], dict):
         raise ValueError('layoutParsingResults missing')
@@ -176,6 +228,7 @@ def to_grounded(result):
         # block_order 为 None，按它排序会把表格挪到页尾，所以保持列表原顺序。
         # 双栏正文会被并进同组（group_id 相同）的第一块，其余块内容为空：把空块的框并入该块。
         entries, groups = [], {}
+        scores = _det_scores(pruned)
         for block in blocks:
             label = block.get('block_label') if isinstance(block.get('block_label'), str) else 'text'
             content = block.get('block_content')
@@ -189,7 +242,12 @@ def to_grounded(result):
                     owner[1] = [min(owner[1][0], box[0]), min(owner[1][1], box[1]),
                                 max(owner[1][2], box[2]), max(owner[1][3], box[3])]
                 continue
-            entry = [label, box, _block_text(label, content)]
+            block_flags = []
+            entry = [label, box, _block_text(label, content, block_flags)]
+            if block_flags and scores.get(_key(box), 1.0) < GHOST_SCORE:
+                continue  # 透印、底纹等误检块：检测置信度低且识别陷入重复循环，整块丢弃
+            if flags is not None:
+                flags.extend(block_flags)
             entries.append(entry)
             if _number(group) and group not in groups:
                 groups[group] = entry
@@ -206,7 +264,11 @@ def to_grounded(result):
     if not isinstance(text, str):
         raise ValueError('markdown text missing')
     # 整页 Markdown 里的表格是 HTML <table>，同样转成 Markdown 表格。
-    return re.sub(r'<table.*?</table>', lambda m: html_table(m.group(0)) or m.group(0), text, flags=re.S | re.I)
+    text = re.sub(r'<table.*?</table>', lambda m: html_table(m.group(0), flags) or m.group(0), text, flags=re.S | re.I)
+    text, repeated = collapse_repeats(text)
+    if repeated and flags is not None:
+        flags.append('repetition')
+    return text
 
 
 def mock_result(name):

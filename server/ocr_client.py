@@ -196,7 +196,10 @@ def recognize(data, size, config, mock=False):
         if protocol == 'paddlex_layout':
             if result.get('errorCode') not in (0, None):
                 raise ValueError('layout service error')
-            return layout_client.to_grounded(result['result']), 'stop', None
+            flags = []
+            text = layout_client.to_grounded(result['result'], flags)
+            # 契约修订 25：压缩过重复循环的页记 repetition，队列据此标为「可能截断」。
+            return text, 'repetition' if flags else 'stop', None
         if protocol == 'anthropic':
             text = result['content']
             finish = 'length' if result.get('stop_reason') == 'max_tokens' else 'stop'
