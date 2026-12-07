@@ -39,8 +39,9 @@ class PresetTest(unittest.TestCase):
         rows = {r['name']: r for r in self.db.query('SELECT * FROM categories')}
         self.assertEqual({rows[name]['code'] for _, name, _, _ in PRESETS}, {code for code, _, _, _ in PRESETS})
         self.assertEqual(rows['合同协议']['prompt'], '自定义')  # 同名类别只补编码，不覆盖管理员配置
-        # 新建的预置类别按方案默认开启版面分析的只有银行流水、财务报表（合同协议是管理员原有类别，保持原设置）。
-        self.assertEqual({n for _, n, _, _ in PRESETS if rows[n]['layout_mode']}, {'银行流水', '财务报表'})
+        # 2026-12-06 使用者拍板：新建的预置类别全部默认开启版面分析（合同协议是管理员原有类别，保持原设置）。
+        self.assertEqual({n for _, n, _, _ in PRESETS if rows[n]['layout_mode']},
+                         {n for _, n, _, _ in PRESETS} - {'合同协议'})
         self.assertEqual((rows['身份证件']['enabled'], rows['对公开户']['enabled'], rows['杂项材料']['enabled']), (0, 0, 1))
         order = [r['name'] for r in self.db.query('SELECT name FROM categories ORDER BY sort,id')]
         self.assertEqual(order, [n for _, n, _, _ in PRESETS] + ['杂项材料', '身份证件', '对公开户'])  # 停用的排最后

@@ -110,10 +110,31 @@ def html_table(content):
     return '\n'.join([line(grid[0]), '| ' + ' | '.join(['---'] * width) + ' |'] + [line(row) for row in grid[1:]])
 
 
+INLINE_MATH = re.compile(r'\$\s*([^$\n]{1,40}?)\s*\$')
+SUPERSCRIPT = str.maketrans('0123456789+-', '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻')
+SIMPLE_SYMBOLS = re.compile(r'[0-9*+\-×·%°.,]{1,4}')
+
+
+def plain_inline_math(text):
+    """把正文、表格里被误当公式的单个符号还原为普通字符，如 `$ ^{{*}} $` → `*`、`$ ^{2} $` → `²`。
+    只处理去掉上下标记号后剩 1–4 个数字或常见符号的短公式；其余公式原样保留。"""
+    def plain(match):
+        inner = match.group(1).replace('\\circ', '°').replace('\\%', '%')
+        if '\\' in inner:
+            return match.group(0)
+        value = re.sub(r'[\s{}^_]', '', inner)
+        if not SIMPLE_SYMBOLS.fullmatch(value):
+            return match.group(0)
+        return value.translate(SUPERSCRIPT) if '^' in inner and value.isdigit() else value
+    return INLINE_MATH.sub(plain, text)
+
+
 def _block_text(label, content):
     content = content.strip()
     if not content:
         return ''
+    if label not in FORMULA_LABELS:
+        content = plain_inline_math(content)
     if '<table' in content.lower():
         return html_table(content) or content
     if label in TITLE_LEVELS and not content.startswith('#'):

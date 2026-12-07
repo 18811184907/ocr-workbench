@@ -67,6 +67,21 @@ class LayoutConversionTest(unittest.TestCase):
         self.assertGreater(located['本页全部内容'][2], 0.9)
         self.assertAlmostEqual(located['<table'][1], round(327 / 1000 * 999) / 999)
 
+    def test_inline_math_symbols_become_plain_text(self):
+        # 2026-12-06 实测：发票商品名的星号被版面分析服务输出为 $ ^{{*}} $，界面显示成乱码。
+        clean = layout_client.plain_inline_math
+        self.assertEqual(clean('$ ^{{*}} $纸制品$ ^{{*}} $复印纸'), '*纸制品*复印纸')
+        self.assertEqual(clean('面积 100m$^{2}$，温度 25$^{\\circ}$C，费率 $ 5\\% $'), '面积 100m²，温度 25°C，费率 5%')
+        for kept in ('$E=mc^2$', '$x_{1}$', '$\\alpha$', '价格 $5 和 $6 元'):
+            self.assertEqual(clean(kept), kept)
+        reply = layout_reply([dict(block_label='table', block_bbox=[10, 10, 500, 200],
+                                   block_content='<table><tr><td>$ ^{{*}} $文具</td><td>1</td></tr>'
+                                                 '<tr><td>a</td><td>b</td></tr></table>'),
+                              dict(block_label='formula', block_bbox=[10, 300, 500, 400], block_content='x^{2}')])
+        text, _ = render(layout_client.to_grounded(reply['result']))
+        self.assertIn('| *文具 | 1 |', text)
+        self.assertIn('$$\nx^{2}\n$$', text)  # 公式区块不处理
+
     def test_merged_cells_keep_html(self):
         # 合并单元格不再展开重复，保留精简 HTML：只留文字与跨行跨列，其他属性丢弃，文字转义。
         table = layout_client.html_table('<table><tr><td rowspan="2" style="x" onclick="y">甲</td>'
