@@ -20,10 +20,12 @@ TITLE_LEVELS = {'doc_title': '# ', 'paragraph_title': '## '}
 FORMULA_LABELS = {'formula', 'display_formula'}
 
 
-def request_body(data):
-    """页图 data URL → 产线请求体。关闭方向矫正与去弯曲，使返回坐标与原页图一致。"""
+def request_body(data, orientation=False):
+    """页图 data URL → 产线请求体。去弯曲始终关闭（会扭曲坐标）。
+    方向分类由管理员开关 layout_orientation 控制（2026-12-07，横躺小图漏行）：服务端须在产线配置中
+    use_doc_preprocessor: True，否则请求报 500。"""
     encoded = data['image'].split(';base64,', 1)[1]
-    return {'file': encoded, 'fileType': 1, 'useDocOrientationClassify': False, 'useDocUnwarping': False,
+    return {'file': encoded, 'fileType': 1, 'useDocOrientationClassify': bool(orientation), 'useDocUnwarping': False,
             'useLayoutDetection': True, 'prettifyMarkdown': True, 'returnMarkdownImages': False,
             'visualize': False}
 
@@ -240,6 +242,11 @@ def to_grounded(result, flags=None):
         # 双栏正文会被并进同组（group_id 相同）的第一块，其余块内容为空：把空块的框并入该块。
         entries, groups = [], {}
         scores = _det_scores(pruned)
+        # 页被转正过（方向分类角度 90/180/270）时，返回坐标所在坐标系与原页图的对应关系尚未实测，
+        # 先不给坐标：原件定位对这页停用，文字照常输出。
+        preprocess = pruned.get('doc_preprocessor_res')
+        angle = preprocess.get('angle') if isinstance(preprocess, dict) else None
+        size = (None, None) if angle in (90, 180, 270) else (pruned.get('width'), pruned.get('height'))
         for block in blocks:
             label = block.get('block_label') if isinstance(block.get('block_label'), str) else 'text'
             content = block.get('block_content')
@@ -267,7 +274,7 @@ def to_grounded(result, flags=None):
             # 标签名只用于可读性，去掉可能干扰标签解析的字符。
             safe = ''.join(c for c in label if c.isalnum() or c == '_') or 'text'
             parts.append('<|ref|>{}<|/ref|><|det|>{}<|/det|>\n{}\n'.format(
-                safe, _det(box, pruned.get('width'), pruned.get('height')), text))
+                safe, _det(box, *size), text))
         if parts:
             return '\n'.join(parts)
     markdown = page.get('markdown')

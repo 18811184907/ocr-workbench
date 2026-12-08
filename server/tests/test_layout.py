@@ -67,6 +67,21 @@ class LayoutConversionTest(unittest.TestCase):
         self.assertGreater(located['本页全部内容'][2], 0.9)
         self.assertAlmostEqual(located['<table'][1], round(327 / 1000 * 999) / 999)
 
+    def test_orientation_switch_and_rotated_page_has_no_regions(self):
+        # 2026-12-07：横躺小图漏行。方向分类由开关控制、去弯曲始终关闭；转正过的页先不给坐标。
+        data = dict(image='data:image/png;base64,QUJD')
+        self.assertFalse(layout_client.request_body(data)['useDocOrientationClassify'])
+        body = layout_client.request_body(data, True)
+        self.assertTrue(body['useDocOrientationClassify'])
+        self.assertFalse(body['useDocUnwarping'])
+        blocks = [dict(block_label='text', block_bbox=[10, 10, 200, 40], block_content='此卡不记名')]
+        page = lambda angle: {'layoutParsingResults': [{'prunedResult': dict(
+            width=300, height=600, parsing_res_list=blocks, doc_preprocessor_res=dict(angle=angle))}]}
+        for angle, located in ((-1, True), (0, True), (90, False), (180, False), (270, False)):
+            text, regions = render(layout_client.to_grounded(page(angle)))
+            self.assertIn('此卡不记名', text)
+            self.assertEqual(bool(regions), located, angle)
+
     def test_inline_math_symbols_become_plain_text(self):
         # 2026-12-06 实测：发票商品名的星号被版面分析服务输出为 $ ^{{*}} $，界面显示成乱码。
         clean = layout_client.plain_inline_math

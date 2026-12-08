@@ -119,7 +119,7 @@ def recognize(data, size, config, mock=False):
     headers = {'Content-Type': 'application/json'}
     if protocol == 'paddlex_layout':
         # 契约修订 23：版面分析服务只收页图和开关，不发提示词、温度和附加参数。
-        payload = layout_client.request_body(data)
+        payload = layout_client.request_body(data, getattr(config, 'layout_orientation', False) is True)
         if config.api_key:
             headers['Authorization'] = 'Bearer ' + config.api_key
     elif protocol == 'anthropic':

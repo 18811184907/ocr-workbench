@@ -54,6 +54,8 @@ async function classifyFlow(b, p, temp, fresh = false) {
   assert.match(await b.text(choice), /62%/);
   assert.equal((await p.detail(ask)).pages[0].status, 'waiting');
   assert.match(await b.text('#parsed-text'), /等待确认类别/);
+  // 待确认时限默认 1 分钟：卡片上倒数并写明超时去向。
+  assert.match(await b.text('[data-testid="classify-timeout"]'), /未选择将在 \d+ 秒后按「.+」识别/);
   await shot('classify-card');
   await b.click(choice);
   assert.equal((await p.finished(ask)).classification.source, 'answered');

@@ -88,11 +88,23 @@ def mock_reply(name, names):
                      question='请确认这份材料按哪种业务类别处理？'))
 
 
-def projection(doc):
+def projection(doc, settings=None):
     result = json.loads(doc.get('classify_result') or '{}')
-    return dict(status=doc.get('category_status') or 'routed', source=doc.get('category_source') or 'user',
+    view = dict(status=doc.get('category_status') or 'routed', source=doc.get('category_source') or 'user',
                 candidates=result.get('candidates'), question=result.get('question'),
                 round=result.get('round', 1), full_list=result.get('full_list', False))
+    # 待确认倒计时（2026-12-07）：给剩余秒数而非绝对时刻，前端按收到时的本机时间倒数，避免两端时钟不一致。
+    minutes = getattr(settings, 'classify_await_minutes', 0) if settings is not None else 0
+    since = result.get('awaiting_since') or doc.get('updated_at')
+    if view['status'] == 'awaiting' and type(minutes) is int and minutes > 0 and since:
+        try:
+            left = (datetime.fromisoformat(since) + timedelta(minutes=minutes) - datetime.now().astimezone())
+        except (TypeError, ValueError):
+            left = None
+        if left is not None:
+            view['timeout_seconds'] = max(0, int(left.total_seconds()))
+            view['timeout_category'] = Categories(settings).fallback_name()
+    return view
 
 
 class Classifier:
@@ -143,7 +155,7 @@ class Classifier:
                 self.expire()
             except Exception as exc:
                 logging.getLogger('ocr.classify').error('classification_timer_error type=%s', type(exc).__name__)
-            self.stopping.wait(30)
+            self.stopping.wait(10)  # 待确认时限默认 1 分钟，检查间隔须远小于它
 
     def _categories(self):
         return self.db.query('SELECT name,description FROM categories WHERE enabled=1 ORDER BY sort,id')

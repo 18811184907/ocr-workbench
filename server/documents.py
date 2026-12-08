@@ -116,7 +116,7 @@ class Documents:
         keys = ('id', 'batch_id', 'name', 'category', 'page_count', 'review_status', 'export_count',
                 'created_at', 'updated_at', 'version', 'username', 'display_name', 'batch_status')
         result = {key: doc[key] for key in keys if key in doc}
-        result.update(recognition=recognition, classification=projection(doc),
+        result.update(recognition=recognition, classification=projection(doc, getattr(self.worker, 'config', None)),
                       favorite=self.db.one('SELECT 1 FROM favorites WHERE user_id=? AND document_id=?',
                                            (user['id'], doc['id'])) is not None,
                       kind='pdf' if doc['name'].lower().endswith('.pdf') else 'image',

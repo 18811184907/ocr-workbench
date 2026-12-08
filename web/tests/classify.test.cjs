@@ -39,3 +39,13 @@ test('类别来源标签与等待插画区分模型判断、经办人作答和�
     if(!animated)assert.equal(state.detail,'在上方选定类别后开始识别');
   }
 });
+test('待确认卡带超时倒计时：只在待确认且服务端给了剩余秒数与去向时出现', () => {
+  const doc = {category:'智能识别', classification:{status:'awaiting', candidates, round:1, timeout_seconds:42, timeout_category:'其他材料'}};
+  assert.deepEqual(core.classificationCard(doc, items).timeout, {seconds:42, category:'其他材料'});
+  doc.classification.timeout_seconds = -3;
+  assert.equal(core.classificationCard(doc, items).timeout.seconds, 0);
+  delete doc.classification.timeout_category;
+  assert.equal(core.classificationCard(doc, items).timeout, null);
+  doc.classification = {status:'classifying', timeout_seconds:42, timeout_category:'其他材料'};
+  assert.equal(core.classificationCard(doc, items).timeout, null);
+});

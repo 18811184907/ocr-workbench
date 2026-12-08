@@ -22,7 +22,7 @@ DEFAULTS.update(pdf_long_edge=2000, image_long_edge=2560, image_retention_days=9
                 pdf_split_concurrency=1,
                 session_idle_minutes=30, password_min_length=8, password_require_mix=True)
 DEFAULTS.update(classify_enabled=True, classify_model_id=-1, classify_threshold=80,
-                classify_option_min=10, classify_timeout=15, classify_await_minutes=0)
+                classify_option_min=10, classify_timeout=15, classify_await_minutes=1)
 # 页识别并发上限（全局、内置模型、按模型、对外接口同时识别页数共用；队列按此数开工作线程）。
 MAX_CONCURRENCY = 128
 
@@ -31,7 +31,7 @@ CLASSIFY_LIMITS = {'classify_model_id': (-1, 2147483647), 'classify_threshold': 
                    'classify_await_minutes': (0, 1440), 'layout_model_id': (-1, 2147483647)}
 # 契约修订 23：复杂版面模式所用的版面分析服务（-1 未启用）与失败回退。
 # 契约修订 24：版面分析失败不静默降级（默认关闭回退）；首次启动补建预置九类材料。
-DEFAULTS.update(layout_model_id=-1, layout_fallback=False, seed_categories=True)
+DEFAULTS.update(layout_model_id=-1, layout_fallback=False, layout_orientation=False, seed_categories=True)
 DEFAULTS.update(db_backend='sqlite', mysql_host='127.0.0.1', mysql_port=3306,
                 mysql_user='', mysql_password='', mysql_database='', mysql_ssl=True,
                 mysql_ssl_ca='', mysqldump_path='')

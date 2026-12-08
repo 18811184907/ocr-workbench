@@ -877,6 +877,7 @@ dialog form {
 .classify-heading small { flex: none; color: #646b82; }
 #classification-card p, #classification-card small { font-size: 12px; color: #60687e; }
 #classification-card p { margin: 3px 0 10px; }
+#classification-card p.classify-timeout { margin-top: -6px; color: #ba8744; }
 .classify-options, .classify-batch { flex-wrap: wrap; align-items: stretch; gap: 8px; }
 .classify-options.full { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
 .classify-options.full .classify-action { grid-column: 1/-1; }

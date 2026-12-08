@@ -328,7 +328,11 @@
       if(first)
         options = [first].concat(options.filter(item => item !== first));
     }
-    return {question: c.question || '请选择这份材料的类别', round: c.round || 1, full, busy: c.status === 'classifying', options};
+    // 待确认倒计时（2026-12-07）：服务端给剩余秒数与超时去向，界面按本机时间倒数。
+    const timeout = c.status === 'awaiting' && typeof c.timeout_seconds === 'number' && c.timeout_category ?
+      {seconds: Math.max(0, c.timeout_seconds), category: c.timeout_category} : null;
+    return {question: c.question || '请选择这份材料的类别', round: c.round || 1, full, busy: c.status === 'classifying', options,
+      timeout};
   }
 
   function categoryBadge(doc) {

@@ -21,7 +21,7 @@ class ClassificationSchemaTests(unittest.TestCase):
                     if item['group'] == 'classify'}
         self.assertEqual(defaults, dict(classify_enabled=True, classify_model_id=-1,
                                         classify_threshold=80, classify_option_min=10,
-                                        classify_timeout=15, classify_await_minutes=0))
+                                        classify_timeout=15, classify_await_minutes=1))
         for key, low, high in [('classify_threshold', 50, 99), ('classify_option_min', 0, 50),
                                ('classify_timeout', 5, 120), ('classify_await_minutes', 0, 1440)]:
             for value in (low, high):

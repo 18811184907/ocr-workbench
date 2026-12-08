@@ -197,6 +197,29 @@ class ClassifyHTTP(unittest.TestCase):
         self.assertEqual(db.one('SELECT category_source FROM documents WHERE id=?', (other['id'],))['category_source'], 'fallback')
         self.assertTrue(db.one("SELECT id FROM audit_log WHERE action='classify_timeout' AND document_id=?", (other['id'],)))
 
+    def test_awaiting_countdown_projection(self):
+        # 待确认倒计时：给剩余秒数和超时去向；时限 0、非待确认时不给；已过时限记 0。
+        from datetime import datetime, timedelta
+        from server.classify import projection
+        settings = self.server.application.worker.config
+        since = (datetime.now().astimezone() - timedelta(seconds=20)).isoformat(timespec='seconds')
+        doc = dict(category_status='awaiting', classify_result=json.dumps(dict(awaiting_since=since)))
+        old = settings.classify_await_minutes
+        try:
+            settings.classify_await_minutes = 1
+            view = projection(doc, settings)
+            self.assertTrue(35 <= view['timeout_seconds'] <= 40, view)
+            self.assertIn(view['timeout_category'], ('其他材料', '未分类'))
+            settings.classify_await_minutes = 0
+            self.assertNotIn('timeout_seconds', projection(doc, settings))
+            settings.classify_await_minutes = 1
+            self.assertNotIn('timeout_seconds', projection(dict(doc, category_status='routed'), settings))
+            late = dict(doc, classify_result=json.dumps(dict(awaiting_since='2000-01-01T00:00:00+08:00')))
+            self.assertEqual(projection(late, settings)['timeout_seconds'], 0)
+            self.assertNotIn('timeout_seconds', projection(doc))
+        finally:
+            settings.classify_await_minutes = old
+
 
     def test_correction_audit_and_stats(self):
         doc = self.create('合同-首页.png')

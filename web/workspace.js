@@ -18,6 +18,9 @@
     let scrollTimer, navigationTimer, navigationTarget = null, switchSerial = 0;
     let pendingNode = null, pendingSeq = 0;
     let cardKey = '', describing = false, answerBusy = false;
+    // 待确认倒计时：材料 id → 本机截止时刻；当前显示的倒计时节点。
+    const deadlines = new Map();
+    let countdown = null, countdownTimer = null;
     let batchChoice = '', descriptionDraft = '', cardDocument = null;
     // Built by join so the static external-URL check does not flag the namespace.
     const SVG_NS = ['http:', '', 'www.w3.org', '2000', 'svg'].join('/');
@@ -784,6 +787,22 @@
       actions.append(again, remove);
     }
 
+    function countdownText(seconds, category) {
+      if(seconds <= 0) return '即将按「' + category + '」识别…';
+      const left = seconds >= 60 ? Math.floor(seconds / 60) + ' 分 ' + seconds % 60 + ' 秒' : seconds + ' 秒';
+      return '未选择将在 ' + left + '后按「' + category + '」识别';
+    }
+
+    function tickCountdown() {
+      if(!countdown || !deadlines.has(countdown.doc)) {
+        clearInterval(countdownTimer);
+        countdownTimer = null;
+        return;
+      }
+      const seconds = Math.max(0, Math.ceil((deadlines.get(countdown.doc) - Date.now()) / 1000));
+      countdown.node.textContent = countdownText(seconds, countdown.category);
+    }
+
     function renderClassification() {
       const card = $('classification-card');
       if(current && !current.sample && current.split_status === 'uploading') {
@@ -802,6 +821,7 @@
       }
       if(!state) {
         card.textContent = '';
+        countdown = null;
         return;
       }
       const members = options.batchIds ? options.batchIds(doc.id) : [];
@@ -810,6 +830,14 @@
         return item && item.classification && item.classification.status === 'awaiting';
       });
       const threshold = options.settings ? options.settings().classify_threshold : 80;
+      // 倒计时：收到剩余秒数时换算成本机截止时刻；轮询带来的几秒误差不重置，换一轮再判断时才重置。
+      const timeout = state.timeout;
+      state.timeout = timeout ? timeout.category : null;
+      if(timeout) {
+        const due = Date.now() + timeout.seconds * 1000, known = deadlines.get(doc.id);
+        if(!known || Math.abs(known - due) > 5000) deadlines.set(doc.id, due);
+      }
+      else deadlines.delete(doc.id);
       const key = JSON.stringify([doc.id, state, batch, threshold, describing, answerBusy, doc.editable]);
       if(key === cardKey) return;
       cardKey = key;
@@ -819,6 +847,17 @@
       const header = el('div', undefined, 'classify-heading');
       header.append(el('strong', title), el('small', '第 ' + state.round + ' / 2 轮'));
       card.append(header, el('p', '智能体把握不足 ' + (threshold || 80) + '%，选定后才开始识别'));
+      countdown = null;
+      if(timeout && !state.busy) {
+        countdown = {node: el('p', '', 'classify-timeout'), doc: doc.id, category: timeout.category};
+        countdown.node.setAttribute('data-testid', 'classify-timeout');
+        card.append(countdown.node);
+        tickCountdown();
+        if(!countdownTimer) {
+          countdownTimer = setInterval(tickCountdown, 1000);
+          if(countdownTimer && countdownTimer.unref) countdownTimer.unref();
+        }
+      }
       const actions = el('div', undefined, state.full ? 'classify-options full' : 'classify-options');
       card.append(actions);
       function control(label, handler, testId, cls) {
