@@ -226,6 +226,62 @@ class LayoutConversionTest(unittest.TestCase):
                 recognize(dict(image=image, filename='a.png', page=1, pages=1), 10, config)
         self.assertEqual(caught.exception.code, 'UPSTREAM_BAD_RESPONSE')
 
+    def test_rotated_page_checked_against_unrotated(self):
+        # 2026-12-07 实测：透字严重、正文很少的正立页被误判倒置，转后输出乱码。转正过的页再不转正识别一次，
+        # 不转正那次的版面检测平均置信度高出 ORIENTATION_MARGIN 才改用它（实测误转页高 0.16，该转的页最多高 0.024）。
+        image = 'data:image/png;base64,' + __import__('base64').b64encode(test_v2.PNG).decode('ascii')
+
+        def reply(content, scores, angle=None):
+            blocks = [dict(block_label='text', block_bbox=[10, 10 + 60 * i, 500, 60 + 60 * i], block_content=content)
+                      for i in range(len(scores))]
+            body = layout_reply(blocks)
+            pruned = body['result']['layoutParsingResults'][0]['prunedResult']
+            pruned['layout_det_res'] = dict(boxes=[dict(label='text', score=s, coordinate=b['block_bbox'])
+                                                   for s, b in zip(scores, blocks)])
+            if angle:
+                pruned['doc_preprocessor_res'] = dict(angle=angle)
+            return body
+
+        misrotated = reply('国家税务总局和地方税务局', [0.66, 0.52, 0.41, 0.33, 0.32], 180)  # 均值 0.448
+        upright = reply('附件：1. ___', [0.73, 0.72, 0.68, 0.3])  # 均值 0.608
+        self.assertEqual(layout_client.rotated_angle(misrotated['result']), 180)
+        self.assertIsNone(layout_client.rotated_angle(upright['result']))
+        self.assertAlmostEqual(layout_client.det_confidence(misrotated['result']), 0.448)
+        self.assertEqual(layout_client.det_confidence(layout_reply()['result']), 0.0)
+        config = SimpleNamespace(api_url='', api_key='', model='x', prompt='', max_tokens=64, timeout_seconds=5,
+                                 upstream_retries=0, protocol='paddlex_layout', temperature=0, extra_headers={},
+                                 extra_body={}, layout_orientation=True)
+        page = dict(image=image, filename='a.png', page=1, pages=1)
+
+        def run(on, off):
+            with upstream(message=lambda body: on if body['useDocOrientationClassify'] else off) as (url, calls):
+                config.api_url = url
+                text = recognize(dict(page), 10, config)[0]
+            return text, [c[2]['useDocOrientationClassify'] for c in calls]
+
+        text, sent = run(misrotated, upright)  # 不转正明显更可信：用不转正的结果
+        self.assertEqual(sent, [True, False])
+        self.assertIn('附件', text)
+        self.assertNotIn('税务局', text)
+        self.assertTrue(config.layout_orientation)  # 不改调用方的配置
+        # 真横躺的页：转正更可信，保留转正结果
+        text, sent = run(reply('1. 此卡不记名', [0.73, 0.72, 0.72], 90), reply('乱', [0.56, 0.45]))
+        self.assertEqual(sent, [True, False])
+        self.assertIn('此卡不记名', text)
+        # 差距在余量内（实测倒置合同页不转正只高 0.024）：保留转正结果
+        text, _ = run(reply('该转的页', [0.98, 0.88, 0.74, 0.57], 180), reply('不转正', [0.98, 0.79, 0.69]))
+        self.assertIn('该转的页', text)
+        # 复核请求失败：保留转正结果
+        with upstream(message=lambda body: misrotated if body['useDocOrientationClassify'] else layout_reply(error=500)) as (url, calls):
+            config.api_url = url
+            self.assertIn('税务局', recognize(dict(page), 10, config)[0])
+        # 未转正的页、开关关闭时：只调一次
+        text, sent = run(upright, upright)
+        self.assertEqual(sent, [True])
+        config.layout_orientation = False
+        text, sent = run(misrotated, upright)
+        self.assertEqual(sent, [False])
+
 
 class LayoutHTTPTest(unittest.TestCase):
     request = test_v2.V2Test.request

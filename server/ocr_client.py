@@ -1,6 +1,7 @@
 """Image validation and OpenAI-compatible OCR transport."""
 import base64
 import binascii
+import copy
 import http.client
 import json
 import logging
@@ -117,6 +118,7 @@ def recognize(data, size, config, mock=False):
                        dict(type='image_url', image_url=dict(url=data['image'])),
                        dict(type='text', text=config.prompt)])])
     headers = {'Content-Type': 'application/json'}
+    image = data['image']  # 版面分析误转正时要不转正重识别，先留住页图
     if protocol == 'paddlex_layout':
         # 契约修订 23：版面分析服务只收页图和开关，不发提示词、温度和附加参数。
         payload = layout_client.request_body(data, getattr(config, 'layout_orientation', False) is True,
@@ -200,6 +202,24 @@ def recognize(data, size, config, mock=False):
                 raise ValueError('layout service error')
             flags = []
             text = layout_client.to_grounded(result['result'], flags)
+            confidence = layout_client.det_confidence(result['result'])
+            probe = getattr(config, 'layout_probe', None)
+            if isinstance(probe, list):
+                probe.append(confidence)
+            # 方向分类偶尔把正立页误判为倒置，转后输出乱码。转正过的页再不转正识别一次，
+            # 不转正那次的版面检测置信度明显更高时用那次的结果。
+            angle = layout_client.rotated_angle(result['result'])
+            if getattr(config, 'layout_orientation', False) is True and angle:
+                retry = copy.copy(config)
+                retry.layout_orientation, retry.layout_probe = False, []
+                try:
+                    plain = recognize(dict(data, image=image), size, retry, False)
+                except ServiceError:
+                    plain = None  # 复核失败不影响已得到的转正结果
+                if plain is not None and retry.layout_probe[0] - confidence > layout_client.ORIENTATION_MARGIN:
+                    LOG.warning('layout page rotated %s rejected: confidence %.2f vs %.2f unrotated',
+                                angle, confidence, retry.layout_probe[0])
+                    return plain
             # 契约修订 25：压缩过重复循环的页记 repetition，队列据此标为「可能截断」。
             return text, 'repetition' if flags else 'stop', None
         if protocol == 'anthropic':

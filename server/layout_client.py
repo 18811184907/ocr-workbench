@@ -227,6 +227,34 @@ def _unrotate(box, angle, width, height):
     return [y0, width - x1, y1, width - x0], height, width
 
 
+# 方向分类偶尔把正立页误判为倒置（实测：透字严重、正文只有两行的扫描页）。转正过的页再不转正识别一次，
+# 不转正那次的版面检测平均置信度高出此值才改用它。实测（2026-12-07，12 例）：误转页不转正高 0.16；
+# 该转的页里不转正最多高 0.024（倒置合同页），其余都是转正更高。
+ORIENTATION_MARGIN = 0.1
+
+
+def _pruned(result):
+    pages = result.get('layoutParsingResults') if isinstance(result, dict) else None
+    page = pages[0] if isinstance(pages, list) and pages and isinstance(pages[0], dict) else {}
+    return page.get('prunedResult') if isinstance(page.get('prunedResult'), dict) else {}
+
+
+def rotated_angle(result):
+    """方向分类转正的角度（90/180/270），未转正或未开分类返回 None。"""
+    pre = _pruned(result).get('doc_preprocessor_res')
+    angle = pre.get('angle') if isinstance(pre, dict) else None
+    return angle if angle in (90, 180, 270) else None
+
+
+def det_confidence(result):
+    """版面检测框的平均置信度；没有检测框时为 0。"""
+    det = _pruned(result).get('layout_det_res')
+    boxes = det.get('boxes') if isinstance(det, dict) else None
+    scores = [b['score'] for b in boxes if isinstance(b, dict) and _number(b.get('score'))] \
+        if isinstance(boxes, list) else []
+    return sum(scores) / len(scores) if scores else 0.0
+
+
 def _key(box):
     return tuple(int(round(v)) for v in box) if box else None
 

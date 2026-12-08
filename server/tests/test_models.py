@@ -37,7 +37,7 @@ def upstream(protocol='openai', status=200, message=None, gate=None):
             if gate:
                 gate[0].set()
                 gate[1].wait(4)
-            result = message
+            result = message(calls[-1][2]) if callable(message) else message  # 可按请求体返回不同结果
             if result is None:
                 result = (dict(content=[dict(type='text', text='OCR '), dict(type='image'), dict(type='text', text='2026')],
                                stop_reason='max_tokens', usage=dict(input_tokens=5, output_tokens=7))
