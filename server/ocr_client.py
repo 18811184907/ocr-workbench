@@ -91,7 +91,8 @@ def recognize(data, size, config, mock=False):
             time.sleep(random.uniform(0.3, 1.2))
             if 'layout-broken' in data['filename']:
                 raise ServiceError('UPSTREAM_TIMEOUT', '模拟版面分析超时', 504, True)
-            return layout_client.to_grounded(layout_client.mock_result(data['filename'])), 'stop', None
+            return (layout_client.to_grounded(layout_client.mock_result(data['filename']), None,
+                                              layout_client.skip_labels(config)), 'stop', None)
         time.sleep(random.uniform(0.3, 1.2))
         name = data['filename']
         if 'fail' in name:
@@ -209,7 +210,7 @@ def recognize(data, size, config, mock=False):
             if result.get('errorCode') not in (0, None):
                 raise ValueError('layout service error')
             flags = []
-            text = layout_client.to_grounded(result['result'], flags)
+            text = layout_client.to_grounded(result['result'], flags, layout_client.skip_labels(config))
             confidence = layout_client.det_confidence(result['result'])
             probe = getattr(config, 'layout_probe', None)
             if isinstance(probe, list):

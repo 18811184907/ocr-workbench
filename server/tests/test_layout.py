@@ -282,6 +282,33 @@ class LayoutConversionTest(unittest.TestCase):
         text, sent = run(misrotated, upright)
         self.assertEqual(sent, [False])
 
+    def test_header_footer_number_switches(self):
+        # 2026-12-08：页眉、页脚、页码各一个开关，默认保留页眉页脚、去掉页码；页眉页脚图片始终去掉，脚注、旁注始终保留。
+        from server.config import DEFAULTS
+        self.assertEqual((DEFAULTS['layout_keep_header'], DEFAULTS['layout_keep_footer'],
+                          DEFAULTS['layout_keep_number']), (True, True, False))
+        blocks = [dict(block_label='header', block_bbox=[10, 10, 500, 40], block_content='虚构页眉'),
+                  dict(block_label='header_image', block_bbox=[600, 10, 900, 40], block_content='标志'),
+                  dict(block_label='text', block_bbox=[10, 100, 900, 400], block_content='虚构正文'),
+                  dict(block_label='footnote', block_bbox=[10, 1700, 900, 1750], block_content='虚构脚注'),
+                  dict(block_label='aside_text', block_bbox=[950, 100, 990, 900], block_content='虚构旁注'),
+                  dict(block_label='footer', block_bbox=[10, 1900, 900, 1940], block_content='虚构页脚'),
+                  dict(block_label='footer_image', block_bbox=[10, 1950, 200, 1990], block_content='装饰'),
+                  dict(block_label='number', block_bbox=[480, 1950, 520, 1990], block_content='7')]
+        result = layout_reply(blocks)['result']
+
+        def kept(**switches):
+            text = render(layout_client.to_grounded(result, None, layout_client.skip_labels(
+                SimpleNamespace(**switches) if switches else None)))[0]
+            return [w for w in ('虚构页眉', '标志', '虚构正文', '虚构脚注', '虚构旁注', '虚构页脚', '装饰', '7')
+                    if w in text]
+
+        self.assertEqual(kept(), ['虚构页眉', '虚构正文', '虚构脚注', '虚构旁注', '虚构页脚'])
+        self.assertEqual(kept(layout_keep_header=False, layout_keep_footer=False, layout_keep_number=True),
+                         ['虚构正文', '虚构脚注', '虚构旁注', '7'])
+        self.assertEqual(kept(layout_keep_header=True, layout_keep_footer=False, layout_keep_number=False),
+                         ['虚构页眉', '虚构正文', '虚构脚注', '虚构旁注'])
+
     def test_orientation_default_on_and_unsupported_service_falls_back(self):
         # 2026-12-08 起自动转正默认开；服务端未开方向分类时带该参数报 500，改用不转正识别，不整页失败。
         from server.config import DEFAULTS

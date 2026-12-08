@@ -14,8 +14,20 @@ if __package__:
 else:
     from repeats import collapse_repeats
 
-# 页码和页眉页脚里的装饰图不计入正文，与产线自带 Markdown 的默认处理一致。
+# 页眉页脚里的装饰图（单位标志、装饰线）始终不计入正文。页眉、页脚、页码由管理员开关决定（2026-12-08），
+# 默认保留页眉页脚、去掉页码；脚注、旁注文本始终保留。
 SKIP_LABELS = {'number', 'header_image', 'footer_image'}
+AUXILIARY_SWITCHES = (('layout_keep_header', 'header'), ('layout_keep_footer', 'footer'), ('layout_keep_number', 'number'))
+
+
+def skip_labels(config=None):
+    """按运行参数算出不计入正文的区块类别。缺参数时用默认：保留页眉页脚、去掉页码。"""
+    skip = {'header_image', 'footer_image'}
+    defaults = {'layout_keep_header': True, 'layout_keep_footer': True, 'layout_keep_number': False}
+    for key, label in AUXILIARY_SWITCHES:
+        if getattr(config, key, defaults[key]) is not True:
+            skip.add(label)
+    return skip
 TITLE_LEVELS = {'doc_title': '# ', 'paragraph_title': '## '}
 FORMULA_LABELS = {'formula', 'display_formula'}
 
@@ -270,7 +282,7 @@ def _det_scores(pruned):
     return scores
 
 
-def to_grounded(result, flags=None):
+def to_grounded(result, flags=None, skip=None):
     """产线返回的 result → 带坐标标签的文本。缺区块列表时退回产线 Markdown（无坐标）。
     flags（列表）收集处理中发现的问题，目前只有 'repetition'（压缩过重复循环）。"""
     pages = result.get('layoutParsingResults') if isinstance(result, dict) else None
@@ -292,7 +304,7 @@ def to_grounded(result, flags=None):
         for block in blocks:
             label = block.get('block_label') if isinstance(block.get('block_label'), str) else 'text'
             content = block.get('block_content')
-            if label in SKIP_LABELS or not isinstance(content, str):
+            if label in (SKIP_LABELS if skip is None else skip) or not isinstance(content, str):
                 continue
             box = _box(block.get('block_bbox'))
             group = block.get('group_id')
