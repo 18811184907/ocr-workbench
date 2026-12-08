@@ -82,6 +82,17 @@ class LayoutConversionTest(unittest.TestCase):
         self.assertIn('| *文具 | 1 |', text)
         self.assertIn('$$\nx^{2}\n$$', text)  # 公式区块不处理
 
+    def test_empty_merged_cell_warning(self):
+        # 修订 26：跨行或跨列的空单元格提示核对；普通空格、有内容的合并格不提示。
+        from server.documents import page_warnings
+        codes = lambda text, finish='stop': [w['code'] for w in page_warnings(finish, text)]
+        self.assertEqual(codes('<table><tr><td rowspan="4"></td><td>统一社会信用代码</td></tr></table>'),
+                         ['empty_merged_cell'])
+        self.assertEqual(codes('<td colspan=2> </td>', 'repetition'), ['repetition', 'empty_merged_cell'])
+        self.assertEqual(codes('<td rowspan="17">x</td>'), [])
+        for text in ('<td rowspan="12">创新应用</td><td></td>', '<td rowspan="1"></td>', '| | |', '', None):
+            self.assertEqual(codes(text), [], text)
+
     def test_low_score_looping_block_dropped(self):
         # 透印误检块：置信度低且陷入循环 → 丢弃；置信度低但内容正常的标题、置信度高的循环块都保留。
         def block(box, content, label='text'):

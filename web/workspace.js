@@ -921,6 +921,10 @@
       $('review-status').textContent = doc.review_status === 'reviewed' ? '已核对' : '待核对';
       $('favorite-current').textContent = doc.favorite ? '★ 已收藏' : '☆ 收藏';
       $('page-status').textContent = '第 ' + page.page_no + ' 页 · ' + pageStatus(doc, page);
+      // 修订 26：页状态之外的核对提示（目前只有空的合并单元格；截断类已体现在页状态里）。
+      const hints = (page.warnings || []).filter(w => w.code === 'empty_merged_cell');
+      $('page-hint').hidden = !hints.length;
+      $('page-hint').textContent = hints.map(w => w.message).join('；');
       $('text-origin').textContent = doc.sample ? '示例，不保存' : !doc.editable ?
         '只读：仅可查看与导出' : page.text !== page.model_text ? '人工修改' : '模型识别结果';
       $('page-model-label').textContent = doc.sample ? '原型样张' : page.model_label || '';

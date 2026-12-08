@@ -52,7 +52,7 @@ class Jobs:
         status = status_of(doc, rows)
         pages = [dict(page_no=p['page_no'], status=p['status'], text=p['model_text'] or '',
                       error_code=p['error_code'], error_message=p['error_message'],
-                      warnings=page_warnings(p['finish_reason'])) for p in rows]
+                      warnings=page_warnings(p['finish_reason'], p['model_text'])) for p in rows]
         candidates = json.loads(doc['classify_result'] or '{}').get('candidates') or []
         classification = dict(source=doc['category_source'], candidates=candidates,
                               p=candidates[0].get('p') if candidates else None)

@@ -1,6 +1,7 @@
 """Ownership, document projections and editable resource operations."""
 import json
 import difflib
+import re
 
 from . import audit
 from .db import now
@@ -54,11 +55,19 @@ PAGE_WARNINGS = {
     'near_limit': '模型输出接近长度上限，内容可能不完整',
     'repetition': '模型输出出现重复循环，已压缩，内容可能不完整',
     'layout_fallback': '版面分析失败，本页已按常规识别',
+    'empty_merged_cell': '表格有空的合并单元格，请对照原件核对',
 }
 
 
-def page_warnings(finish_reason):
+# 修订 26：表格里跨行或跨列的空单元格。实测（第 23 号材料第 1 页）版面分析偶尔把有字的合并格识别为空，
+# 结构也随之错位；按当前正文判断，人工补上内容后提示随之消失。
+EMPTY_MERGED_CELL = re.compile(r'<td\b[^>]*\b(?:rowspan|colspan)\s*=\s*"?0*(?:[2-9]|[1-9]\d+)\b[^>]*>\s*</td>', re.I)
+
+
+def page_warnings(finish_reason, text=None):
     codes = ['length', 'repetition'] if finish_reason == 'length_repetition' else [finish_reason]
+    if text and EMPTY_MERGED_CELL.search(text):
+        codes.append('empty_merged_cell')
     return [dict(code=code, message=PAGE_WARNINGS[code]) for code in codes if code in PAGE_WARNINGS]
 
 
@@ -115,7 +124,7 @@ class Documents:
     def page_detail(page):
         keys = ('id', 'page_no', 'status', 'finish_reason', 'latency_ms', 'error_code', 'error_message', 'attempts', 'version', 'model_label')
         result = {key: page[key] for key in keys}
-        result['warnings'] = page_warnings(page['finish_reason'])
+        result['warnings'] = page_warnings(page['finish_reason'], page['text'])
         regions = None
         if page['text'] == page['model_text'] and page.get('regions'):
             try:

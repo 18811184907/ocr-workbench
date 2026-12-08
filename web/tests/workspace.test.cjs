@@ -14,6 +14,17 @@ function harness(doc,overrides,environment){
 }
 function action(h,index,label){return h.nodes['document-list'].children[index].children[1].children.find(n=>n.attributes['aria-label']===label);}
 
+test('修订 26：页状态行显示空合并单元格提示，截断类提示不重复显示',async()=>{
+ const hint={code:'empty_merged_cell',message:'表格有空的合并单元格，请对照原件核对'};
+ const doc={id:31,name:'t.pdf',editable:true,pages:[
+  {page_no:1,status:'done',version:1,text:'a',model_text:'a',image_url:'/p/1',warnings:[hint]},
+  {page_no:2,status:'truncated',finish_reason:'split',version:1,text:'b',model_text:'b',image_url:'/p/2',
+   warnings:[{code:'length',message:'x'}]}]};
+ const h=harness(doc);await h.work.open(31);
+ assert.equal(h.nodes['page-hint'].hidden,false);assert.equal(h.nodes['page-hint'].textContent,hint.message);
+ h.nodes['page-input'].value='2';await h.nodes['page-input'].onkeydown({key:'Enter',preventDefault(){}});
+ assert.equal(h.nodes['page-hint'].hidden,true);
+});
 test('continuous source keeps every page, jumps clamp to bounds and flush before switching',async()=>{
  const doc={id:23,name:'pages.pdf',editable:true,pages:[1,2,3].map(n=>({page_no:n,
   status:'done',version:1,text:'page '+n,model_text:'page '+n,image_url:'/page/'+n}))};

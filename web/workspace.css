@@ -515,6 +515,10 @@
   color: #919ab4;
 }
 
+.page-status-line #page-hint {
+  color: #ba8744;
+}
+
 .page-status-line #text-origin {
   color: #a3a7bd;
 }
