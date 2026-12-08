@@ -86,8 +86,12 @@ class LayoutConversionTest(unittest.TestCase):
         # 修订 26：跨行或跨列的空单元格提示核对；普通空格、有内容的合并格不提示。
         from server.documents import page_warnings
         codes = lambda text, finish='stop': [w['code'] for w in page_warnings(finish, text)]
-        self.assertEqual(codes('<table><tr><td rowspan="4"></td><td>统一社会信用代码</td></tr></table>'),
+        self.assertEqual(codes('<table><tr><td>机构信息 2</td><td>甲</td></tr>'
+                               '<tr><td rowspan="4"></td><td>统一社会信用代码</td></tr></table>'),
                          ['empty_merged_cell'])
+        # 表格首行的空合并格多为跨页续表（左列标题在上一页），不提示；同页后面另一张表的首行也一样。
+        self.assertEqual(codes('<table><tr><td rowspan="9"></td><td>机构名称</td></tr><tr><td>乙</td></tr></table>'
+                               '<p>正文</p><TABLE><TR><td colspan="2"></td></TR></TABLE>'), [])
         self.assertEqual(codes('<td colspan=2> </td>', 'repetition'), ['repetition', 'empty_merged_cell'])
         self.assertEqual(codes('<td rowspan="17">x</td>'), [])
         for text in ('<td rowspan="12">创新应用</td><td></td>', '<td rowspan="1"></td>', '| | |', '', None):
@@ -126,6 +130,8 @@ class LayoutConversionTest(unittest.TestCase):
         self.assertEqual(clean('外框 $ 320 \\times 1716 $，下划线 $ \\underline{3} $'), '外框 320×1716，下划线 3')
         long_prose = '（①是②不是）甲方在乙方处开立的专门贷款发放账户，办理借款的发放、支付及归还本息业务'
         self.assertEqual(clean('该账户 $ \\underline{' + long_prose + '} $'), '该账户 ' + long_prose)
+        # 整段带下划线的正文可超过 200 字（第 30 号材料第 37 页一段 234 字）。
+        self.assertEqual(clean('$ \\underline{\\text{' + long_prose * 6 + '}} $'), long_prose * 6)
         # JSON 抽查发现的漏网：嵌套包装、圈号、空填空线；真公式与美元金额不动。
         self.assertEqual(clean('$ \\underline{\\text{（BP）。在贷款期限内利率保持不变。}} $'), '（BP）。在贷款期限内利率保持不变。')
         self.assertEqual(clean('选 $ \\underline{②} $，填 $ \\underline{\\text{}} $ 和 $ \\underline{ } $'), '选 ②，填 ___ 和 ___')

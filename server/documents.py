@@ -64,9 +64,20 @@ PAGE_WARNINGS = {
 EMPTY_MERGED_CELL = re.compile(r'<td\b[^>]*\b(?:rowspan|colspan)\s*=\s*"?0*(?:[2-9]|[1-9]\d+)\b[^>]*>\s*</td>', re.I)
 
 
+def _has_empty_merged_cell(text):
+    """表格首行的空合并格不算：真实材料里几乎都是跨页续表，左列标题在上一页（2026-12-07 实测 11 处中 9 处）。"""
+    lower = text.lower()
+    for match in EMPTY_MERGED_CELL.finditer(text):
+        table = lower.rfind('<table', 0, match.start())
+        row = lower.rfind('<tr', 0, match.start())
+        if table < 0 or row < 0 or lower.find('<tr', table) != row:
+            return True
+    return False
+
+
 def page_warnings(finish_reason, text=None):
     codes = ['length', 'repetition'] if finish_reason == 'length_repetition' else [finish_reason]
-    if text and EMPTY_MERGED_CELL.search(text):
+    if text and _has_empty_merged_cell(text):
         codes.append('empty_merged_cell')
     return [dict(code=code, message=PAGE_WARNINGS[code]) for code in codes if code in PAGE_WARNINGS]
 
