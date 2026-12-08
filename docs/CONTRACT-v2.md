@@ -400,3 +400,4 @@ PageDetail      = {id,page_no,status,text,model_text,model_text_changed:bool,fin
 - **长度上限与重复同时出现**：常规识别因循环到长度上限而停止时，`finish_reason` 记为新值 `length_repetition`（状态 `truncated`），`warnings` 同时给出 `length` 与 `repetition` 两条；工作台自动分段按 `length` 处理（3 段）。分段重识别的拼接结果同样做重复压缩：压缩过时 `split` 改记 `repetition`、`length` 改记 `length_repetition`。
 - **常规识别的公式残留**：修订 25 的行内公式还原（`server.layout_client.plain_inline_math`）同样用于常规识别整页结果（无坐标时，在整理与重复压缩之后）和分段拼接结果。定界符除 `$…$` 外增加 `\(…\)` 与 `\[…\]`，规则不变：只还原数字、常见符号与纯算式，以及下划线等包装内的文字，真公式原样保留。
 - **空的合并单元格提示**：页正文（导出与工作台用当前正文 `text`，外部接口用 `model_text`）含跨行或跨列（`rowspan`/`colspan` ≥ 2）且内容为空的 `<td>` 时，`warnings` 增加 `{code:"empty_merged_cell",message:"表格有空的合并单元格，请对照原件核对"}`。依据：第 23 号材料第 1 页版面分析偶尔把有字的合并格识别为空、表格结构随之错位。不改变页状态和 `finish_reason`，人工补上内容后提示随之消失。工作台在页状态行显示该提示（截断类提示已体现在页状态中，不重复显示）。
+- **界面改名**（2026-12-07）：「模型配置」页第三张卡片与类别编辑页的下拉由「版面分析模型」改称「复杂版面服务」，说明改为「PaddleOCR-VL 产线，一次完成版面检测和逐块识别。开启复杂版面的材料走这里，不用上面的识别模型。不选即不启用。」它是产线服务，不是单独的模型。接口与字段 `layout_model_id` 不变。

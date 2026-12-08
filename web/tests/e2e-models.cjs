@@ -13,11 +13,11 @@ async function modelsFlow(b, p, temp) {
   await b.click('[data-testid="admin-tab-models"]');
   await wait(() => b.visible('[data-testid="model-edit-0"]'), 'models list');
   assert.match(await b.text('#settings'), /当前为模拟模式/);
-  // 修订 22、23：上方三张用途卡片（分类模型、识别模型、版面分析模型，依此顺序），下方模型库表格。
+  // 修订 22、23：上方三张用途卡片（分类模型、识别模型、复杂版面服务，依此顺序），下方模型库表格。
   assert.equal(await b.evaluate('document.querySelectorAll(".model-purpose-card").length'), 3);
   assert.ok(await b.visible('[data-testid="recognize-model"]'));
   assert.deepEqual(await b.evaluate('Array.from(document.querySelectorAll(".model-purpose-title"),e=>e.textContent)'),
-    ['分类模型', '识别模型', '版面分析模型']);
+    ['分类模型', '识别模型', '复杂版面服务']);
   assert.ok(await b.visible('[data-testid="classify-model"]'));
   await b.click('[data-testid="model-add"]');
   await wait(() => b.visible('aside.model-drawer [data-testid="model-form"]'), 'drawer open');
@@ -61,7 +61,7 @@ async function modelsFlow(b, p, temp) {
   await wait(async () => !(await b.request('/admin/models')).items.some(m => m.id === spare.model.id), 'spare deleted');
   b.handlers.delete('Page.javascriptDialogOpening');
   await wait(() => b.visible('[data-testid="model-card-' + item.id + '"]'), 'list after delete');
-  // 契约修订 23：登记版面分析服务，在「版面分析模型」中选中；它不出现在识别模型下拉里。
+  // 契约修订 23：登记版面分析服务，在「复杂版面服务」中选中；它不出现在识别模型下拉里。
   const layout = await b.request('/admin/models', 'POST', {
     name: '版面分析服务', protocol: 'paddlex_layout', base_url, model: 'PaddleOCR-VL-1.6'
   });

@@ -31,7 +31,7 @@
       layout_mode: !!(form.layout && form.layout.checked),
       sort: Number(form.sort.value) || 0
     };
-    // 契约修订 24：编码与版面分析模型。
+    // 契约修订 24：编码与复杂版面服务。
     if(form.code)
       values.code = form.code.value.trim();
     if(form.layoutModel)
@@ -135,7 +135,7 @@
     layoutWrap.appendChild(layoutMode);
     layoutWrap.appendChild(el('span', '版面分析：先做版面分析再识别（表格多、多栏的材料）'));
     form.appendChild(layoutWrap);
-    const layoutModel = field('版面分析模型', el('select'), '留空则用「模型配置」页所选的版面分析模型。');
+    const layoutModel = field('复杂版面服务', el('select'), '留空则用「模型配置」页所选的复杂版面服务。');
     layoutModel.name = 'category_layout_model';
     layoutModel.setAttribute('data-testid', 'category-layout-model');
     const layoutModelField = layoutModel.fieldWrap;

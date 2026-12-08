@@ -327,11 +327,12 @@
         }
       });
       layout.disabled = !!listing.layout_locked;
-      const layoutCard = purposeCard('layout', '版面分析模型',
-        '复杂版面的材料先做版面分析再逐块识别，可精确定位原文。',
+      // 它是 PaddleOCR-VL 产线服务（版面检测与逐块识别一次完成），不是单独的模型，故称「复杂版面服务」。
+      const layoutCard = purposeCard('layout', '复杂版面服务',
+        'PaddleOCR-VL 产线，一次完成版面检测和逐块识别。开启复杂版面的材料走这里，不用上面的识别模型。不选即不启用。',
         layout, layoutItem, listing.layout_locked ? '已由环境变量设定，界面不可修改。' :
           services.length ? '' : '模型库中还没有版面分析服务，请先新增，协议选「PaddleOCR 版面分析服务」。');
-      // 卡片顺序：分类模型、识别模型、版面分析模型（与处理先后一致）。
+      // 卡片顺序：分类模型、识别模型、复杂版面服务（与处理先后一致）。
       [classifyCard, recognizeCard, layoutCard].forEach(card => purpose.appendChild(card));
     }
 

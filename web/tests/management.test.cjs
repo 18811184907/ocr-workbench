@@ -511,7 +511,7 @@ test('模型配置：版面分析服务只进复杂版面下拉，选中即保�
  const protocol=findTest(h.host,'model-field-protocol');protocol.value='openai';protocol.handlers.change();
  assert.equal(row('prompt').hidden,false);
 });
-test('模型配置：上方分类模型、识别模型、版面分析模型三张卡片（依此顺序），下方模型库表格标用途、类别与参数',async()=>{
+test('模型配置：上方分类模型、识别模型、复杂版面服务三张卡片（依此顺序），下方模型库表格标用途、类别与参数',async()=>{
  const active={...profile,id:2,name:'当前模型',active:true,classify:true,prompt:'<|grounding|>OCR',
   timeout_seconds:60,max_concurrency:8};
  const h=modelHarness(profile,{listModels:async()=>({items:[active,profile],active_id:2,classify_model_id:-1}),
@@ -521,7 +521,7 @@ test('模型配置：上方分类模型、识别模型、版面分析模型三�
  await h.models.load();
  const cards=flat(h.host).filter(n=>/model-purpose-card/.test(n.className||''));
  assert.equal(cards.length,3);
- assert.match(cards[2].textContent,/版面分析模型.*模型库中还没有版面分析服务/);
+ assert.match(cards[2].textContent,/复杂版面服务.*不用上面的识别模型.*模型库中还没有版面分析服务/);
  assert.equal(findTest(h.host,'layout-model').value,'-1');
  assert.match(cards[1].textContent,/识别模型.*内网$/);assert.doesNotMatch(cards[1].textContent,/超时|并发/);
  assert.match(cards[0].textContent,/分类模型.*PaddleOCR-VL 不能用于分类/);
