@@ -23,7 +23,7 @@ FORMULA_LABELS = {'formula', 'display_formula'}
 def request_body(data, orientation=False, seal=False, image_ocr=False):
     """页图 data URL → 产线请求体。去弯曲始终关闭（会扭曲坐标）。
     方向分类由管理员开关 layout_orientation 控制（2026-12-07，横躺小图漏行）：服务端须在产线配置中
-    use_doc_preprocessor: True，否则请求报 500。
+    use_doc_preprocessor: True，否则请求报 500（应用收到 500 会改用不转正识别）。默认开（2026-12-08）。
     印章识别、图片内文字识别（2026-12-07 真实材料实测）：印章压住的表格标签能认出、印章文字准确；
     嵌图里的尺寸标注能认出。两者默认开，管理员可关。"""
     encoded = data['image'].split(';base64,', 1)[1]

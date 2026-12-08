@@ -282,6 +282,29 @@ class LayoutConversionTest(unittest.TestCase):
         text, sent = run(misrotated, upright)
         self.assertEqual(sent, [False])
 
+    def test_orientation_default_on_and_unsupported_service_falls_back(self):
+        # 2026-12-08 起自动转正默认开；服务端未开方向分类时带该参数报 500，改用不转正识别，不整页失败。
+        from server.config import DEFAULTS
+        self.assertIs(DEFAULTS['layout_orientation'], True)
+        image = 'data:image/png;base64,' + __import__('base64').b64encode(test_v2.PNG).decode('ascii')
+        config = SimpleNamespace(api_url='', api_key='', model='x', prompt='', max_tokens=64, timeout_seconds=5,
+                                 upstream_retries=2, protocol='paddlex_layout', temperature=0, extra_headers={},
+                                 extra_body={}, layout_orientation=True)
+        status = lambda body: 500 if body['useDocOrientationClassify'] else 200
+        with upstream(status=status, message=layout_reply()) as (url, calls):
+            config.api_url = url
+            text, finish, _ = recognize(dict(image=image, filename='a.png', page=1, pages=1), 10, config)
+        # 转正请求 500 后不再重试转正，直接不转正一次
+        self.assertEqual([c[2]['useDocOrientationClassify'] for c in calls], [True, False])
+        self.assertIn('虚构标题', text)
+        self.assertTrue(config.layout_orientation)
+        config.layout_orientation = False  # 不转正请求的 500 照常重试后报错
+        with upstream(status=500, message=layout_reply()) as (url, calls):
+            config.api_url = url
+            with self.assertRaises(ServiceError):
+                recognize(dict(image=image, filename='a.png', page=1, pages=1), 10, config)
+        self.assertEqual(len(calls), 3)
+
 
 class LayoutHTTPTest(unittest.TestCase):
     request = test_v2.V2Test.request

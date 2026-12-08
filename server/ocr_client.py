@@ -167,6 +167,14 @@ def recognize(data, size, config, mock=False):
             # 限流与服务端错误按指数退避重试（1、2、4 秒，最长 8 秒），服务给了 Retry-After 时按它等待（最长 30 秒）。
             # 2026-12-03 500 页实测：网关满载时偶发 5xx/429，原先只重试 502–504 且固定等 1 秒，约 2% 页失败。
             LOG.warning('upstream http %s attempt %s/%s', exc.code, attempt + 1, config.upstream_retries + 1)
+            if exc.code == 500 and protocol == 'paddlex_layout' and getattr(config, 'layout_orientation', False) is True:
+                # 服务端未开方向分类时带 useDocOrientationClassify 会报 500：直接改用不转正识别，
+                # 自动转正默认开也不会让这类服务整页失败（不转正那次仍按常规重试）。
+                exc.close()
+                LOG.warning('layout orientation request failed with 500, retrying without orientation')
+                retry = copy.copy(config)
+                retry.layout_orientation = False
+                return recognize(dict(data, image=image), size, retry, False)
             if exc.code in RETRY_STATUSES and attempt < config.upstream_retries:
                 delay = _retry_after(exc)
                 exc.close()

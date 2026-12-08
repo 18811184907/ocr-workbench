@@ -46,7 +46,7 @@ def upstream(protocol='openai', status=200, message=None, gate=None):
                                                                   dict(type='text', text='2026')]), finish_reason='length')],
                                usage=dict(prompt_tokens=5, completion_tokens=7)))
             raw = json.dumps(result).encode('utf-8')
-            self.send_response(status)
+            self.send_response(status(calls[-1][2]) if callable(status) else status)
             self.send_header('Content-Type', 'application/json')
             self.send_header('Content-Length', str(len(raw)))
             self.end_headers()

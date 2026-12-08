@@ -43,7 +43,7 @@ SPECS = {
     'layout_fallback': spec('model', '版面分析失败时改用常规识别', 'boolean'),
     'layout_seal': spec('model', '版面分析识别印章文字', 'boolean'),
     'layout_image_ocr': spec('model', '版面分析识别图片中的文字', 'boolean'),
-    'layout_orientation': spec('model', '版面分析自动转正横躺、倒置的页（须服务端开启方向分类）', 'boolean'),
+    'layout_orientation': spec('model', '版面分析自动转正横躺、倒置的页（服务端未开方向分类时自动按不转正识别）', 'boolean'),
     'api_url': spec('model', '模型接口地址', 'string', 0, 500),
     'model': spec('model', '模型名称', 'string', 1, 100),
     'api_key': spec('model', '模型密钥', 'string', 0, 16384),

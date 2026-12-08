@@ -31,7 +31,7 @@ CLASSIFY_LIMITS = {'classify_model_id': (-1, 2147483647), 'classify_threshold': 
                    'classify_await_minutes': (0, 1440), 'layout_model_id': (-1, 2147483647)}
 # 契约修订 23：复杂版面模式所用的版面分析服务（-1 未启用）与失败回退。
 # 契约修订 24：版面分析失败不静默降级（默认关闭回退）；首次启动补建预置九类材料。
-DEFAULTS.update(layout_model_id=-1, layout_fallback=False, layout_orientation=False, layout_seal=True,
+DEFAULTS.update(layout_model_id=-1, layout_fallback=False, layout_orientation=True, layout_seal=True,
                 layout_image_ocr=True, seed_categories=True)
 DEFAULTS.update(db_backend='sqlite', mysql_host='127.0.0.1', mysql_port=3306,
                 mysql_user='', mysql_password='', mysql_database='', mysql_ssl=True,
