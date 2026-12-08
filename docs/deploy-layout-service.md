@@ -98,7 +98,7 @@ EOF
 - 输出 `0 Success`，后面是这页的 Markdown 文字，表格为 Markdown 表格；
 - 生成的 `layout-parsing-sample.json` 发给开发方，用作解析测试样本。样本含页面内容，请用不含敏感信息的页面。
 
-若开启了方向分类，再找一张横躺（转了 90 度）的页面图片，把上面脚本里的 `"useDocOrientationClassify": False` 改为 `True` 运行一次：输出 `0 Success`，`layout-parsing-sample.json` 里 `prunedResult.doc_preprocessor_res.angle` 为 90 或 270。把这份样本也发给开发方，用来核实转正后坐标与原图的对应关系；核实前，应用对转正过的页停用原件定位。开通后由管理员在「运行参数」里打开「版面分析自动转正横躺、倒置的页」。
+若开启了方向分类，再找一张横躺（转了 90 度）的页面图片，把上面脚本里的 `"useDocOrientationClassify": False` 改为 `True` 运行一次：输出 `0 Success`，`layout-parsing-sample.json` 里 `prunedResult.doc_preprocessor_res.angle` 为 90 或 270。转正后返回的坐标和宽高按转正图计，应用会按 angle 自动换回原图，原件定位照常可用。开通后由管理员在「运行参数」里打开「版面分析自动转正横躺、倒置的页」。
 
 ## 第四步：交给应用
 

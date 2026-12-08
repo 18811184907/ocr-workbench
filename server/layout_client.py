@@ -20,14 +20,16 @@ TITLE_LEVELS = {'doc_title': '# ', 'paragraph_title': '## '}
 FORMULA_LABELS = {'formula', 'display_formula'}
 
 
-def request_body(data, orientation=False):
+def request_body(data, orientation=False, seal=False, image_ocr=False):
     """页图 data URL → 产线请求体。去弯曲始终关闭（会扭曲坐标）。
     方向分类由管理员开关 layout_orientation 控制（2026-12-07，横躺小图漏行）：服务端须在产线配置中
-    use_doc_preprocessor: True，否则请求报 500。"""
+    use_doc_preprocessor: True，否则请求报 500。
+    印章识别、图片内文字识别（2026-12-07 真实材料实测）：印章压住的表格标签能认出、印章文字准确；
+    嵌图里的尺寸标注能认出。两者默认开，管理员可关。"""
     encoded = data['image'].split(';base64,', 1)[1]
     return {'file': encoded, 'fileType': 1, 'useDocOrientationClassify': bool(orientation), 'useDocUnwarping': False,
-            'useLayoutDetection': True, 'prettifyMarkdown': True, 'returnMarkdownImages': False,
-            'visualize': False}
+            'useSealRecognition': bool(seal), 'useOcrForImageBlock': bool(image_ocr), 'useLayoutDetection': True,
+            'prettifyMarkdown': True, 'returnMarkdownImages': False, 'visualize': False}
 
 
 class _Table(HTMLParser):
@@ -212,6 +214,19 @@ def _det(bbox, width, height):
 GHOST_SCORE = 0.5
 
 
+def _unrotate(box, angle, width, height):
+    """方向分类转正过的页：返回的框和宽高都在转正图上，转正图 = 原页图逆时针转 angle 度。
+    换回原页图上的框和原页图宽高。实测（2026-12-07，横躺卡片 90/180/270 三种角度）裁图核对一致。"""
+    if angle not in (90, 180, 270) or not box or not _number(width) or not _number(height):
+        return box, width, height
+    x0, y0, x1, y1 = box
+    if angle == 90:
+        return [height - y1, x0, height - y0, x1], height, width
+    if angle == 180:
+        return [width - x1, height - y1, width - x0, height - y0], width, height
+    return [y0, width - x1, y1, width - x0], height, width
+
+
 def _key(box):
     return tuple(int(round(v)) for v in box) if box else None
 
@@ -242,11 +257,10 @@ def to_grounded(result, flags=None):
         # 双栏正文会被并进同组（group_id 相同）的第一块，其余块内容为空：把空块的框并入该块。
         entries, groups = [], {}
         scores = _det_scores(pruned)
-        # 页被转正过（方向分类角度 90/180/270）时，返回坐标所在坐标系与原页图的对应关系尚未实测，
-        # 先不给坐标：原件定位对这页停用，文字照常输出。
+        # 页被方向分类转正过（角度 90/180/270）时，坐标换回原页图，原件定位照常可用。
         preprocess = pruned.get('doc_preprocessor_res')
         angle = preprocess.get('angle') if isinstance(preprocess, dict) else None
-        size = (None, None) if angle in (90, 180, 270) else (pruned.get('width'), pruned.get('height'))
+        width, height = pruned.get('width'), pruned.get('height')
         for block in blocks:
             label = block.get('block_label') if isinstance(block.get('block_label'), str) else 'text'
             content = block.get('block_content')
@@ -262,6 +276,8 @@ def to_grounded(result, flags=None):
                 continue
             block_flags = []
             entry = [label, box, _block_text(label, content, block_flags)]
+            if label == 'seal':  # 印章文字单独成段并标注，免得与正文落款混在一起
+                entry[2] = '（印章）' + ' '.join(entry[2].split())
             if block_flags and scores.get(_key(box), 1.0) < GHOST_SCORE:
                 continue  # 透印、底纹等误检块：检测置信度低且识别陷入重复循环，整块丢弃
             if flags is not None:
@@ -274,7 +290,7 @@ def to_grounded(result, flags=None):
             # 标签名只用于可读性，去掉可能干扰标签解析的字符。
             safe = ''.join(c for c in label if c.isalnum() or c == '_') or 'text'
             parts.append('<|ref|>{}<|/ref|><|det|>{}<|/det|>\n{}\n'.format(
-                safe, _det(box, *size), text))
+                safe, _det(*_unrotate(box, angle, width, height)), text))
         if parts:
             return '\n'.join(parts)
     markdown = page.get('markdown')

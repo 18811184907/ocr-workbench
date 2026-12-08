@@ -67,8 +67,9 @@ class LayoutConversionTest(unittest.TestCase):
         self.assertGreater(located['本页全部内容'][2], 0.9)
         self.assertAlmostEqual(located['<table'][1], round(327 / 1000 * 999) / 999)
 
-    def test_orientation_switch_and_rotated_page_has_no_regions(self):
-        # 2026-12-07：横躺小图漏行。方向分类由开关控制、去弯曲始终关闭；转正过的页先不给坐标。
+    def test_orientation_switch_and_rotated_page_maps_back(self):
+        # 2026-12-07：横躺小图漏行。方向分类由开关控制、去弯曲始终关闭。
+        # 转正过的页：返回框和宽高在转正图上（转正图 = 原页图逆时针转 angle 度），换回原页图坐标。
         data = dict(image='data:image/png;base64,QUJD')
         self.assertFalse(layout_client.request_body(data)['useDocOrientationClassify'])
         body = layout_client.request_body(data, True)
@@ -77,10 +78,33 @@ class LayoutConversionTest(unittest.TestCase):
         blocks = [dict(block_label='text', block_bbox=[10, 10, 200, 40], block_content='此卡不记名')]
         page = lambda angle: {'layoutParsingResults': [{'prunedResult': dict(
             width=300, height=600, parsing_res_list=blocks, doc_preprocessor_res=dict(angle=angle))}]}
-        for angle, located in ((-1, True), (0, True), (90, False), (180, False), (270, False)):
-            text, regions = render(layout_client.to_grounded(page(angle)))
+        expected = {-1: '[[33,17,666,67]]', 0: '[[33,17,666,67]]', 90: '[[932,33,982,666]]',
+                    180: '[[333,932,966,982]]', 270: '[[17,333,67,966]]'}
+        for angle, det in expected.items():
+            grounded = layout_client.to_grounded(page(angle))
+            self.assertIn('<|det|>' + det + '<|/det|>', grounded, angle)
+            text, regions = render(grounded)
             self.assertIn('此卡不记名', text)
-            self.assertEqual(bool(regions), located, angle)
+            self.assertTrue(regions, angle)
+
+    def test_seal_and_image_text_switches(self):
+        # 2026-12-07 实测：印章识别能认出被印章压住的表格标签，嵌图文字能认出；两者默认开，可关。
+        from server.config import DEFAULTS
+        self.assertTrue(DEFAULTS['layout_seal'] and DEFAULTS['layout_image_ocr'])
+        data = dict(image='data:image/png;base64,QUJD')
+        body = layout_client.request_body(data, seal=True, image_ocr=True)
+        self.assertTrue(body['useSealRecognition'] and body['useOcrForImageBlock'])
+        body = layout_client.request_body(data)
+        self.assertFalse(body['useSealRecognition'] or body['useOcrForImageBlock'])
+        # 印章文字单独成段并标注；未开识别时印章块内容为空，不输出。
+        blocks = [dict(block_label='text', block_bbox=[10, 10, 200, 40], block_content='河北银行股份有限公司'),
+                  dict(block_label='seal', block_bbox=[150, 30, 260, 140], block_content='河北银行股份有限公司\n1301080105182'),
+                  dict(block_label='seal', block_bbox=[150, 300, 260, 400], block_content='')]
+        result = {'layoutParsingResults': [{'prunedResult': dict(width=300, height=600, parsing_res_list=blocks)}]}
+        text, regions = render(layout_client.to_grounded(result))
+        self.assertIn('（印章）河北银行股份有限公司 1301080105182', text)
+        self.assertEqual(text.count('（印章）'), 1)
+        self.assertEqual(len(regions), 2)
 
     def test_inline_math_symbols_become_plain_text(self):
         # 2026-12-06 实测：发票商品名的星号被版面分析服务输出为 $ ^{{*}} $，界面显示成乱码。
