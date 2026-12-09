@@ -179,6 +179,11 @@ class ServerPdfHTTP(unittest.TestCase):
                                            cookie=self.cookie)
             self.assertEqual(status, 200, body)
             self.wait_doc(document_id, lambda d: d['split_status'] == 'cancelled', 5)
+            # 状态先记为已取消，随后才结束子进程：等它退出，不要求两者同一时刻完成（负载高时会差几百毫秒）。
+            try:
+                running.wait(5)
+            except subprocess.TimeoutExpired:
+                pass
             self.assertIsNotNone(running.poll())
         with patch.object(pdf_jobs, 'launch_args', side_effect=lambda *a: (
                 ORIGINAL_LAUNCH(*a) if a[0] == 'count'

@@ -445,6 +445,8 @@ html {
 .ti-adjustments-horizontal:before { content: "\ec38"; }
 .ti-chevron-left:before { content: "\ea60"; }
 .ti-chevron-right:before { content: "\ea61"; }
+.ti-rotate:before { content: "\eb16"; }
+.ti-rotate-clockwise:before { content: "\eb15"; }
 .ti-code:before { content: "\ea77"; }
 .ti-copy:before { content: "\ea7a"; }
 .ti-download:before { content: "\ea96"; }

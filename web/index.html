@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
     <title>勘文·OCR</title>
     <link rel="stylesheet" href="style.css?v=20261203d">
-    <link rel="stylesheet" href="workspace.css?v=20261207c">
-    <link rel="stylesheet" href="responsive.css?v=20261204a">
+    <link rel="stylesheet" href="workspace.css?v=20261208a">
+    <link rel="stylesheet" href="responsive.css?v=20261208a">
     <link rel="stylesheet" href="management.css?v=20261206a">
   </head>
   <body>
@@ -217,6 +217,8 @@
                 <span id="zoom-label">100%</span>
                 <button id="zoom-in" aria-label="放大原件" title="放大原件">＋</button>
                 <button id="zoom-reset">适合宽度</button>
+                <span class="control-divider" aria-hidden="true"></span>
+                <button id="rotate-source" title="旋转原件" aria-label="旋转原件" hidden><i class="ti ti-rotate-clockwise" aria-hidden="true"></i></button>
               </div>
             </section>
             <section class="text-column">
@@ -318,6 +320,19 @@
         <button id="apply-recognize" class="primary">开始识别</button>
       </div>
     </dialog>
+    <dialog id="rotate-dialog" aria-labelledby="rotate-title">
+      <h2 id="rotate-title">旋转原件 · <span id="rotate-page-label"></span></h2>
+      <div class="rotate-stage"><img id="rotate-preview" alt=""></div>
+      <div class="rotate-turns">
+        <button id="rotate-left" class="secondary"><i class="ti ti-rotate" aria-hidden="true"></i> 向左转</button>
+        <button id="rotate-right" class="secondary"><i class="ti ti-rotate-clockwise" aria-hidden="true"></i> 向右转</button>
+      </div>
+      <p>把页面转到文字正立的方向。确认后用转好的图替换原件，本页按新方向重新识别，并撤销整份核对状态。含人工修改的页需先恢复模型原文。</p>
+      <div class="dialog-actions">
+        <button id="cancel-rotate" class="secondary">取消</button>
+        <button id="apply-rotate" class="primary">旋转并重新识别</button>
+      </div>
+    </dialog>
     <dialog id="reset-dialog">
       <h2>恢复本页模型原文</h2>
       <p>此操作将替换本页人工修改内容，并撤销整份核对状态。</p>
@@ -342,7 +357,7 @@
     <script src="management-api-clients.js?v=20261204a"></script>
     <script src="management-admin.js?v=20261204e"></script>
     <script src="management.js?v=20261206a"></script>
-    <script src="workspace.js?v=20261207b"></script>
+    <script src="workspace.js?v=20261208a"></script>
     <script src="upload.js?v=20261204a"></script>
     <script src="app.js?v=20261204a"></script>
   </body>

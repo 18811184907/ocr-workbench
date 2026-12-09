@@ -15,6 +15,9 @@
     let searchTimer, deleteTarget = null;
     let sourceImage = null, sourceFrame = null, sourceHighlight = null, resultCards = [];
     let sourceKey = '', sourceFrames = [], sourceObserver, lazyObserver, sourceResize;
+    // 旋转原件后页图地址不变：按页记一个时间戳拼进地址，避免浏览器沿用旧图。
+    const rotateStamps = new Map();
+    let rotateAngle = 0;
     let scrollTimer, navigationTimer, navigationTarget = null, switchSerial = 0;
     let pendingNode = null, pendingSeq = 0;
     let cardKey = '', describing = false, answerBusy = false;
@@ -511,10 +514,15 @@
       await open(id);
     }
 
+    function sourceURL(page) {
+      const stamp = rotateStamps.get(page.id);
+      return page.image_url + (stamp ? '?r=' + stamp : '');
+    }
+
     function renderSource() {
       const stage = $('original-stage');
       const key = current.id + ':' + JSON.stringify(current.pages.map(page =>
-        [page.page_no, page.image_url, page.image_purged, page.source]));
+        [page.page_no, page.image_url, page.image_purged, page.source, rotateStamps.get(page.id)]));
       if(sourceKey === key) {
         bindSource();
         return;
@@ -573,7 +581,7 @@
           frame.sourceImage = image;
           image.alt = current.name + ' 第 ' + page.page_no + ' 页';
           image.loading = 'lazy';
-          image.dataset.src = page.image_url;
+          image.dataset.src = sourceURL(page);
           image.width = 1000;
           image.height = 1414;
           image.onload = () => {
@@ -996,6 +1004,9 @@
       $('edit-toggle').disabled = $('text-editor').readOnly;
       $('reset-text').disabled = busy || splitting;
       $('recognize').disabled = busy || splitting;
+      $('rotate-source').hidden = !doc.editable || doc.sample;
+      $('rotate-source').disabled = !page.image_url || page.image_purged || splitPending.has(splitKey(doc, page)) ||
+        ['waiting', 'queued', 'recognizing'].includes(page.status);
       $('retry').disabled = busy || splitting;
       $('confirm-review').disabled = !ready.allowed || doc.review_status === 'reviewed' ||
         editor.dirty(doc) || splitting;
@@ -1087,6 +1098,63 @@
         await recognize('all');
       else
         ui.toast('类别已改为「' + value + '」，已识别的页未重新识别');
+    }
+
+    // 常规识别不会自动转正：横躺、倒置的页由人工旋转原件后按新方向重新识别本页。
+    function openRotate() {
+      const page = p();
+      if(!current || current.sample || !page || !page.image_url || page.image_purged)
+        return;
+      if((page.text || '') !== (page.model_text || '')) {
+        ui.toast('本页含人工修改。请先导出，或恢复模型原文后再旋转原件。');
+        return;
+      }
+      rotateAngle = 0;
+      $('rotate-preview').src = sourceURL(page);
+      $('rotate-preview').alt = current.name + ' 第 ' + page.page_no + ' 页';
+      $('rotate-page-label').textContent = '第 ' + page.page_no + ' 页';
+      updateRotatePreview();
+      $('rotate-dialog').showModal();
+    }
+
+    function updateRotatePreview() {
+      $('rotate-preview').style.transform = 'rotate(' + rotateAngle + 'deg)';
+      $('apply-rotate').disabled = rotateAngle % 360 === 0;
+    }
+
+    function turnPreview(delta) {
+      rotateAngle = ((rotateAngle + delta) % 360 + 360) % 360;
+      updateRotatePreview();
+    }
+
+    async function applyRotate() {
+      const degrees = rotateAngle, doc = current, pageNo = p().page_no;
+      $('rotate-dialog').close();
+      if(!degrees || !doc)
+        return;
+      await flush();
+      applyRemote(doc, (await api.getDocument(doc.id)).document);
+      const page = doc.pages.find(x => x.page_no === pageNo);
+      if(!page || !page.image_url || page.image_purged)
+        throw new Error('原件不可用，无法旋转');
+      if((page.text || '') !== (page.model_text || '')) {
+        ui.toast('本页含人工修改。请先导出，或恢复模型原文后再旋转原件。');
+        return;
+      }
+      if(['waiting', 'queued', 'recognizing'].includes(page.status)) {
+        ui.toast('本页正在识别，请完成后再旋转原件。');
+        return;
+      }
+      const limits = ((options.settings && options.settings()) || {}).limits || {};
+      const blob = await OCRMedia.rotated(await api.getPageImage(page.id), degrees,
+        limits.max_image_bytes || 20 * 1024 * 1024);
+      await api.uploadPage(doc.id, page.page_no, blob, blob.type);
+      rotateStamps.set(page.id, Date.now());
+      applyRemote(doc, (await api.getDocument(doc.id)).document);
+      if(current === doc)
+        render();
+      await loadList();
+      ui.toast('已旋转原件，正在按新方向重新识别第 ' + page.page_no + ' 页');
     }
 
     function openRecognize() {
@@ -1367,6 +1435,11 @@
       ui.toast('已恢复本页模型原文');
     });
     $('recognize').onclick = ui.guard(openRecognize);
+    $('rotate-source').onclick = ui.guard(openRotate);
+    $('rotate-left').onclick = () => turnPreview(-90);
+    $('rotate-right').onclick = () => turnPreview(90);
+    $('cancel-rotate').onclick = () => $('rotate-dialog').close();
+    $('apply-rotate').onclick = ui.guard(applyRotate);
     $('cancel-recognize').onclick = () => $('recognize-dialog').close();
     $('category-badge').onclick = ui.guard(openCategory);
     $('category-edit-hint').onclick = ui.guard(openCategory);

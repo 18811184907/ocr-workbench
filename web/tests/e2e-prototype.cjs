@@ -349,6 +349,7 @@ async function main(){
     await p.shot('workspace-after-mobile',1536,900,mobileName);
     await require('./e2e-classify.cjs').classifyFlow(b,p,temp);
     await p.logout();await p.login('protoadmin','AdminFinal1234');
+    await require('./e2e-rotate.cjs').rotateFlow(b,p,temp);
     await require('./e2e-api.cjs').apiFlow(b,p);
     assert.deepEqual(b.errors,[],'no uncaught exceptions or console errors');
     console.log('PASS prototype E2E: forced passwords, roles/settings errors, PNG/PDF, autosave/refresh/restore, manual-edit protection, warning review, retry, TXT/JSON, favorites/search/filter, history, 1536x900/1366x768 screenshots');

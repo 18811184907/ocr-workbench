@@ -783,6 +783,32 @@ dialog form {
   margin-top: 3px;
 }
 
+.rotate-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 320px;
+  height: 320px;
+  margin: 16px auto 0;
+  overflow: hidden;
+  background: #f4f6fa;
+  border-radius: 6px;
+}
+
+#rotate-preview {
+  max-width: 296px;
+  max-height: 296px;
+  transition: transform .2s ease;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .15);
+}
+
+.rotate-turns {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+
 .recognize-layout small {
   display: block;
   margin-top: 2px;
