@@ -186,7 +186,7 @@ MySQL 模式 restore 仅恢复图片，原图片目录改名留存，其他数�
 
 离线安装发行版 nginx 包，复制 deploy/nginx.conf.example 到发行版的 nginx 配置目录，替换域名和行内证书路径，私钥仅授权人员可读。旧版 nginx/OpenSSL 不支持 TLSv1.3 时，仅保留 TLSv1.2。不要关闭证书校验解决客户端证书错误。
 
-安装时可用 `--behind-proxy`；已有配置也可手动设置 cookie_secure=true、trusted_proxy=true，host 保持 127.0.0.1。示例将 X-Forwarded-For 覆盖为连接来源，防止客户端伪造首个 IP；若前面还有多层代理，应由网络管理员配置可信来源链。上传限制 24m，请求体超时 60 秒，上游读取超时 300 秒，HTTP 跳转 HTTPS。配置在 nginx 的 http 上下文中加载：登录接口每 IP 10 次/分钟、突发 5 次，其余每 IP 20 次/秒、突发 40 次，超限返回 429；关闭版本号显示。后端另限制每 IP 每分钟 20 次失败登录，账号连续 5 次密码错误锁定 15 分钟。HSTS 启用后浏览器会持续要求 HTTPS，请先确认域名与证书可用。
+安装时可用 `--behind-proxy`；已有配置也可手动设置 cookie_secure=true、trusted_proxy=true，host 保持 127.0.0.1。示例将 X-Forwarded-For 覆盖为连接来源，防止客户端伪造首个 IP；若前面还有多层代理，应由网络管理员配置可信来源链。上传限制 24m，请求体超时 60 秒，上游读取超时 300 秒，HTTP 跳转 HTTPS。配置在 nginx 的 http 上下文中加载：登录接口每 IP 10 次/分钟、突发 5 次，其余每 IP 20 次/秒、突发 40 次，超限返回 429；关闭版本号显示。页面资源文件（js、css、字体、图标）由 nginx 直接读 /opt/ocr-workbench/web 提供，带版本号的长期缓存，不占工作台的 128 个连接名额；index.html 和接口仍交工作台（2026-12-10 百人压测：首次打开页面的高峰主要是取资源文件）。限流按来源 IP 计：若终端经代理或地址转换后共用少数出口 IP，多人会挤在同一额度里，需按实际人数调大 ocr_api 的 rate 与 burst，或按网络管理员确认的可信来源改用 X-Forwarded-For 计数。后端另限制每 IP 每分钟 20 次失败登录，账号连续 5 次密码错误锁定 15 分钟。HSTS 启用后浏览器会持续要求 HTTPS，请先确认域名与证书可用。
 
 ```bash
 sudo nginx -t

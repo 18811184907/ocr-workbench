@@ -501,6 +501,11 @@ class V2Test(unittest.TestCase):
         status, _, headers = self.request('GET', '/')
         self.assertEqual(status, 200)
         self.assertIn(headers['Cache-Control'], ('no-cache', 'no-store'))
+        # 带版本号的资源长期缓存，不带版本号的仍按 1 小时；等待接入队列不再是标准库默认的 5。
+        self.assertEqual(self.request('GET', '/api.js?v=20261209a')[2]['Cache-Control'],
+                         'public, max-age=31536000, immutable')
+        self.assertEqual(self.request('GET', '/api.js')[2]['Cache-Control'], 'public, max-age=3600')
+        self.assertEqual(self.server.request_queue_size, 300)
         for path in ['/../server/app.py', '/%2e%2e/server/app.py']:
             self.assertEqual(self.request('GET', path)[0], 404)
 
