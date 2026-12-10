@@ -1,0 +1,30 @@
+[Unit]
+Description=OCR Workbench
+After=network.target
+
+[Service]
+Type=simple
+User=ocr
+Group=ocr
+WorkingDirectory=/opt/ocr-workbench
+ExecStart=/opt/ocr-workbench/.python /opt/ocr-workbench/server/app.py --config /etc/ocr-workbench/config.json
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateDevices=yes
+RestrictNamespaces=yes
+ProtectKernelModules=yes
+LockPersonality=yes
+SystemCallFilter=@system-service
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/ocr-workbench
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,55 @@
+{
+  "python312": {
+    "command": [
+      "python",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "server/tests"
+    ],
+    "tests": 152,
+    "seconds": 104.063,
+    "returncode": 0
+  },
+  "python38": {
+    "command": [
+      "dist/OCR-Workbench/runtime/python.exe",
+      "-c",
+      "import sys;sys.path.insert(0,'.');from server.verify import main;sys.exit(main())"
+    ],
+    "tests": 152,
+    "seconds": 141.412,
+    "returncode": 0,
+    "workspace_source": true
+  },
+  "deployment": {
+    "command": [
+      "python",
+      "deploy/test_deploy.py"
+    ],
+    "tests": 18,
+    "seconds": 3.104,
+    "returncode": 0
+  },
+  "utf8_integrity": {
+    "files": 37,
+    "passed": true
+  },
+  "readme_formal": {
+    "errors": 0,
+    "warnings": 23
+  },
+  "portable_verify": {
+    "passed": true,
+    "returncode": 0,
+    "report": "server/.codex/portable-last-tests.json"
+  },
+  "transient_transport_failure": {
+    "code": "WinError 10053",
+    "isolated_repetitions": 10,
+    "isolated_requests": 200,
+    "isolated_passed": true,
+    "final_full_suite_passed": true
+  }
+}

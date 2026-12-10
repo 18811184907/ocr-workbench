@@ -1,0 +1,39 @@
+config.json
+__pycache__/
+*.log
+runtime/
+dist/
+.dispatch/*.out.md
+
+dist/
+# 运行数据（含账号库），不入库
+data/
+# 走查生成的临时目录与导出文件
+web/tests/screenshots/*-v2-*/
+web/tests/screenshots/*_20[0-9][0-9][0-9][0-9][0-9][0-9]_[0-9][0-9][0-9][0-9].*
+
+# 本机私有凭据
+.claude/PROJECT_VAULT.md
+
+# 工具运行结果与临时报告
+.codex/portable-last-tests.json
+**/.codex/portable-last-tests.json
+web/tests/*-portable-report.txt
+
+# 使用者本人的需求文档（含行内标识，仅留本地）
+docs/需求分析说明书-*.docx
+qa/bench/results/
+
+# 原件定位验收样本（含使用者真实材料）与输出图，只留本地
+qa/locate/fixtures/
+qa/locate/out/
+
+# 智能分类评测样本（可能含真实材料）与报告，只留本地
+qa/classify/samples/
+qa/classify/out/
+
+# 服务器拆分 PDF 的第三方组件，由打包脚本从 ../runtime-wheels 解压，不入库
+/lib/
+
+# 模型对比的生成样本与结果，只留本地
+qa/models/out/

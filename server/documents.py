@@ -1,0 +1,375 @@
+"""Ownership, document projections and editable resource operations."""
+import json
+import difflib
+import re
+
+from . import audit
+from .db import now
+from .ocr_client import ServiceError
+
+
+ABNORMAL_STATES = ('failed', 'truncated', 'empty', 'cancelled')
+# Both projections and history filtering execute this same aggregate expression.
+RECOGNITION_SQL = (
+    "CASE WHEN COUNT(*)=0 OR SUM(status='waiting')=COUNT(*) THEN 'waiting' "
+    "WHEN SUM(status IN ('waiting','queued','recognizing'))>0 THEN 'running' "
+    "WHEN SUM(status IN {})>0 THEN 'needs' ELSE 'done' END".format(ABNORMAL_STATES))
+KIND_SQL = "CASE WHEN lower(substr(d.name,-4))='.pdf' THEN 'pdf' ELSE 'image' END"
+
+
+def load_strategy(doc):
+    """契约修订 24：材料取得类别时固定的识别策略；旧材料没有时返回 None，按当前类别配置识别。"""
+    raw = doc.get('strategy')
+    if not raw:
+        return None
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def save_strategy(db, settings, doc_id, category, layout=None):
+    from .categories import Categories
+    strategy = Categories(settings).strategy(category, layout)
+    db.execute('UPDATE documents SET strategy=? WHERE id=?',
+               (json.dumps(strategy, ensure_ascii=False) if strategy else None, doc_id))
+    return strategy
+
+
+def layout_state(db, doc):
+    """契约修订 23：本材料实际所用模式。用户设定优先，否则取当前类别的默认值（智能识别分类后自然跟随新类别）。"""
+    strategy = load_strategy(doc)
+    if strategy is not None:
+        return dict(layout_mode=bool(strategy.get('layout')),
+                    layout_source='user' if doc.get('layout_source') == 'user' else 'category')
+    if doc.get('layout_source') == 'user' and doc.get('layout_mode') is not None:
+        return dict(layout_mode=bool(doc['layout_mode']), layout_source='user')
+    row = db.one('SELECT layout_mode FROM categories WHERE name=? AND enabled=1', (doc.get('category'),))
+    return dict(layout_mode=bool(row and row['layout_mode']), layout_source='category')
+
+
+# 契约修订 26：结果需复核的原因，供导出 JSON 与外部接口使用（参照主流文档解析服务的 warnings 列表）。
+PAGE_WARNINGS = {
+    'length': '模型输出达到长度上限，内容可能不完整',
+    'near_limit': '模型输出接近长度上限，内容可能不完整',
+    'repetition': '模型输出出现重复循环，已压缩，内容可能不完整',
+    'layout_fallback': '版面分析失败，本页已按常规识别',
+    'empty_merged_cell': '表格有空的合并单元格，请对照原件核对',
+}
+
+
+# 修订 26：表格里跨行或跨列的空单元格。实测（第 23 号材料第 1 页）版面分析偶尔把有字的合并格识别为空，
+# 结构也随之错位；按当前正文判断，人工补上内容后提示随之消失。
+EMPTY_MERGED_CELL = re.compile(r'<td\b[^>]*\b(?:rowspan|colspan)\s*=\s*"?0*(?:[2-9]|[1-9]\d+)\b[^>]*>\s*</td>', re.I)
+
+
+def _has_empty_merged_cell(text):
+    """表格首行的空合并格不算：真实材料里几乎都是跨页续表，左列标题在上一页（2026-12-07 实测 11 处中 9 处）。"""
+    lower = text.lower()
+    for match in EMPTY_MERGED_CELL.finditer(text):
+        table = lower.rfind('<table', 0, match.start())
+        row = lower.rfind('<tr', 0, match.start())
+        if table < 0 or row < 0 or lower.find('<tr', table) != row:
+            return True
+    return False
+
+
+def page_warnings(finish_reason, text=None):
+    codes = ['length', 'repetition'] if finish_reason == 'length_repetition' else [finish_reason]
+    if text and _has_empty_merged_cell(text):
+        codes.append('empty_merged_cell')
+    return [dict(code=code, message=PAGE_WARNINGS[code]) for code in codes if code in PAGE_WARNINGS]
+
+
+def fail(code='BAD_REQUEST', message='请求参数无效', status=400):
+    raise ServiceError(code, message, status)
+
+
+class Documents:
+    def __init__(self, db, worker):
+        self.db, self.worker = db, worker
+
+    def get(self, document_id, user, edit=False):
+        doc = self.db.one('SELECT d.*,b.status AS batch_status,u.username,u.display_name FROM documents d '
+                          'JOIN batches b ON b.id=d.batch_id JOIN users u ON u.id=d.user_id '
+                          'WHERE d.id=? AND d.deleted_at IS NULL', (document_id,))
+        if not doc or (doc['user_id'] != user['id'] and user['role'] != 'admin'):
+            fail('NOT_FOUND', '材料不存在', 404)
+        doc['editable'] = doc['user_id'] == user['id'] and not doc['deleted_at']
+        if edit and not doc['editable']:
+            fail('FORBIDDEN', '材料只读，不能修改', 403)
+        return doc
+
+    def page(self, doc, number):
+        page = self.db.one('SELECT * FROM pages WHERE document_id=? AND page_no=?', (doc['id'], number))
+        if not page:
+            fail('NOT_FOUND', '页不存在', 404)
+        return page
+
+    def summary(self, doc, user, detail=False):
+        from .classify import projection
+        pages = self.db.query('SELECT * FROM pages WHERE document_id=? ORDER BY page_no', (doc['id'],))
+        states = [p['status'] for p in pages]
+        recognition = self.db.one('SELECT ' + RECOGNITION_SQL + ' recognition FROM pages WHERE document_id=?',
+                                  (doc['id'],))['recognition']
+        keys = ('id', 'batch_id', 'name', 'category', 'page_count', 'review_status', 'export_count',
+                'created_at', 'updated_at', 'version', 'username', 'display_name', 'batch_status')
+        result = {key: doc[key] for key in keys if key in doc}
+        result.update(recognition=recognition, classification=projection(doc, getattr(self.worker, 'config', None)),
+                      favorite=self.db.one('SELECT 1 FROM favorites WHERE user_id=? AND document_id=?',
+                                           (user['id'], doc['id'])) is not None,
+                      kind='pdf' if doc['name'].lower().endswith('.pdf') else 'image',
+                      pages_done=states.count('done'), pages_failed=sum(s in ABNORMAL_STATES for s in states),
+                      split_status=doc.get('split_status'), split_done=doc.get('split_done', 0),
+                      split_error=doc.get('split_error'),
+                      **layout_state(self.db, doc),
+                      image_purged=any(p['image_purged_at'] for p in pages),
+                      editable=doc['user_id'] == user['id'] and not doc['deleted_at'])
+        if detail:
+            result.update(fields=json.loads(doc['fields_json']), checklist=json.loads(doc['checklist_json']),
+                          pages=[self.page_detail(p) for p in pages])
+        return result
+
+    @staticmethod
+    def page_detail(page):
+        keys = ('id', 'page_no', 'status', 'finish_reason', 'latency_ms', 'error_code', 'error_message', 'attempts', 'version', 'model_label')
+        result = {key: page[key] for key in keys}
+        result['warnings'] = page_warnings(page['finish_reason'], page['text'])
+        regions = None
+        if page['text'] == page['model_text'] and page.get('regions'):
+            try:
+                stored = json.loads(page['regions'])
+            except (ValueError, TypeError):
+                stored = None
+            if isinstance(stored, list) and stored:
+                regions = stored
+        result.update(text=page['text'] or '', model_text=page['model_text'] or '',
+                      regions=regions,
+                      model_text_changed=(page['text'] or '') != (page['model_text'] or ''),
+                      image_url='/api/pages/{}/image'.format(page['id']) if page['image_path'] else None,
+                      image_purged=bool(page['image_purged_at']))
+        return result
+
+    def current(self, user, ip, stamp=None):
+        stamp = stamp or now()
+        batch = self.db.one("SELECT * FROM batches WHERE user_id=? AND status='open' ORDER BY id DESC LIMIT 1", (user['id'],))
+        if batch and user.get('kind') == 'service' and batch['created_at'][:10] != stamp[:10]:
+            self.db.execute("UPDATE batches SET status='closed',closed_at=? WHERE id=?", (stamp, batch['id']))
+            audit.write(self.db, 'batch_close', user, ip, batch_id=batch['id'])
+            batch = None
+        if not batch:
+            cursor = self.db.execute("INSERT INTO batches(user_id,status,created_at) VALUES(?,'open',?)", (user['id'], stamp))
+            batch = self.db.one('SELECT * FROM batches WHERE id=?', (cursor.lastrowid,))
+            audit.write(self.db, 'batch_open', user, ip, batch_id=batch['id'])
+        return batch
+
+    def event(self, action, doc, user, ip, page=None, detail=None):
+        audit.write(self.db, action, user, ip, batch_id=doc['batch_id'], document_id=doc['id'],
+                    page_no=page['page_no'] if page else None, detail=detail)
+
+    def check_version(self, data, resource, doc, user):
+        if type(data.get('version')) is not int:
+            fail()
+        if data['version'] != resource['version']:
+            error = ServiceError('CONFLICT', '版本冲突，请读取最新材料', 409)
+            error.document = self.summary(self.get(doc['id'], user), user, True)
+            raise error
+
+    def touch(self, doc):
+        self.db.execute('UPDATE documents SET version=version+1,updated_at=? WHERE id=?', (now(), doc['id']))
+
+    def reset_review(self, doc, user, ip, touch=True):
+        if doc['review_status'] == 'reviewed':
+            changed = self.db.execute("UPDATE documents SET review_status='pending',reviewed_at=NULL "
+                                      "WHERE id=? AND review_status='reviewed'", (doc['id'],)).rowcount
+            if not changed:
+                return
+            self.event('review_reset', doc, user, ip)
+            if touch:
+                self.touch(doc)
+
+    def store_page(self, doc, page, raw_size, mime, staged, storage, user, ip):
+        temporary, path, sha = staged
+        routed = doc['category_status'] in (None, 'routed')
+        if doc['category_status'] == 'awaiting' and page['page_no'] == 1 and sha != page['image_sha256']:
+            self.db.execute("UPDATE documents SET category_status='classifying',classify_result=NULL,"
+                            "version=version+1,updated_at=? WHERE id=?", (now(), doc['id']))
+            doc['category_status'] = 'classifying'
+        self.db.execute("UPDATE pages SET image_path=?,image_mime=?,image_bytes=?,image_sha256=?,image_purged_at=NULL,"
+                        "status=?,version=version+1,updated_at=? WHERE id=?",
+                        (path, mime, raw_size, sha, 'queued' if routed else 'waiting', now(), page['id']))
+        self.reset_review(doc, user, ip)
+        self.event('page_upload', doc, user, ip, page)
+        storage.commit(temporary, path)
+        return routed
+
+    def create(self, data, user, ip, config, api_client_id=None, external_id=None):
+        if hasattr(config, 'snapshot'):
+            config = config.snapshot()
+        count = data.get('page_count')
+        # 契约修订 20：server_split 时先建材料，页数在服务器收到整份 PDF 后确定。
+        server_split = data.get('server_split') is True
+        if server_split:
+            from . import pdf_render
+            if not pdf_render.available():
+                fail('PDF_NOT_SUPPORTED', '服务器未安装 PDF 拆分组件')
+            if count is not None and (type(count) is not int or count < 1):
+                fail()
+        elif type(count) is not int or count < 1:
+            fail()
+        if count is not None and count > config.max_pages:
+            fail('TOO_LARGE', '页数超过限制', 413)
+        if server_split:
+            count = 0
+        name, category = data.get('name'), data.get('category', '未分类')
+        if not isinstance(name, str) or not name.strip() or len(name) > 1024 or not isinstance(category, str) or len(category) > 256:
+            fail()
+        note = data.get('note', '')
+        if not isinstance(note, str) or len(note.strip()) > 200:
+            fail('BAD_REQUEST', '补充说明最多 200 字')
+        # 契约修订 23：layout 省略时跟随类别默认值（识别时按当时类别判断），显式给出则固定为用户设定。
+        layout = data.get('layout')
+        if layout is not None and type(layout) is not bool:
+            fail()
+        category_status = 'routed'
+        if category == '智能识别':
+            if config.classify_enabled and self.db.one('SELECT id FROM categories WHERE enabled=1 LIMIT 1'):
+                category_status = 'classifying'
+            else:
+                category = data.get('file_category') or '未分类'
+                if not isinstance(category, str) or not category.strip() or len(category) > 256 or category == '智能识别':
+                    fail()
+        stamp = now()
+        batch = self.current(user, ip, stamp)
+        if user.get('kind') != 'service':
+            usage = self.db.one('SELECT COUNT(*) n,COALESCE(SUM(page_count),0) pages FROM documents '
+                                'WHERE user_id=? AND substr(created_at,1,10)=? AND deleted_at IS NULL',
+                                (user['id'], stamp[:10]))
+            if usage['n'] >= config.max_documents_per_batch or usage['pages'] + count > config.max_pages_per_batch:
+                fail('QUOTA_EXCEEDED', '今日新建材料份数或页数超过限制，请明日重试或联系管理员', 413)
+        cursor = self.db.execute('INSERT INTO documents(batch_id,user_id,name,category,page_count,created_at,updated_at,'
+                                 'category_status,category_source,user_note,api_client_id,external_id,split_status,layout_mode,layout_source) '
+                                 'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                                 (batch['id'], user['id'], name, category, count, stamp, stamp, category_status,
+                                  'user' if category_status == 'routed' else None, note.strip() or None, api_client_id, external_id,
+                                  'uploading' if server_split else None,
+                                  None if layout is None else int(layout), None if layout is None else 'user'))
+        document_id = cursor.lastrowid
+        if category_status == 'routed':
+            save_strategy(self.db, self.worker.config, document_id, category, layout)
+        for number in range(1, count + 1):
+            self.db.execute("INSERT INTO pages(document_id,page_no,status,updated_at) VALUES(?,?,'waiting',?)",
+                            (document_id, number, stamp))
+        doc = self.get(document_id, user)
+        self.event('api_job_create' if api_client_id is not None else 'document_create', doc, user, ip)
+        if api_client_id is not None:
+            return doc
+        return self.summary(doc, user, True)
+
+    def update(self, doc, data, user, ip):
+        self.check_version(data, doc, doc, user)
+        changed = False
+        for key, column in [('name', 'name'), ('category', 'category'), ('fields', 'fields_json'), ('checklist', 'checklist_json')]:
+            if key not in data:
+                continue
+            value = data[key]
+            if key in ('name', 'category'):
+                if not isinstance(value, str) or not value.strip() or len(value) > 1024:
+                    fail()
+            else:
+                if not isinstance(value, list) or len(value) > (200 if key == 'fields' else 50):
+                    fail()
+                for item in value:
+                    if key == 'checklist':
+                        # 契约修订 5：核对清单为已勾选项名称的字符串数组。
+                        if not isinstance(item, str) or len(item) > 64:
+                            fail()
+                        continue
+                    if not isinstance(item, dict):
+                        fail()
+                    for field, limit in (('key', 64), ('label', 64), ('value', 2000)):
+                        if field in item and (not isinstance(item[field], str) or len(item[field]) > limit):
+                            fail()
+                value = json.dumps(value, ensure_ascii=False)
+            if value == doc[column]:
+                continue
+            if key == 'category':
+                self.require_routed(doc)
+                if value == '智能识别':
+                    fail()
+                # 智能判断或问答确认的类别被人工改掉时留痕，供运行状态统计改正率。
+                if doc.get('category_source') in ('model', 'answered'):
+                    self.event('classify_corrected', doc, user, ip,
+                               detail=dict(source=doc['category_source'], from_category=doc['category'], to=value))
+                self.db.execute("UPDATE documents SET category_source='user',classify_result=NULL WHERE id=?",
+                                (doc['id'],))
+            changed = True
+            # Column is selected exclusively from the literal whitelist above.
+            self.db.execute('UPDATE documents SET ' + column + '=? WHERE id=?', (value, doc['id']))
+            if key == 'category':
+                user_layout = bool(doc['layout_mode']) if doc.get('layout_source') == 'user' else None
+                save_strategy(self.db, self.worker.config, doc['id'], value, user_layout)
+                self.event('category_change', doc, user, ip)
+            if key in ('fields', 'checklist'):
+                changes = []
+                before = json.loads(doc[column])
+                if key == 'fields':
+                    def entries(items):
+                        return {str(item.get('name', item.get('key', index))): item.get('value', '')
+                                for index, item in enumerate(items) if isinstance(item, dict)}
+                    old, new = entries(before), entries(data[key])
+                    for name in sorted(set(old) | set(new)):
+                        if old.get(name) != new.get(name):
+                            changes.append({'name': name[:64], 'old': str(old.get(name, ''))[:6] + '…',
+                                            'new': str(new.get(name, ''))[:6] + '…'})
+                self.event('fields_update', doc, user, ip, detail={'kind': key, 'count': len(data[key]), 'changes': changes})
+                # The material update below increments once, including a review reset.
+                self.reset_review(doc, user, ip, touch=False)
+        if changed:
+            self.touch(doc)
+        return self.summary(self.get(doc['id'], user), user, True)
+
+    @staticmethod
+    def require_routed(doc):
+        if doc.get('category_status') not in (None, 'routed'):
+            fail('CONFLICT', '请先确认材料类别', 409)
+
+    def save_text(self, doc, page, text, user, ip, restore=False):
+        if not isinstance(text, str):
+            fail()
+        old = page['text'] or ''
+        self.db.execute('UPDATE pages SET text=?,version=version+1,updated_at=? WHERE id=?', (text, now(), page['id']))
+        self.reset_review(doc, user, ip)
+        added, removed = 0, 0
+        for tag, left, right, new_left, new_right in difflib.SequenceMatcher(
+                a=old.splitlines(), b=text.splitlines(), autojunk=False).get_opcodes():
+            if tag in ('replace', 'delete'):
+                removed += right - left
+            if tag in ('replace', 'insert'):
+                added += new_right - new_left
+        self.event('text_restore' if restore else 'text_edit', doc, user, ip, page,
+                   {'before_chars': len(old), 'after_chars': len(text),
+                    'added_lines': added, 'removed_lines': removed})
+        return self.page_detail(self.page(doc, page['page_no']))
+
+    def reorder(self, doc, data, user, ip):
+        self.require_routed(doc)
+        self.check_version(data, doc, doc, user)
+        ids = data.get('page_ids')
+        pages = self.db.query('SELECT id,page_no FROM pages WHERE document_id=?', (doc['id'],))
+        if (not isinstance(ids, list) or any(type(value) is not int for value in ids)
+                or len(ids) != len(pages) or set(ids) != {p['id'] for p in pages}):
+            fail()
+        if ids == [p['id'] for p in sorted(pages, key=lambda p: p['page_no'])]:
+            return self.summary(doc, user, True)
+        # Move every row out of the positive range before assigning the permutation.
+        # The surrounding transaction preserves the UNIQUE(document_id,page_no) key.
+        self.db.execute('UPDATE pages SET page_no=-page_no WHERE document_id=?', (doc['id'],))
+        for number, page_id in enumerate(ids, 1):
+            self.db.execute('UPDATE pages SET page_no=?,version=version+1,updated_at=? WHERE id=?',
+                            (number, now(), page_id))
+        self.reset_review(doc, user, ip, touch=False)
+        self.touch(doc)
+        self.event('page_reorder', doc, user, ip)
+        return self.summary(self.get(doc['id'], user), user, True)

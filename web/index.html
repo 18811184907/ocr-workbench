@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+    <title>勘文·OCR</title>
+    <link rel="stylesheet" href="style.css?v=20261203d">
+    <link rel="stylesheet" href="workspace.css?v=20261208a">
+    <link rel="stylesheet" href="responsive.css?v=20261208a">
+    <link rel="stylesheet" href="management.css?v=20261206a">
+  </head>
+  <body>
+    <header class="topbar">
+      <button class="brand" data-route="home" aria-label="返回首页">
+        <span class="logo">▤</span>
+        <b>勘文·OCR</b>
+      </button>
+      <nav>
+        <button data-route="home" class="nav-link active">首页</button>
+        <button data-route="workspace" class="nav-link">工作台</button>
+        <button data-route="history" class="nav-link">历史记录</button>
+        <button data-route="settings" class="nav-link">设置</button>
+      </nav>
+      <div class="top-end">
+        <button id="user-menu-btn" aria-expanded="false"></button>
+        <div id="user-menu" class="dropdown" hidden></div>
+      </div>
+    </header>
+    <main id="home" class="view home-view">
+      <section class="hero">
+        <div class="hero-label" id="home-model-label">未配置模型</div>
+        <h1>
+          让文档里的文字
+          <br>
+          <span>成为可编辑的内容</span>
+        </h1>
+        <p>上传材料，提取全文，对照原件完成核对与修改。</p>
+        <div id="drop-zone" class="upload-card">
+          <div class="upload-symbol">↥</div>
+          <h2>点击上传或拖入文件</h2>
+          <p>PDF / PNG / JPG / WebP</p>
+          <div class="upload-bottom">
+            <span id="upload-limits"></span>
+            <span class="model-chip" id="upload-model-label">未配置模型</span>
+          </div>
+          <button id="upload-home" class="upload-trigger" aria-label="上传材料"></button>
+        </div>
+        <label class="upload-category" id="upload-category-row" hidden>
+          <span>材料类别</span>
+          <select id="upload-category" data-testid="upload-category"></select>
+          <small>按类别选择识别模型</small>
+        </label>
+        <label id="upload-layout-row" class="upload-layout" hidden>
+          <input id="upload-layout" type="checkbox" data-testid="upload-layout">
+          <span>复杂版面：先做版面分析再识别</span>
+          <small id="upload-layout-hint"></small>
+        </label>
+        <label id="upload-note-row" class="upload-category" hidden>
+          <span>补充说明（选填）</span>
+          <input id="upload-note" type="text" maxlength="200" aria-describedby="upload-note-count">
+          <small id="upload-note-count">0 / 200</small>
+        </label>
+        <div class="home-hint" id="retention-hint"></div>
+      </section>
+      <section class="samples" id="home-categories-section" hidden>
+        <div class="section-heading">
+          <div>
+            <h2>支持的材料类别</h2>
+            <p>智能识别自动归类，各类按配置选用识别模型与版面分析</p>
+          </div>
+        </div>
+        <ul class="category-grid" id="home-categories" aria-label="支持的材料类别"></ul>
+      </section>
+      <div class="home-flow">
+        <span>
+          <b>01</b>
+          上传材料
+        </span>
+        <i>→</i>
+        <span>
+          <b>02</b>
+          提取全文
+        </span>
+        <i>→</i>
+        <span>
+          <b>03</b>
+          人工核对
+        </span>
+        <i>→</i>
+        <span>
+          <b>04</b>
+          复制与导出
+        </span>
+      </div>
+    </main>
+    <main id="workspace" class="view workspace-view" hidden>
+      <aside class="document-sidebar">
+        <div class="list-head">
+          <button id="recent-tab" class="selected">最近上传</button>
+          <button id="favorite-tab">我的收藏</button>
+          <button id="find-doc" title="搜索材料" aria-label="搜索材料">⚲</button>
+          <button id="filter-doc" title="筛选与排序" aria-label="筛选与排序">☷</button>
+        </div>
+        <form id="list-filter" hidden>
+          <strong>筛选与排序</strong>
+          <fieldset>
+            <legend>排序</legend>
+            <label>
+              <input type="radio" name="order" value="desc" checked>
+              时间从新到旧
+            </label>
+            <label>
+              <input type="radio" name="order" value="asc">
+              时间从旧到新
+            </label>
+          </fieldset>
+          <fieldset>
+            <legend>文件类型</legend>
+            <label>
+              <input type="radio" name="kind" value="" checked>
+              全部
+            </label>
+            <label>
+              <input type="radio" name="kind" value="pdf">
+              文档
+            </label>
+            <label>
+              <input type="radio" name="kind" value="image">
+              图片
+            </label>
+          </fieldset>
+          <fieldset>
+            <legend>识别状态</legend>
+            <label>
+              <input type="radio" name="recognition" value="" checked>
+              全部
+            </label>
+            <label>
+              <input type="radio" name="recognition" value="waiting">
+              待识别
+            </label>
+            <label>
+              <input type="radio" name="recognition" value="running">
+              识别中
+            </label>
+            <label>
+              <input type="radio" name="recognition" value="needs">
+              需处理
+            </label>
+            <label>
+              <input type="radio" name="recognition" value="done">
+              识别完成
+            </label>
+          </fieldset>
+          <div class="filter-actions">
+            <button type="button" id="cancel-filter" class="secondary">取消</button>
+            <button class="primary">确定</button>
+          </div>
+        </form>
+        <div id="search-row" class="search-box" hidden>
+          <input id="doc-search" aria-label="搜索材料" placeholder="搜索材料名称">
+        </div>
+        <div id="document-list"></div>
+        <div class="sidebar-foot">
+          <select id="upload-category-work" class="upload-category-mini" aria-label="材料类别" hidden></select>
+          <button id="upload-work" class="small-primary">＋ 上传材料</button>
+        </div>
+      </aside>
+      <section class="work-main">
+        <div id="work-empty" class="empty-work">上传材料或打开示例，开始核对文档。</div>
+        <div id="work-detail" class="work-detail" data-mobile-pane="text" hidden>
+          <div class="work-title">
+            <div>
+              <div class="category-title">
+                <h1 id="current-name"></h1><span id="category-badge"></span>
+                <i id="category-edit-hint" class="ti ti-edit" aria-hidden="true" hidden></i>
+              </div>
+              <div class="file-meta">
+                <span id="current-meta"></span>
+                <span id="doc-status" class="status"></span>
+                <span id="review-status"></span>
+                <span id="review-message"></span>
+              </div>
+            </div>
+            <div class="toolbar">
+              <button id="favorite-current" class="secondary">☆ 收藏</button>
+              <button id="retry" class="secondary" hidden>重试异常页</button>
+              <button id="confirm-review" class="primary" title="请逐页对照原件，核实数字、遗漏及文字顺序">✓ 确认整份核对</button>
+            </div>
+          </div>
+          <section id="classification-card" aria-label="确认材料类别" hidden></section>
+          <div id="mobile-pane-switch" role="group" aria-label="工作台显示栏">
+            <button id="mobile-original" data-mobile-pane="original" aria-pressed="false">原件</button>
+            <button id="mobile-text" data-mobile-pane="text" aria-pressed="true">文本</button>
+          </div>
+          <div id="warning" class="work-warning" hidden></div>
+          <div class="compare">
+            <section class="original-column">
+              <div class="column-title">
+                <b>原件预览</b>
+                <div class="source-title-tools">
+                  <span class="source-note" id="source-note"></span>
+                  <button id="retry-upload" class="small-primary" hidden>重传失败页</button>
+                </div>
+              </div>
+              <div class="source-body">
+                <div id="original-stage" class="original-stage"></div>
+              </div>
+              <div class="page-controls">
+                <button id="prev-page" aria-label="上一页"><i class="ti ti-chevron-left" aria-hidden="true"></i></button>
+                <input id="page-input" type="number" min="1" step="1" aria-label="跳转页码">
+                <span id="page-total"></span>
+                <span id="page-label" class="sr-only" aria-live="polite"></span>
+                <button id="next-page" aria-label="下一页"><i class="ti ti-chevron-right" aria-hidden="true"></i></button>
+                <span class="control-divider" aria-hidden="true"></span>
+                <button id="zoom-out" aria-label="缩小原件" title="缩小原件">−</button>
+                <span id="zoom-label">100%</span>
+                <button id="zoom-in" aria-label="放大原件" title="放大原件">＋</button>
+                <button id="zoom-reset">适合宽度</button>
+                <span class="control-divider" aria-hidden="true"></span>
+                <button id="rotate-source" title="旋转原件" aria-label="旋转原件" hidden><i class="ti ti-rotate-clockwise" aria-hidden="true"></i></button>
+              </div>
+            </section>
+            <section class="text-column">
+              <div class="column-title result-head">
+                <div class="tabbar">
+                  <button class="text-tab active" data-mode="parsed"><i class="ti ti-file-text" aria-hidden="true"></i> 文档解析</button>
+                  <button class="text-tab" data-mode="json"><i class="ti ti-code" aria-hidden="true"></i> JSON</button>
+                </div>
+                <div class="result-tools">
+                  <button id="edit-toggle" title="编辑本页" aria-label="编辑本页" aria-pressed="false">
+                    <i class="ti ti-edit" aria-hidden="true"></i>
+                  </button>
+                  <button id="original-toggle" title="模型原文" aria-label="模型原文" aria-pressed="false">
+                    <i class="ti ti-file-text" aria-hidden="true"></i>
+                  </button>
+                  <button id="reset-text" title="恢复本页" aria-label="恢复本页">
+                    <i class="ti ti-restore" aria-hidden="true"></i>
+                  </button>
+                  <button id="display-toggle" title="显示设置" aria-label="显示设置">
+                    <i class="ti ti-adjustments-horizontal" aria-hidden="true"></i>
+                  </button>
+                  <button id="recognize" title="重新识别" aria-label="重新识别"><i class="ti ti-refresh" aria-hidden="true"></i></button>
+                  <button id="copy-text" title="复制结果" aria-label="复制结果"><i class="ti ti-copy" aria-hidden="true"></i></button>
+                  <button id="export-txt" title="下载结果" aria-label="下载结果"><i class="ti ti-download" aria-hidden="true"></i></button>
+                </div>
+              </div>
+              <div id="display-options" hidden>
+                <label>
+                  正文字号
+                  <select id="font-size">
+                    <option>12</option>
+                    <option>13</option>
+                    <option>14</option>
+                    <option selected>15</option>
+                    <option>16</option>
+                    <option>18</option>
+                    <option>20</option>
+                    <option>22</option>
+                    <option>24</option>
+                  </select>
+                </label>
+              </div>
+              <div class="page-status-line">
+                <span id="page-status"></span>
+                <span id="page-hint" hidden></span>
+                <span id="text-origin"></span>
+                <span id="char-count"></span>
+                <span id="page-model-label" class="v2Muted"></span>
+                <button id="save-hint" type="button">已保存</button>
+              </div>
+              <article id="parsed-text" class="reading"></article>
+              <pre id="json-text" hidden></pre>
+              <textarea id="text-editor" aria-label="全文编辑区" spellcheck="false"></textarea>
+              <div id="original-text" class="original-text" hidden></div>
+            </section>
+          </div>
+        </div>
+      </section>
+    </main>
+    <main id="history" class="view content-view" hidden></main>
+    <main id="settings" class="view content-view" hidden></main>
+    <input id="file-input" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" multiple hidden>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-message">
+      <h2 id="delete-title">删除材料</h2>
+      <p id="delete-message"></p>
+      <div class="dialog-actions">
+        <button id="cancel-delete" class="secondary">取消</button>
+        <button id="apply-delete" class="primary">确定删除</button>
+      </div>
+    </dialog>
+    <dialog id="category-dialog" aria-labelledby="category-dialog-title">
+      <h2 id="category-dialog-title">修改材料类别</h2>
+      <label class="category-dialog-field">材料类别
+        <select id="category-select" aria-label="材料类别"></select>
+      </label>
+      <label class="recognize-layout">
+        <input type="checkbox" id="category-recognize" checked>
+        <span>按新类别重新识别整份材料<small>新类别可能使用不同的识别模型、提示词或版面分析；不勾选则只改类别</small></span>
+      </label>
+      <div class="dialog-actions">
+        <button id="cancel-category" class="secondary">取消</button>
+        <button id="apply-category" class="primary">保存</button>
+      </div>
+    </dialog>
+    <dialog id="recognize-dialog" aria-labelledby="recognize-title">
+      <h2 id="recognize-title">重新识别</h2>
+      <div class="recognize-options" role="radiogroup" aria-label="识别范围">
+        <label><input type="radio" id="recognize-scope-page" name="recognize-scope" value="page" checked> <span id="recognize-page-label">本页</span></label>
+        <label><input type="radio" id="recognize-scope-all" name="recognize-scope" value="all"> 整份材料</label>
+      </div>
+      <label id="recognize-layout-row" class="recognize-layout" hidden>
+        <input type="checkbox" id="recognize-layout">
+        <span>使用版面分析<small>识别表格，并可点击文字定位原件；整份材料改用此方式</small></span>
+      </label>
+      <p>重新识别会替换目标页的模型结果，并撤销整份核对状态。含人工修改的页需先恢复模型原文。</p>
+      <div class="dialog-actions">
+        <button id="cancel-recognize" class="secondary">取消</button>
+        <button id="apply-recognize" class="primary">开始识别</button>
+      </div>
+    </dialog>
+    <dialog id="rotate-dialog" aria-labelledby="rotate-title">
+      <h2 id="rotate-title">旋转原件 · <span id="rotate-page-label"></span></h2>
+      <div class="rotate-stage"><img id="rotate-preview" alt=""></div>
+      <div class="rotate-turns">
+        <button id="rotate-left" class="secondary"><i class="ti ti-rotate" aria-hidden="true"></i> 向左转</button>
+        <button id="rotate-right" class="secondary"><i class="ti ti-rotate-clockwise" aria-hidden="true"></i> 向右转</button>
+      </div>
+      <p>把页面转到文字正立的方向。确认后用转好的图替换原件，本页按新方向重新识别，并撤销整份核对状态。含人工修改的页需先恢复模型原文。</p>
+      <div class="dialog-actions">
+        <button id="cancel-rotate" class="secondary">取消</button>
+        <button id="apply-rotate" class="primary">旋转并重新识别</button>
+      </div>
+    </dialog>
+    <dialog id="reset-dialog">
+      <h2>恢复本页模型原文</h2>
+      <p>此操作将替换本页人工修改内容，并撤销整份核对状态。</p>
+      <div class="dialog-actions">
+        <button id="cancel-reset" class="secondary">取消</button>
+        <button id="apply-reset" class="primary">确认恢复</button>
+      </div>
+    </dialog>
+    <script src="vendor/pdfjs/pdf.min.js"></script>
+    <script src="vendor/marked/marked.umd.js"></script>
+    <script src="vendor/dompurify/purify.min.js"></script>
+    <script src="core.js?v=20261207b"></script>
+    <script src="api.js?v=20261201a"></script>
+    <script src="media.js?v=20261124d"></script>
+    <script src="ui.js?v=20261120a"></script>
+    <script src="samples.js?v=20261120a"></script>
+    <script src="editor.js?v=20261120a"></script>
+    <script src="session.js?v=20261127a"></script>
+    <script src="management-common.js?v=20261204a"></script>
+    <script src="management-models.js?v=20261207a"></script>
+    <script src="management-categories.js?v=20261207a"></script>
+    <script src="management-api-clients.js?v=20261204a"></script>
+    <script src="management-admin.js?v=20261204e"></script>
+    <script src="management.js?v=20261206a"></script>
+    <script src="workspace.js?v=20261208a"></script>
+    <script src="upload.js?v=20261204a"></script>
+    <script src="app.js?v=20261204a"></script>
+  </body>
+</html>

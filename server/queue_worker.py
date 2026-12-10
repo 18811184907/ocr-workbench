@@ -1,0 +1,520 @@
+"""FIFO OCR workers; the database is the durable source of truth."""
+import base64
+import queue
+import threading
+import time
+import logging
+import json
+from collections import deque
+from contextlib import nullcontext
+from concurrent.futures import ThreadPoolExecutor
+
+from . import audit
+from .db import now, OperationalError, is_busy
+from .ocr_client import ServiceError, recognize
+from .tidy import tidy, join_strips
+from .layout_client import plain_inline_math
+from .repeats import collapse_repeats
+from .grounding import render
+from .categories import Categories
+from .documents import layout_state, load_strategy
+from .model_profiles import ModelProfiles
+from .config import MAX_CONCURRENCY
+
+
+NEAR_LIMIT_RATIO = 0.85
+TRUNCATED_REASONS = ('length', 'repetition', 'length_repetition')
+
+
+class DynamicSlots:
+    """Admission uses the current limit; lowering never interrupts active calls."""
+    def __init__(self, config, key):
+        self.config, self.key = config, key
+        self.condition = threading.Condition()
+        self.used = 0
+
+    def acquire(self, blocking=True, timeout=None):
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            db = getattr(self.config, 'db', None)
+            # Always DB -> admission lock, matching settings update transaction order.
+            with db.lock if db is not None else nullcontext():
+                limit = getattr(self.config, self.key)
+                with self.condition:
+                    if self.used < limit:
+                        self.used += 1
+                        return True
+            if not blocking or deadline is not None and time.monotonic() >= deadline:
+                return False
+            with self.condition:
+                self.condition.wait(.05 if deadline is None else min(.05, max(0, deadline - time.monotonic())))
+
+    def release(self):
+        with self.condition:
+            if self.used <= 0:
+                raise ValueError('slot released without admission')
+            self.used -= 1
+            self.condition.notify_all()
+
+
+class ModelSlots:
+    """Per-model in-flight counts (契约修订 22); the limit comes from each call's config, so edits apply at once."""
+    def __init__(self):
+        self.condition = threading.Condition()
+        self.used = {}
+
+    def acquire(self, model_id, limit, timeout=0):
+        deadline = time.monotonic() + timeout
+        with self.condition:
+            while True:
+                if not limit or self.used.get(model_id, 0) < limit:
+                    self.used[model_id] = self.used.get(model_id, 0) + 1
+                    return True
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self.condition.wait(min(.05, remaining))
+
+    def release(self, model_id):
+        with self.condition:
+            count = self.used.get(model_id, 0) - 1
+            if count < 0:
+                raise ValueError('model slot released without admission')
+            if count:
+                self.used[model_id] = count
+            else:
+                self.used.pop(model_id, None)
+            self.condition.notify_all()
+
+
+def model_key(config):
+    return getattr(config, 'active_model_id', None), getattr(config, 'model_concurrency', None)
+
+
+class QueueWorker:
+    def __init__(self, db, storage, config):
+        self.db, self.storage, self.config = db, storage, config
+        self.queue = queue.Queue()
+        # Access under db.lock so a completion cannot race a deferred claim.
+        self.deferred = {}
+        self.reservations = {}
+        self.next_deferred_check = 0.0
+        self.stopping = threading.Event()
+        self.closed = threading.Event()
+        self.threads = []
+        self.slots = DynamicSlots(config, 'max_concurrency')
+        self.region_slots = DynamicSlots(config, 'max_region_concurrency')
+        # 某模型满额时，用它的页暂存在这里，不占全局名额，其他模型的页照常派发。
+        self.model_slots = ModelSlots()
+        self.model_waiting = {}
+        self.model_lock = threading.Lock()
+        self.next_model_check = 0.0
+        self.region_users = set()
+        self.recovering = set()
+        self.lock_failures = {}
+        self.activity = threading.Condition()
+        self.active = 0
+        self.last_ok_at, self.last_error = None, None
+
+    def start(self):
+        with self.db.transaction():
+            self.db.execute("UPDATE pages SET status='queued' WHERE status='recognizing'")
+            pending = self.db.query("SELECT p.id FROM pages p JOIN documents d ON d.id=p.document_id "
+                                    "WHERE p.status='queued' "
+                                    "AND COALESCE(d.category_status,'routed')='routed' AND d.deleted_at IS NULL ORDER BY p.id")
+            for item in pending:
+                self.enqueue(item['id'])
+        # 工作线程数等于并发上限；实际同时识别页数由 max_concurrency 名额控制。
+        for number in range(MAX_CONCURRENCY):
+            thread = threading.Thread(target=self.run, name='ocr-worker-' + str(number), daemon=True)
+            self.threads.append(thread)
+            thread.start()
+
+    def enqueue(self, page_id):
+        if not self.stopping.is_set():
+            self.queue.put(page_id)
+
+    def _client_capacity(self, client_id):
+        client = self.db.one('SELECT max_inflight_pages FROM api_clients WHERE id=?', (client_id,))
+        limit = client['max_inflight_pages'] or max(1, self.config.max_concurrency // 2)
+        active = self.db.one("SELECT COUNT(*) n FROM pages p JOIN documents d ON d.id=p.document_id "
+                             "WHERE d.api_client_id=? AND p.status='recognizing'", (client_id,))
+        reserved = sum(owner == client_id for owner in self.reservations.values())
+        return limit - active['n'] - reserved
+
+    def _release_deferred(self, client_id):
+        pending = self.deferred.get(client_id)
+        if pending:
+            for _ in range(min(len(pending), self._client_capacity(client_id))):
+                page_id = pending.popleft()
+                # Another worker may already hold a newer page from this client.
+                self.reservations[page_id] = client_id
+                self.enqueue(page_id)
+            if not pending:
+                del self.deferred[client_id]
+
+    def stop(self, timeout=10):
+        self.stopping.set()
+        deadline = time.monotonic() + timeout
+        for thread in self.threads:
+            thread.join(max(0, deadline - time.monotonic()))
+        with self.activity:
+            while self.active and time.monotonic() < deadline:
+                self.activity.wait(max(0, deadline - time.monotonic()))
+        with self.db.lock:
+            self.closed.set()
+
+    def cancel(self, document_id):
+        self.db.execute("UPDATE pages SET status='cancelled',version=version+1,updated_at=? "
+                        "WHERE document_id=? AND status IN ('waiting','queued','recognizing')", (now(), document_id))
+
+    def region(self, data, size, user_id=None):
+        with self.activity:
+            if user_id in self.region_users:
+                raise ServiceError('BUSY', '已有局部识别正在进行，请稍后重试', 429, True)
+            self.region_users.add(user_id)
+        try:
+            return self._recognize(data, size, self.region_slots)
+        finally:
+            with self.activity:
+                self.region_users.discard(user_id)
+
+    def split(self, payloads, sizes, config):
+        """Each strip competes for the same admission slots as whole pages."""
+        def one(item):
+            data, size = item
+            return self._recognize(data, size, self.slots, config=config)
+        # map preserves strip order and the context waits for all calls on failure.
+        with ThreadPoolExecutor(max_workers=len(payloads)) as pool:
+            results = list(pool.map(one, zip(payloads, sizes)))
+        text = join_strips([item[0] for item in results])
+        finish = 'split'
+        if any(item[1] == 'length' for item in results):
+            finish = 'length'
+        elif not config.mock and any(
+                isinstance(usage, dict) and type(usage.get('completion_tokens')) in (int, float) and
+                usage['completion_tokens'] >= NEAR_LIMIT_RATIO * config.max_tokens
+                for _, _, usage in results):
+            finish = 'near_limit'
+        # 契约修订 26：分段结果与整页常规识别做同样的重复压缩和公式还原。
+        text, repeated = collapse_repeats(text)
+        if repeated and finish in ('split', 'length'):
+            finish = 'repetition' if finish == 'split' else 'length_repetition'
+        text = plain_inline_math(text)
+        status = 'empty' if not text else ('truncated' if finish != 'split' else 'done')
+        return text, finish, status
+
+    def _recognize(self, data, size, slots, admitted=False, config=None, raw=False):
+        deadline = time.monotonic() + self.config.queue_wait_seconds
+        config = config or (self.config.snapshot() if hasattr(self.config, 'snapshot') else self.config)
+        model_id, model_limit = model_key(config)
+        # Wait for the model's own cap first so a full model never holds a global slot while waiting.
+        while not admitted:
+            if self.stopping.is_set():
+                raise ServiceError('BUSY', '服务正在关闭', 503, True)
+            if self.model_slots.acquire(model_id, model_limit, timeout=min(0.1, max(0, deadline - time.monotonic()))):
+                break
+            if time.monotonic() >= deadline:
+                raise ServiceError('BUSY', '识别服务繁忙，请稍后重试', 429, True)
+        while not admitted:
+            if self.stopping.is_set():
+                self._release_model(model_id)
+                raise ServiceError('BUSY', '服务正在关闭', 503, True)
+            if slots.acquire(timeout=min(0.1, max(0, deadline - time.monotonic()))):
+                break
+            if time.monotonic() >= deadline:
+                self._release_model(model_id)
+                raise ServiceError('BUSY', '识别服务繁忙，请稍后重试', 429, True)
+        with self.activity:
+            if self.stopping.is_set():
+                if not admitted:
+                    slots.release()
+                    self._release_model(model_id)
+                raise ServiceError('BUSY', '服务正在关闭', 503, True)
+            self.active += 1
+        try:
+            text, finish, usage = recognize(data, size, config, config.mock)
+            if not raw:
+                text, regions = render(text)
+                if regions is None and not config.mock:
+                    text = tidy(text)
+            return text, finish, usage
+        except ServiceError as exc:
+            self.last_error = dict(code=exc.code, time=now())
+            raise ServiceError(exc.code, '识别失败，请重试或联系管理员', exc.status, exc.retryable) from None
+        finally:
+            if not admitted:
+                slots.release()
+                self._release_model(model_id)
+            with self.activity:
+                self.active -= 1
+                self.activity.notify_all()
+
+    def run(self):
+        while not self.stopping.is_set():
+            if self.model_waiting and time.monotonic() >= self.next_model_check:
+                self.next_model_check = time.monotonic() + .5
+                self._requeue_model_waiting()
+            try:
+                page_id = self.queue.get(timeout=0.1)
+            except queue.Empty:
+                if self.deferred and time.monotonic() >= self.next_deferred_check:
+                    with self.db.lock:
+                        if time.monotonic() >= self.next_deferred_check:
+                            self.next_deferred_check = time.monotonic() + .5
+                            try:
+                                for client_id in list(self.deferred):
+                                    self._release_deferred(client_id)
+                            except OperationalError:
+                                pass  # A subsequent pass retries the durable queued pages.
+                continue
+            terminal_only = self.lock_failures.get(page_id, 0) >= 5
+            try:
+                if terminal_only:
+                    self._fail_internal(page_id)
+                else:
+                    self.process(page_id)
+                self.lock_failures.pop(page_id, None)
+            except Exception as exc:
+                # Never log exception messages: upstream/database details may contain data.
+                logging.getLogger('ocr.worker').error('worker_failure page_id=%s type=%s', page_id, type(exc).__name__)
+                self.last_error = dict(code='INTERNAL', time=now())
+                retry = is_busy(exc)
+                count = self.lock_failures.get(page_id, 0) + 1
+                if retry:
+                    self.lock_failures[page_id] = count
+                if retry and terminal_only:
+                    # Persist the terminal state after recovery, without another model call.
+                    self.stopping.wait(min(10, .5 * (2 ** min(count - 1, 5))))
+                    self.enqueue(page_id)
+                    continue
+                try:
+                    if retry and count < 5:
+                        with self.db.transaction():
+                            self.db.execute("UPDATE pages SET status='queued' WHERE id=? AND status='recognizing'", (page_id,))
+                        self.stopping.wait(min(10, .5 * (2 ** min(count - 1, 5))))
+                        self.enqueue(page_id)
+                    else:
+                        self._fail_internal(page_id)
+                        self.lock_failures.pop(page_id, None)
+                except OperationalError:
+                    # Claim may have succeeded before a transient database lock.
+                    # Queue recovery handles recognizing on the next pass as well.
+                    with self.activity:
+                        self.recovering.add(page_id)
+                    self.stopping.wait(min(10, .5 * (2 ** min(count - 1, 5))))
+                    self.enqueue(page_id)
+            finally:
+                self.queue.task_done()
+
+    def _fail_internal(self, page_id):
+        with self.db.transaction():
+            self.reservations.pop(page_id, None)
+            page = self.db.one('SELECT p.*,d.user_id,d.batch_id FROM pages p '
+                               'JOIN documents d ON d.id=p.document_id WHERE p.id=?', (page_id,))
+            if not page or page['status'] not in ('queued', 'recognizing'):
+                return
+            self.db.execute("UPDATE pages SET regions=NULL,status='failed',error_code='INTERNAL',"
+                            "error_message='识别处理失败',version=version+1,updated_at=? WHERE id=?", (now(), page_id))
+            owner = self.db.one('SELECT * FROM users WHERE id=?', (page['user_id'],))
+            audit.write(self.db, 'recognize_failed', owner, batch_id=page['batch_id'],
+                        document_id=page['document_id'], page_no=page['page_no'], detail={'code': 'INTERNAL'})
+        with self.activity:
+            self.recovering.discard(page_id)
+
+    def process(self, page_id):
+        # Keep waiting pages queued until they have capacity to actually start.
+        while not self.stopping.is_set():
+            if self.slots.acquire(timeout=.1):
+                try:
+                    return self._process(page_id)
+                finally:
+                    self.slots.release()
+
+    def _release_model(self, model_id):
+        self.model_slots.release(model_id)
+        with self.model_lock:
+            waiting = self.model_waiting.get(model_id)
+            page_id = waiting.popleft() if waiting else None
+            if waiting is not None and not waiting:
+                del self.model_waiting[model_id]
+        if page_id is not None:
+            self.enqueue(page_id)
+
+    def _requeue_model_waiting(self):
+        """Periodic pass: a raised limit or a freed slot from classify/region calls admits parked pages."""
+        with self.model_lock:
+            pages = [page_id for waiting in self.model_waiting.values() for page_id in waiting]
+            self.model_waiting.clear()
+        for page_id in pages:
+            self.enqueue(page_id)
+
+    def _process(self, page_id):
+        held = []
+        try:
+            return self._process_page(page_id, held)
+        finally:
+            for model_id in held:
+                self._release_model(model_id)
+
+    def _process_page(self, page_id, held):
+        with self.db.transaction():
+            reserved_client = self.reservations.pop(page_id, None)
+            with self.activity:
+                if page_id in self.recovering:
+                    self.db.execute("UPDATE pages SET status='queued' WHERE id=? AND status='recognizing'", (page_id,))
+                    self.recovering.discard(page_id)
+            page = self.db.one('SELECT p.*,d.name,d.page_count,d.user_id,d.batch_id,d.category,d.api_client_id,'
+                               'd.layout_mode,d.layout_source,d.strategy FROM pages p '
+                               'JOIN documents d ON d.id=p.document_id '
+                               "WHERE p.id=? AND p.status='queued' AND d.deleted_at IS NULL "
+                               "AND COALESCE(d.category_status,'routed')='routed'",
+                               (page_id,))
+            if not page:
+                self._release_deferred(reserved_client)
+                return
+            client_id = page['api_client_id']
+            if client_id is not None and self._client_capacity(client_id) <= 0:
+                self.deferred.setdefault(client_id, deque()).append(page_id)
+                return
+            # 契约修订 24：按材料取得类别时固定的策略选模型、提示词和版面分析；旧材料按当前类别配置。
+            strategy = load_strategy(page) if hasattr(self.config, 'snapshot') else None
+            unavailable = None
+            if strategy is not None:
+                try:
+                    config = Categories(self.config).route_strategy(strategy)
+                except ServiceError as exc:
+                    config, unavailable = Categories(self.config).route(page['category']), exc
+            else:
+                config = Categories(self.config).route(page['category'])
+            try:
+                fallback = None if unavailable else self._layout_config(page, config, strategy)
+            except ServiceError as exc:
+                fallback, unavailable = None, exc
+            if fallback is not None:
+                config, fallback = fallback, config
+            model_id, model_limit = model_key(config)
+            if not self.model_slots.acquire(model_id, model_limit):
+                with self.model_lock:
+                    self.model_waiting.setdefault(model_id, deque()).append(page_id)
+                if reserved_client is not None:
+                    self.reservations[page_id] = reserved_client
+                return
+            held.append(model_id)
+            label = getattr(config, 'model_label', '模拟模式' if config.mock else '默认模型 · ' + config.model)
+            self.db.execute('UPDATE pages SET model_label=? WHERE id=?', (label, page_id))
+            self.db.execute("UPDATE pages SET status='recognizing',attempts=attempts+1,updated_at=? WHERE id=?",
+                            (now(), page_id))
+            attempt = page['attempts'] + 1
+        started = time.monotonic()
+        error = None
+        try:
+            raw = self.storage.read(page['image_path'])
+            data = dict(image='data:{};base64,{}'.format(page['image_mime'], base64.b64encode(raw).decode('ascii')),
+                        filename=page['name'], page=page['page_no'], pages=page['page_count'], request_id=str(page_id))
+            try:
+                if unavailable is not None:
+                    raise unavailable
+                text, finish, usage = self._recognize(dict(data), len(raw), self.slots, admitted=True,
+                                                      config=config, raw=True)
+            except ServiceError:
+                if unavailable is not None or fallback is None or not getattr(config, 'layout_fallback', False):
+                    raise
+                # 契约修订 23：版面分析失败时本页改用常规识别一次，并在结束原因中留下标记。
+                config, fallback = fallback, None
+                text, finish, usage = self._fallback_recognize(data, len(raw), config, page_id)
+            text, regions = render(text)
+            if regions is None and not config.mock:
+                text = tidy(text)
+                # 契约修订 25：常规识别的重复循环同样压缩（版面分析已在 layout_client 中按区块处理）。
+                text, repeated = collapse_repeats(text)
+                if repeated:
+                    # 契约修订 26：循环到长度上限时两个原因都保留（length_repetition），仍按 length 自动分段。
+                    finish = 'length_repetition' if finish == 'length' else 'repetition'
+                # 契约修订 26：常规识别也还原被误当公式的数字与符号（含 \( \)、\[ \] 定界符）。
+                text = plain_inline_math(text)
+            status = 'truncated' if finish in TRUNCATED_REASONS else ('empty' if not text.strip() else 'done')
+            completion_tokens = usage.get('completion_tokens') if isinstance(usage, dict) else None
+            if (not config.mock and finish not in TRUNCATED_REASONS and status != 'empty' and
+                    type(completion_tokens) in (int, float) and
+                    completion_tokens >= NEAR_LIMIT_RATIO * config.max_tokens):
+                status, finish = 'truncated', 'near_limit'
+            if not config.mock and not text:
+                status = 'empty'
+        except ServiceError as exc:
+            error = exc
+        except Exception:
+            error = ServiceError('INTERNAL', '识别处理失败', 500)
+        with self.db.lock:
+            if self.closed.is_set():
+                # A timed-out shutdown leaves recognizing rows for next-start recovery.
+                return
+            self.finish(page_id, page, attempt, started, error, text if not error else None,
+                        finish if not error else None, status if not error else None,
+                        regions if not error else None)
+            self._release_deferred(page['api_client_id'])
+
+    def _layout_config(self, page, routed, strategy=None):
+        """复杂版面材料的调用配置；材料不走复杂版面或未配置服务时返回 None。
+        按固定策略走版面分析而服务已被删除时明确报错，不静默改为常规识别（契约修订 24）。"""
+        if not hasattr(self.config, 'snapshot'):
+            return None
+        if strategy is not None:
+            if not strategy.get('layout'):
+                return None
+            layout_id = strategy.get('layout_model_id', -1)
+        else:
+            if not layout_state(self.db, page)['layout_mode']:
+                return None
+            layout_id = getattr(routed, 'layout_model_id', -1)
+        if layout_id in (-1, None):
+            return None
+        try:
+            profile = ModelProfiles(self.config).get(layout_id)
+        except ServiceError:
+            profile = None
+        if not profile or profile['protocol'] != 'paddlex_layout':
+            if strategy is not None:
+                raise ServiceError('MODEL_UNAVAILABLE', '该材料所用版面分析服务已删除，请联系管理员', 409)
+            return None
+        config = self.config.snapshot(profile)
+        config.model_label = '版面分析 · ' + profile['name'] if not config.mock else '模拟模式 · 版面分析'
+        return config
+
+    def _fallback_recognize(self, data, size, config, page_id):
+        model_id, model_limit = model_key(config)
+        if not self.model_slots.acquire(model_id, model_limit, timeout=self.config.queue_wait_seconds):
+            raise ServiceError('BUSY', '识别服务繁忙，请稍后重试', 429, True)
+        try:
+            label = getattr(config, 'model_label', '默认模型 · ' + config.model) + '（版面分析失败，已按常规识别）'
+            with self.db.transaction():
+                self.db.execute('UPDATE pages SET model_label=? WHERE id=?', (label, page_id))
+            text, finish, usage = self._recognize(data, size, self.slots, admitted=True, config=config, raw=True)
+        finally:
+            self._release_model(model_id)
+        return text, 'layout_fallback' if finish == 'stop' else finish, usage
+
+    def finish(self, page_id, page, attempt, started, error, text, finish, status, regions=None):
+        with self.db.transaction():
+            current = self.db.one('SELECT * FROM pages WHERE id=?', (page_id,))
+            if current['status'] != 'recognizing' or current['attempts'] != attempt:
+                return
+            latency = int((time.monotonic() - started) * 1000)
+            if error:
+                self.last_error = dict(code=error.code, time=now())
+                self.db.execute("UPDATE pages SET regions=NULL,status='failed',error_code=?,error_message=?,latency_ms=?,"
+                                'version=version+1,updated_at=? WHERE id=?',
+                                (error.code, '识别失败，请重试或联系管理员', latency, now(), page_id))
+            else:
+                self.last_ok_at, self.last_error = now(), None
+                unchanged = current['text'] == current['model_text'] or current['text'] is None
+                self.db.execute('UPDATE pages SET regions=?,status=?,model_text=?,text=?,finish_reason=?,latency_ms=?, '
+                                'error_code=NULL,error_message=NULL,version=version+1,updated_at=? WHERE id=?',
+                                (json.dumps(regions, ensure_ascii=False) if regions else None,
+                                 status, text, text if unchanged else current['text'], finish, latency, now(), page_id))
+            self.db.execute('UPDATE documents SET updated_at=? WHERE id=?',
+                            (now(), page['document_id']))
+            owner = self.db.one('SELECT * FROM users WHERE id=?', (page['user_id'],))
+            audit.write(self.db, 'recognize_failed' if error else 'recognize_done', owner,
+                        batch_id=page['batch_id'], document_id=page['document_id'], page_no=current['page_no'],
+                        detail={'code': error.code} if error else {'status': status})

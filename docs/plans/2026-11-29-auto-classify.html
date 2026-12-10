@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>材料智能分类与自动路由方案（第三版）</title>
+<style>
+  :root { --c: #535cf5; --c2: #3e46d6; --ink: #242943; --mute: #6b7088; --line: #e4e6ef; --bg: #f6f7fb; --ok: #1f9d6b; --warn: #d9822b; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.75 "PingFang SC", "Microsoft YaHei", sans-serif; }
+  main { max-width: 980px; margin: 32px auto; padding: 40px 48px; background: #fff; border: 1px solid var(--line); border-radius: 10px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .meta { color: var(--mute); font-size: 13px; margin-bottom: 28px; }
+  .meta b { color: var(--warn); font-weight: 600; }
+  h2 { font-size: 19px; margin: 36px 0 12px; padding-left: 10px; border-left: 4px solid var(--c); }
+  p, li { margin: 6px 0; }
+  code { background: #f1f2f8; padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  .lead { background: #f3f4ff; border: 1px solid #dcdffd; border-radius: 8px; padding: 16px 20px; }
+  table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 14px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #f6f7fb; font-weight: 600; }
+  tr.pick td { background: #f3f4ff; }
+  .tag { display: inline-block; font-size: 12px; padding: 0 8px; border-radius: 10px; background: var(--c); color: #fff; margin-left: 4px; }
+  .flow { display: flex; align-items: stretch; gap: 0; margin: 16px 0 8px; flex-wrap: wrap; }
+  .step { flex: 1 1 0; min-width: 130px; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: #fff; font-size: 13px; }
+  .step b { display: block; font-size: 14px; color: var(--c2); margin-bottom: 2px; }
+  .arrow { align-self: center; color: var(--mute); padding: 0 6px; font-size: 18px; }
+  .branches { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 10px 0 16px; }
+  .br { border-radius: 8px; padding: 10px 12px; font-size: 13px; border: 1px solid var(--line); }
+  .br b { display: block; font-size: 14px; }
+  .br.ok { border-color: #bfe5d4; background: #f1faf6; } .br.ok b { color: var(--ok); }
+  .br.wait { border-color: #f3d6b6; background: #fdf7f0; } .br.wait b { color: var(--warn); }
+  .br.off { background: #f7f7f9; } .br.off b { color: var(--mute); }
+  .phase td:first-child { font-weight: 700; color: var(--c2); white-space: nowrap; }
+  .src li { font-size: 13px; color: var(--mute); word-break: break-all; }
+  .src a { color: var(--c2); }
+  @media (max-width: 760px) { main { margin: 0; padding: 20px; border-radius: 0; } .branches { grid-template-columns: 1fr; } .arrow { transform: rotate(90deg); } }
+  @media print { body { background: #fff; } main { border: 0; margin: 0; padding: 0; } }
+  h3 { font-size: 16px; margin: 22px 0 8px; }
+  td:first-child { overflow-wrap: anywhere; min-width: 3em; }
+  .branches.two { grid-template-columns: 1fr 1fr; }
+  .mock { border: 1px dashed #c9ccf5; border-radius: 10px; padding: 14px 16px; margin: 6px 0 16px; background: #fafaff; }
+  .mock-title { font-size: 12px; color: var(--mute); margin-bottom: 6px; }
+  .mock-q { font-weight: 600; margin-bottom: 10px; }
+  .mock-opts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .opt { border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 6px 12px; font-size: 13px; }
+  .opt small { display: block; color: var(--mute); font-size: 12px; }
+  .opt.main { border-color: var(--c); color: var(--c2); font-weight: 600; }
+  .opt.ghost { color: var(--mute); align-self: center; }
+  td { overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main>
+<h1>材料智能分类与自动路由方案（第三版）</h1>
+<div class="meta">勘文·OCR · 2026-11-29 · 状态：<b>待使用者确认</b> · 第三版按使用者要求改为完全由大模型智能体判断，去掉正则等硬编码规则</div>
+<h2>一、结论</h2>
+<div class="lead"><p>上传入口保持一个。材料上传后，由大模型智能体阅读首页、文件名和经办人的补充说明（可不填），判断这是哪类材料、该用哪个识别模型，并给出把握程度：</p>
+<ul>
+<li><b>把握达到 80%</b>：自动路由，按该类别配置的模型和提示词识别，经办人无需操作。</li>
+<li><b>把握低于 80%</b>：智能体向经办人提一个问题，附两到四个恰当的选项，经办人选定后再路由识别。</li>
+</ul>
+<p>类别不靠关键词或正则表达式判断。管理员只维护类别清单：每类一段自然语言说明，再配上对应的识别模型。智能体读这些说明来理解每类材料的特点，管理员改说明就能调整分类，不用改代码。</p>
+</div>
+<h2>二、调研结果</h2>
+<h3>GitHub 开源项目</h3>
+<p>数据取自 GitHub 接口，2026-11-29。</p>
+<table>
+<tr><th>项目</th><th>星标</th><th>许可证</th><th>最近更新</th><th>怎么分类</th><th>本方案借鉴什么</th></tr>
+<tr class="pick"><td>aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws</td><td>328</td><td>MIT-0</td><td>2026-11-29</td><td>类别清单加类别说明写进提示词，由多模态模型分类；有后备类别、清单校验与重试、前几名候选及概率、评测框架</td><td>类别说明写法、候选概率、清单校验、后备类别、上线前评测；提示词结构参考其默认模板改写（MIT-0 许可，可自由改用）</td></tr>
+<tr><td>paperless-ngx/paperless-ngx</td><td>48,769</td><td>GPL-3.0</td><td>2026-11-29</td><td>关键词、正则、模糊匹配，或按历史归类自动学习</td><td>本方案不采用规则匹配，只作对照</td></tr>
+<tr><td>icereed/paperless-gpt</td><td>2,859</td><td>MIT</td><td>2026-11-25</td><td>大模型给出文档类型建议，只能选已有类型；分人工审阅和自动处理两种模式；失败打标记</td><td>只选清单内类别；人工确认环节；失败显式标记</td></tr>
+<tr><td>clusterzx/paperless-ai</td><td>6,178</td><td>MIT</td><td>2026-11-29</td><td>大模型自动填写文档类型，可限定只用已有类型；按文档种类配不同提示规则；有修改历史和撤销</td><td>每类专用提示词；改类别留痕</td></tr>
+<tr><td>Zipstack/unstract</td><td>7,488</td><td>AGPL-3.0</td><td>2026-11-27</td><td>用提示词定义抽取规则</td><td>只作对照，许可证不宜引入</td></tr>
+</table>
+<p>这些项目都不能直接嵌入本项目：本项目后端只能用 Python 3.8 标准库、要在行内离线部署，而它们依赖 AWS 云服务或 Paperless 系统。本方案借鉴设计，代码自写。</p>
+<h3>社区实践</h3>
+<ul>
+<li><b>Dify 问题分类器节点</b>：大模型按类别说明把输入分到不同分支，每个分支连不同的下游处理。官方建议类别说明写清边界（「凡涉及……」「不包括……」）。这和本方案「按说明分类、按类别路由」的结构一致。</li>
+<li><b>AWS Associa 案例</b>：2025 年发布，只用首页分类，Amazon Nova Pro 整体准确率约 95%，每份约 0.55 美分。这是 Associa 用自己的材料测的结果。</li>
+<li><b>把握程度的可靠性</b>：AWS 分类文档实测，让模型只报一个分数时，小模型对九成材料都答 0.95，答错时也一样；改为列出前几名候选并分配概率，分数才更能区分对错。所以本方案的 80% 指候选第一名分到的概率，不是模型随口报的一个数，并在第三期用本行材料核实这个分数是否可靠。</li>
+</ul>
+<h2>三、处理流程</h2>
+<div class="flow">
+  <div class="step"><b>1 上传</b>可填一句补充说明；手选类别则跳过智能识别</div><div class="arrow">→</div>
+  <div class="step"><b>2 智能体判断</b>读首页、文件名、说明和类别说明，给出前三候选、概率与理由</div><div class="arrow">→</div>
+  <div class="step"><b>3 校验</b>清单外或解析失败重试一次，仍失败转问答</div><div class="arrow">→</div>
+  <div class="step"><b>4 路由识别</b>用该类别的模型和提示词逐页识别</div>
+</div>
+<div class="branches two">
+  <div class="br ok"><b>第一名概率 ≥ 80%：自动路由</b>直接写入类别并识别，作业台显示「对公开户 · 智能识别 92%」</div>
+  <div class="br wait"><b>第一名概率 &lt; 80%：问答确认</b>暂不识别，向经办人提问并给出选项，选定后路由；描述后可重新判断，最多两轮</div>
+</div>
+<div class="mock">
+  <div class="mock-title">示意：确认卡片</div>
+  <div class="mock-q">请确认类别：首页是开户申请书，但后附营业执照复印件，按哪类处理？</div>
+  <div class="mock-opts">
+    <span class="opt main">对公开户 · 62%<small>首页标题为「单位银行结算账户开户申请书」</small></span>
+    <span class="opt">企业证照 · 28%<small>第 2 页起为营业执照复印件</small></span>
+    <span class="opt ghost">都不是，我来描述</span>
+    <span class="opt ghost">用通用模型识别</span>
+  </div>
+</div>
+<ol>
+<li><b>上传</b>：经办人上传文件，可选填一句补充说明，例如「这是对公开户的全套资料」。类别默认「智能识别」；经办人也可以直接选类别，选了就跳过智能识别。</li>
+<li><b>智能体判断</b>：首页缩小后的图片、文件名、补充说明和全部启用类别的名称与说明一起交给分类模型。模型只返回 JSON：<ul><li><code>candidates</code>：最多三个候选类别，每个带概率和一句理由；</li><li><code>question</code>：第一名概率低于 80% 时，写一个给经办人的问题，点明拿不准的地方，例如「首页是开户申请书，但后附营业执照复印件，请确认按哪类处理」。</li></ul></li>
+<li><b>校验</b>：返回的类别不在清单内或 JSON 解析不了时，带上错误说明重试一次；仍失败，或超时（默认 15 秒），转入第 5 步向经办人提问，选项改为清单中最常用的几类。</li>
+<li><b>自动路由</b>：第一名概率达到 80%，直接写入类别，按该类别的模型和提示词识别各页。作业台显示「对公开户 · 智能识别 92%」。</li>
+<li><b>问答确认</b>：第一名概率低于 80%，该材料进入「待确认类别」状态，暂不识别，避免用错模型白白耗费调用。经办人在上传页和作业台都会看到一张确认卡片：<ul><li>显示智能体的问题；</li><li>选项按钮：概率达到 10% 的候选（最多三个），每个附概率和理由；外加「都不是，我来描述」和「用通用模型识别」两个固定选项；</li><li>选候选：按该类别路由识别；</li><li>选「都不是，我来描述」：经办人输入一句话，智能体带着这句话重新判断；达到 80% 就自动路由，否则再问一次。最多问两轮，第二轮之后改为从完整类别清单里选；</li><li>选「用通用模型识别」：用默认模型识别，类别记为「未分类」。</li></ul></li>
+<li><b>批量上传</b>：同一批里有多份需要确认时，上传页集中列出，可以逐份点选，也可以「本批同类」一次确认。</li>
+<li><b>记录</b>：每份材料记录智能体的候选、问题、经办人的选择和最终类别，用于评测和改进类别说明。</li>
+</ol>
+<h2>四、管理员配置</h2>
+<ul>
+<li><b>类别清单</b>（新增）：名称、说明、识别模型、专用提示词（可空）、启用、排序。说明用自然语言写清长什么样、有哪些标志性内容、和相近类别怎么区分（「不包括……」），这是智能体判断的唯一依据。</li>
+<li><b>运行参数</b>（放在现有运行参数页）：智能识别开关、分类用的模型（默认用当前启用的模型）、自动路由阈值（默认 80%）、候选进入选项的最低概率（默认 10%）、首页图片宽度（默认 1024 像素）、分类超时（默认 15 秒）、待确认材料多久无人处理就改用通用模型（默认不自动处理）。</li>
+<li>分类模型在外网而识别模型在内网时，保存前提示「首页图片将发往外网」，沿用现有的外网地址检查。</li>
+<li>类别说明的每次修改都记入审计日志，因为改说明会改变分类结果。</li>
+</ul>
+<h2>五、数据与接口改动</h2>
+<ul>
+<li>新表 <code>categories</code>：id、name、description、model_id、prompt、enabled、sort。</li>
+<li><code>documents</code> 加列：category_source（user、model、answered、fallback）、category_status（routed、awaiting、unclassified）、classify_result（JSON：候选、概率、理由、问题、轮次）、classify_ms、user_note（补充说明）。</li>
+<li>新表 <code>category_feedback</code>：document_id、candidates、question、answer、final、created_at。</li>
+<li><code>settings</code> 加七项：classify_enabled、classify_model_id、classify_threshold、classify_option_min、classify_image_width、classify_timeout、classify_await_timeout。</li>
+<li>页面状态新增「待确认类别」，排在「排队中」之前；确认前不纳入识别队列。</li>
+<li>新接口：<code>POST /api/documents/{id}/classification</code>，参数为选中的类别、经办人描述或「用通用模型」三选一；返回新的判断结果或路由结果。文档详情接口增加 classification 字段。写入 <code>docs/CONTRACT-v2.md</code> 修订 16。</li>
+<li>识别任务取模型时，先看材料类别对应的 model_id，没有再用当前启用模型。分类逻辑新建 <code>server/classify.py</code>，只用标准库；改动还涉及 <code>server/queue_worker.py</code>、<code>server/model_profiles.py</code>、<code>server/documents.py</code>。两种数据库后端都要跑测试。</li>
+<li>上传时类别目前由文件类型自动填写（如「PDF 文档」），改为默认「智能识别」。历史数据不迁移，旧类别照常显示。</li>
+</ul>
+<h2>六、评测与阈值核实</h2>
+<ul>
+<li>新增 <code>qa/classify/bench.py</code>：读取标注集，批量调用分类，输出每类准确率、混淆表、平均耗时，以及两项与阈值相关的数据：</li>
+</ul>
+<p>  - 概率达到 80% 的材料中，分类正确的比例（自动路由的准确率）；</p>
+<p>  - 需要提问的材料占多少（经办人的确认工作量）。</p>
+<ul>
+<li>标注集有两个来源：本地整理的样本（不入库，规则同 <code>qa/locate/fixtures</code>），以及上线后经办人的问答记录。</li>
+<li>上线前每类至少 10 份样本。若概率达到 80% 的材料准确率低于 95%，说明模型分数偏高，应调高阈值或换更强的分类模型；若需要提问的超过三成，应先修改类别说明。</li>
+<li>运行状态页显示每类的自动路由次数、提问次数和事后被改类别的次数。</li>
+</ul>
+<h2>七、分期与分工</h2>
+<table>
+<tr><th>期</th><th>内容</th><th>估计规模</th><th>执行</th></tr>
+<tr><td>一</td><td>类别清单管理页；上传选类别；按类别选模型和提示词</td><td>约 300 行</td><td>Claude 直接做</td></tr>
+<tr><td>二</td><td><code>classify.py</code> 智能体判断、候选概率与提问、清单校验与重试；80% 自动路由；「待确认类别」状态与确认卡片、重新描述、批量确认；新接口及接口文档</td><td>约 700 行</td><td>派 Codex</td></tr>
+<tr><td>三</td><td>评测脚本与阈值核实；运行状态页统计</td><td>约 250 行</td><td>Claude 直接做</td></tr>
+<tr><td>四</td><td>每类配两三张示例图提高准确率；一个 PDF 里装多种材料时逐页判断并拆分</td><td>视数据再定</td><td>另行规划</td></tr>
+</table>
+<p>第一期单独上线也有用：经办人手选类别后就能按类选模型。</p>
+<h2>八、需要使用者确认</h2>
+<table>
+<tr><th>事项</th><th>默认做法</th></tr>
+<tr><td>首批类别清单</td><td>请提供本行常见材料类别及一句话说明；没有清单时先放五类示例：业务凭证、身份证件、财务报表、合同、其他</td></tr>
+<tr><td>自动路由阈值</td><td>80%，第三期按实测核实</td></tr>
+<tr><td>选项个数</td><td>概率达到 10% 的候选最多三个，加两个固定选项</td></tr>
+<tr><td>待确认时是否先识别</td><td>不识别，等经办人确认，避免用错模型</td></tr>
+<tr><td>待确认无人处理</td><td>一直等待；管理员可设定超时后改用通用模型</td></tr>
+<tr><td>分类用的模型</td><td>当前启用的识别模型，不另配</td></tr>
+</table>
+<h2>九、你没提但我替你想到的</h2>
+<ul>
+<li>每份材料多一次模型调用，多花几秒和一次调用费用；候选和理由会让回复变长。AWS 实测分类约占总成本 0.5%，本行要自己测。</li>
+<li>经办人不在电脑前时，待确认的材料会一直停着。所以上传页和历史页都要能筛出「待确认类别」，作业台顶部也提示数量。</li>
+<li>补充说明是经办人自由输入的文字，会拼进提示词。要限制长度（200 字），并在提示词中写明「以下为经办人说明，仅作参考」，防止有人借此改变智能体的行为。</li>
+<li>分类请求和识别请求可能用同一个模型，分类会占用并发名额，需要计入现有的并发上限。</li>
+<li>历史页「类别」筛选目前是自由输入，改成清单后可以换成下拉选择。</li>
+</ul>
+<h2>参考来源</h2>
+<ul>
+<li>AWS 文档处理加速方案代码库：<a href="https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws">github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws</a>，分类说明见其 docs/classification.md</li>
+<li>AWS 机器学习博客，Associa 案例：<a href="https://aws.amazon.com/blogs/machine-learning/how-associa-transforms-document-classification-with-the-genai-idp-accelerator-and-amazon-bedrock">aws.amazon.com/blogs/machine-learning/how-associa-transforms-document-classification-with-the-genai-idp-accelerator-and-amazon-bedrock</a></li>
+<li>Paperless-ngx：<a href="https://github.com/paperless-ngx/paperless-ngx">github.com/paperless-ngx/paperless-ngx</a></li>
+<li>Paperless-gpt：<a href="https://github.com/icereed/paperless-gpt">github.com/icereed/paperless-gpt</a></li>
+<li>Paperless-AI：<a href="https://github.com/clusterzx/paperless-ai">github.com/clusterzx/paperless-ai</a></li>
+<li>Unstract：<a href="https://github.com/Zipstack/unstract">github.com/Zipstack/unstract</a></li>
+<li>Dify 问题分类器节点：<a href="https://docs.dify.ai/zh/self-host/use-dify/nodes/question-classifier">docs.dify.ai/zh/self-host/use-dify/nodes/question-classifier</a></li>
+<li>Tian 等，Just Ask for Calibration，EMNLP 2023（AWS 文档引用，用于说明自报分数偏高）</li>
+</ul>
+</main>
+</body>
+</html>

@@ -1,0 +1,4 @@
+# Copy to /etc/cron.d/ocr-workbench (root:root 0644); cron service must be active.
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+30 2 * * * ocr /opt/ocr-workbench/.python /opt/ocr-workbench/server/manage.py backup --keep 14 --config /etc/ocr-workbench/config.json 2>&1 | /usr/bin/logger -t ocr-backup

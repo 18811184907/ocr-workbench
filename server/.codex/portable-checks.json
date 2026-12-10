@@ -1,0 +1,4 @@
+{
+  "test": ["python", "verify.py"],
+  "note": "Full backend suite; server scope preserves the dispatch file ownership boundary."
+}
