@@ -1,11 +1,11 @@
-"""FIFO OCR workers; the database is the durable source of truth."""
+"""OCR workers with per-owner round-robin; the database is the durable source of truth."""
 import base64
 import queue
 import threading
 import time
 import logging
 import json
-from collections import deque
+from collections import OrderedDict, deque
 from contextlib import nullcontext
 from concurrent.futures import ThreadPoolExecutor
 
@@ -57,6 +57,69 @@ class DynamicSlots:
             self.condition.notify_all()
 
 
+class FairQueue:
+    """按提交人轮流出页：一个人的大文件不再挡住其他人（2026-12-10 压测后改，原为先来先排）。
+
+    同一提交人内部仍按入队顺序；接口与 queue.Queue 中工作线程用到的部分一致。"""
+    def __init__(self, owner_of):
+        self.owner_of = owner_of
+        self.condition = threading.Condition()
+        self.lanes = OrderedDict()
+        self.size = 0
+
+    def put(self, item):
+        owner = self.owner_of(item)  # 查库放在锁外，避免和数据库锁交叉
+        with self.condition:
+            self.lanes.setdefault(owner, deque()).append(item)
+            self.size += 1
+            self.condition.notify()
+
+    def _pop(self):
+        owner, lane = next(iter(self.lanes.items()))
+        item = lane.popleft()
+        del self.lanes[owner]
+        if lane:
+            self.lanes[owner] = lane  # 还有页的提交人排到队尾
+        self.size -= 1
+        return item
+
+    def get(self, block=True, timeout=None, admit=None):
+        """admit 为名额对象时，只在拿到名额后出页（调用方负责归还）；拿名额时不持有队列锁，
+        因为名额检查要取数据库锁，而入队方可能正持有数据库锁。"""
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            with self.condition:
+                while not self.size:
+                    remaining = None if deadline is None else deadline - time.monotonic()
+                    if not block or remaining is not None and remaining <= 0:
+                        raise queue.Empty
+                    self.condition.wait(remaining)
+                if admit is None:
+                    return self._pop()
+            if admit.acquire(blocking=False):
+                with self.condition:
+                    if self.size:
+                        return self._pop()
+                admit.release()
+            remaining = None if deadline is None else deadline - time.monotonic()
+            if not block or remaining is not None and remaining <= 0:
+                raise queue.Empty
+            with self.condition:
+                self.condition.wait(.05 if remaining is None else min(.05, remaining))
+
+    def get_nowait(self):
+        return self.get(False)
+
+    def task_done(self):
+        pass
+
+    def qsize(self):
+        return self.size
+
+    def empty(self):
+        return not self.size
+
+
 class ModelSlots:
     """Per-model in-flight counts (契约修订 22); the limit comes from each call's config, so edits apply at once."""
     def __init__(self):
@@ -94,7 +157,7 @@ def model_key(config):
 class QueueWorker:
     def __init__(self, db, storage, config):
         self.db, self.storage, self.config = db, storage, config
-        self.queue = queue.Queue()
+        self.queue = FairQueue(self._owner)
         # Access under db.lock so a completion cannot race a deferred claim.
         self.deferred = {}
         self.reservations = {}
@@ -129,6 +192,14 @@ class QueueWorker:
             thread = threading.Thread(target=self.run, name='ocr-worker-' + str(number), daemon=True)
             self.threads.append(thread)
             thread.start()
+
+    def _owner(self, page_id):
+        try:
+            row = self.db.one('SELECT d.user_id FROM pages p JOIN documents d ON d.id=p.document_id WHERE p.id=?',
+                              (page_id,))
+        except OperationalError:
+            return None
+        return row['user_id'] if row else None
 
     def enqueue(self, page_id):
         if not self.stopping.is_set():
@@ -255,8 +326,9 @@ class QueueWorker:
             if self.model_waiting and time.monotonic() >= self.next_model_check:
                 self.next_model_check = time.monotonic() + .5
                 self._requeue_model_waiting()
+            # 取页同时拿识别名额：没名额的页留在队列里按人轮流，而不是被上百个工作线程提前取走。
             try:
-                page_id = self.queue.get(timeout=0.1)
+                page_id = self.queue.get(timeout=0.1, admit=self.slots)
             except queue.Empty:
                 if self.deferred and time.monotonic() >= self.next_deferred_check:
                     with self.db.lock:
@@ -269,13 +341,21 @@ class QueueWorker:
                                 pass  # A subsequent pass retries the durable queued pages.
                 continue
             terminal_only = self.lock_failures.get(page_id, 0) >= 5
+            slot = True
             try:
                 if terminal_only:
                     self._fail_internal(page_id)
                 else:
-                    self.process(page_id)
+                    try:
+                        self._process(page_id)
+                    finally:
+                        self.slots.release()
+                        slot = False
                 self.lock_failures.pop(page_id, None)
             except Exception as exc:
+                if slot:
+                    self.slots.release()  # 退避等待期间不占识别名额
+                    slot = False
                 # Never log exception messages: upstream/database details may contain data.
                 logging.getLogger('ocr.worker').error('worker_failure page_id=%s type=%s', page_id, type(exc).__name__)
                 self.last_error = dict(code='INTERNAL', time=now())
@@ -305,6 +385,8 @@ class QueueWorker:
                     self.stopping.wait(min(10, .5 * (2 ** min(count - 1, 5))))
                     self.enqueue(page_id)
             finally:
+                if slot:
+                    self.slots.release()
                 self.queue.task_done()
 
     def _fail_internal(self, page_id):

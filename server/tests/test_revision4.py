@@ -74,7 +74,7 @@ class WorkerErrorTests(unittest.TestCase):
         def broken(page_id):
             worker.stopping.set()
             raise RuntimeError('private')
-        worker.process = broken
+        worker._process = broken  # 工作循环拿到名额后直接调 _process
         worker.enqueue(1)
         with self.assertLogs('ocr.worker', 'ERROR'):
             worker.run()

@@ -38,3 +38,16 @@ test('canvas split rejects external and non-page URLs before loading', async () 
   await assert.rejects(h.media.split('http://example.invalid/image', 2, {max_image_bytes: 1024}), /原图地址无效/);
   await assert.rejects(h.media.split('/other', 2, {max_image_bytes: 1024}), /原图地址无效/);
 });
+test('rotating keeps PNG lossless and re-encodes JPEG at higher quality', async () => {
+  const calls = [];
+  const context = {window: {}, pdfjsLib: {GlobalWorkerOptions: {}}, URL, Blob, OCRCore: require('../core.js'),
+    createImageBitmap: async () => ({width: 300, height: 200, close() {}}),
+    document: {createElement: () => ({width: 0, height: 0,
+      getContext() { return {fillRect() {}, translate() {}, rotate() {}, drawImage() {}}; },
+      toBlob(done, type, q) { calls.push([type, q]); done(new Blob(['encoded'], {type})); }})}};
+  vm.runInNewContext(fs.readFileSync(require.resolve('../media.js'), 'utf8'), context);
+  const media = context.window.OCRMedia;
+  assert.equal((await media.rotated(new Blob(['x'], {type: 'image/png'}), 90, 1024)).type, 'image/png');
+  assert.equal((await media.rotated(new Blob(['x'], {type: 'image/jpeg'}), 90, 1024)).type, 'image/jpeg');
+  assert.deepEqual(calls, [['image/png', .95], ['image/jpeg', .95]]);
+});
