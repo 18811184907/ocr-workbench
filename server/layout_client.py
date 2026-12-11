@@ -11,8 +11,10 @@ from html.parser import HTMLParser
 
 if __package__:
     from .repeats import collapse_repeats
+    from .tidy import mark_codes
 else:
     from repeats import collapse_repeats
+    from tidy import mark_codes
 
 # 页眉页脚里的装饰图（单位标志、装饰线）始终不计入正文。页眉、页脚、页码由管理员开关决定（2026-12-08），
 # 默认保留页眉页脚、去掉页码；脚注、旁注文本始终保留。
@@ -315,7 +317,7 @@ def to_grounded(result, flags=None, skip=None):
                                 max(owner[1][2], box[2]), max(owner[1][3], box[3])]
                 continue
             block_flags = []
-            entry = [label, box, _block_text(label, content, block_flags)]
+            entry = [label, box, mark_codes(_block_text(label, content, block_flags))]
             if label == 'seal':  # 印章文字单独成段并标注，免得与正文落款混在一起
                 entry[2] = '（印章）' + ' '.join(entry[2].split())
             if block_flags and scores.get(_key(box), 1.0) < GHOST_SCORE:
@@ -339,7 +341,7 @@ def to_grounded(result, flags=None, skip=None):
         raise ValueError('markdown text missing')
     # 整页 Markdown 里的表格是 HTML <table>，同样转成 Markdown 表格。
     text = re.sub(r'<table.*?</table>', lambda m: html_table(m.group(0), flags) or m.group(0), text, flags=re.S | re.I)
-    text, repeated = collapse_repeats(text)
+    text, repeated = collapse_repeats(mark_codes(text))
     if repeated and flags is not None:
         flags.append('repetition')
     return text

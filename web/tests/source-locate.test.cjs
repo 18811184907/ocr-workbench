@@ -137,7 +137,7 @@ function workspaceHarness(page, data, exactOnly) {
   const el=(tag,text,cls)=>{const e=new Element();e.tagName=tag;e.className=cls||'';if(text!==undefined)e.textContent=text;return e;};
   const doc={id:1,name:'synthetic.png',editable:false,pages:[page]};
   const context={window:{},Map,Set,setTimeout,clearTimeout,setInterval(){},Blob,
-    document:{querySelectorAll:()=>[],activeElement:null,createElementNS:(ns,tag)=>el(tag)},
+    document:{addEventListener(){},querySelectorAll:()=>[],activeElement:null,createElementNS:(ns,tag)=>el(tag)},
     marked:require('../vendor/marked/marked.umd.js'),DOMPurify:{sanitize:()=>el('div')},
     OCREditor:require('../editor.js'),OCRSamples:[],
     OCRUI:{$,el,button:(text,onclick)=>Object.assign(el('button',text),{onclick}),guard:f=>f,time:()=>'',toast(){}},

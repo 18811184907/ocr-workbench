@@ -1201,6 +1201,23 @@
     });
   }
 
+
+  // 等结果时的轮询间隔：进度有变化就回到起始间隔，连续没变化就每次放慢 1.5 倍，直到上限。
+  function nextPollDelay(previous, changed, base, max) {
+    if(changed || !previous)
+      return base;
+    return Math.min(max, Math.round(previous * 1.5));
+  }
+
+  // 判断进度是否变化用的指纹：页面状态、完成页数、拆分与分类进度。
+  function progressKey(doc) {
+    if(!doc)
+      return '';
+    return JSON.stringify([doc.id, doc.version, doc.recognition, doc.pages_done, doc.pages_failed,
+      doc.split_status, doc.split_done, doc.classification || null,
+      (doc.pages || []).map(page => page.status)]);
+  }
+
   const api = {
     inkBands,
     locateBlocks,
@@ -1243,7 +1260,9 @@
     listQuery,
 
     mergeDocument,
-    validatePassword
+    validatePassword,
+    nextPollDelay,
+    progressKey
   };
   if(typeof module !== 'undefined' && module.exports)
     module.exports = api;

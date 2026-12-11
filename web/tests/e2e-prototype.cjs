@@ -34,6 +34,23 @@ async function sourceLocateFlow(b,p,temp){
   await b.click('#zoom-in');
   const after=await b.evaluate(ratio);
   assert.ok(Math.abs(before[0]-after[0])<.01&&Math.abs(before[1]-after[1])<.01,'highlight keeps its relative box after zoom');
+  // 放大到 400% 后按住鼠标拖动原件：视野跟着移动，松手不触发点击定位。
+  for(let i=0;i<12;i++) if(!(await b.evaluate(`document.querySelector('#zoom-in').disabled`))) await b.click('#zoom-in');
+  assert.equal(await b.text('#zoom-label'),'400%');
+  const selected=await b.evaluate(`document.querySelector('.source-selected')?.dataset.blockIndex`);
+  const start=JSON.parse(await b.evaluate(`(()=>{const s=document.querySelector('#original-stage'),r=s.getBoundingClientRect();
+    return JSON.stringify({x:r.left+r.width/2,y:r.top+r.height/2,left:s.scrollLeft,top:s.scrollTop})})()`));
+  const mouse=(type,x,y,extra)=>b.send('Input.dispatchMouseEvent',Object.assign({type,x,y,button:'left',clickCount:1},extra));
+  await mouse('mousePressed',start.x,start.y,{buttons:1});
+  for(let k=1;k<=5;k++) await mouse('mouseMoved',start.x-k*24,start.y-k*24,{buttons:1});
+  await mouse('mouseReleased',start.x-120,start.y-120);
+  const moved=JSON.parse(await b.evaluate(`JSON.stringify({left:document.querySelector('#original-stage').scrollLeft,
+    top:document.querySelector('#original-stage').scrollTop,dragging:document.querySelector('#original-stage').classList.contains('is-dragging')})`));
+  assert.ok(moved.left-start.left>100&&moved.top-start.top>100,'drag pans the zoomed source '+JSON.stringify([start,moved]));
+  assert.equal(moved.dragging,false);
+  assert.equal(await b.evaluate(`document.querySelector('.source-selected')?.dataset.blockIndex`),selected,'drag does not locate');
+  await b.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:start.x,y:start.y,deltaX:0,deltaY:120,modifiers:2});
+  await wait(async()=>(await b.text('#zoom-label'))==='364%','ctrl+wheel zooms out around the pointer');
   await b.click('#zoom-reset');
   await b.evaluate(`(()=>{const i=document.querySelector('.source-image-frame img'),r=i.getBoundingClientRect();
     i.dispatchEvent(new MouseEvent('click',{clientX:r.left+r.width/2,clientY:r.top+r.height*.5,bubbles:true}))})()`);

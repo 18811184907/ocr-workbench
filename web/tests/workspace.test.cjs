@@ -6,7 +6,10 @@ function harness(doc,overrides,environment){
  const $=id=>nodes[id]||(nodes[id]=new Node()),el=(tag,text,cls)=>{const n=new Node();n.tagName=tag;n.className=cls||'';if(text!==undefined)n.textContent=text;return n;},button=(text,handler,cls)=>{const n=el('button',text,cls);n.onclick=handler;return n;};
  const api={getDocument:async()=>{calls.push('get');return {document:doc};},listDocuments:async()=>{calls.push('list');return {items:[],total:0};},registerExport:async()=>calls.push('export')};
  Object.assign(api,overrides);
- const context={window:{},document:{querySelectorAll:()=>[],activeElement:null,createElementNS:(ns,tag)=>el(tag)},OCRCore:require('../core.js'),OCREditor:require('../editor.js'),OCRSamples:[{name:'示例.pdf',title:'样张',category:'合同',pages:['全文']}],OCRUI:{$,el,button,guard:f=>f,time:()=>'',toast(){},download(){},copy:async()=>{},confirm:async()=>false},Blob,Map,Set,setTimeout,clearTimeout,setInterval(){}};
+ let clock=Date.now();
+ const context={window:{},document:{addEventListener(){},querySelectorAll:()=>[],activeElement:null,createElementNS:(ns,tag)=>el(tag)},OCRCore:require('../core.js'),OCREditor:require('../editor.js'),OCRSamples:[{name:'示例.pdf',title:'样张',category:'合同',pages:['全文']}],OCRUI:{$,el,button,guard:f=>f,time:()=>'',toast(){},download(){},copy:async()=>{},confirm:async()=>false},Blob,Map,Set,setTimeout,clearTimeout,setInterval(){},
+  // 轮询有时间门槛；测试直接调定时器回调，时钟每次读取前进一分钟，保证每次调用都会真的查询。
+  Date:class extends Date{static now(){return clock+=60000;}}};
  context.marked=require('../vendor/marked/marked.umd.js');
  context.DOMPurify={sanitize:()=>el('div')};
  Object.assign(context,environment);delete context.workOptions;
@@ -48,6 +51,9 @@ test('continuous source keeps every page, jumps clamp to bounds and flush before
  assert.equal(h.nodes['page-input'].value,'3');
  h.nodes['zoom-in'].onclick();
  assert.ok(frames.every(frame=>frame.style.width==='110%'));
+ for(let i=0;i<20;i++)h.nodes['zoom-in'].onclick();
+ assert.ok(frames.every(frame=>frame.style.width==='400%'));assert.equal(h.nodes['zoom-in'].disabled,true);
+ h.nodes['zoom-out'].onclick();assert.ok(frames.every(frame=>frame.style.width==='300%'));
  h.nodes['zoom-reset'].onclick();assert.ok(frames.every(frame=>frame.style.width==='100%'));
  await h.nodes['original-toggle'].onclick();
  assert.equal(h.nodes['original-toggle'].attributes['aria-pressed'],'true');

@@ -37,3 +37,6 @@ qa/classify/out/
 
 # 模型对比的生成样本与结果，只留本地
 qa/models/out/
+
+# 压测结果与临时数据（含压测账号口令文件），只留本地
+qa/stress/results/
