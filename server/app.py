@@ -13,7 +13,7 @@ from http.cookies import SimpleCookie
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 import webbrowser
 
 # Optional PDF wheels are shipped beside the application.  Keep this bootstrap
@@ -403,8 +403,11 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
                         body = target.read_bytes()
                     except (OSError, ValueError):
                         raise ServiceError('NOT_FOUND', '文件不存在', 404)
-                    self.send_body(200, body, MIME.get(target.suffix.lower(), 'application/octet-stream'),
-                                   cache='no-cache' if target.name == 'index.html' else 'public, max-age=3600')
+                    # 带 ?v= 的资源随版本号换地址，可长期缓存；2026-12-09 百人压测中进场高峰主要是取资源文件。
+                    versioned = 'v' in parse_qs(urlsplit(self.path).query)
+                    cache = ('no-cache' if target.name == 'index.html' else
+                             'public, max-age=31536000, immutable' if versioned else 'public, max-age=3600')
+                    self.send_body(200, body, MIME.get(target.suffix.lower(), 'application/octet-stream'), cache=cache)
                 else:
                     raise ServiceError('NOT_FOUND', '接口不存在', 404)
             except ServiceError as exc:
@@ -433,6 +436,9 @@ def create_server(config, host=None, port=None, mock=None, web_root=None):
         allow_reuse_address = sys.platform != 'win32'
         daemon_threads = True
         block_on_close = False
+        # 等待接入的连接队列（标准库默认 5）。百人同时打开页面时队列溢出，连接被直接断开。
+        # 只占内核少量内存；Linux 实际取值不超过 net.core.somaxconn（新内核默认 4096，老内核 128）。
+        request_queue_size = 300
 
         def __init__(self, *args, **kwargs):
             self.connection_slots = threading.BoundedSemaphore(getattr(config, 'max_connections', 128))

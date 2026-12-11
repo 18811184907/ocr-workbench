@@ -18,6 +18,8 @@ else:
     from ocr_client import ServiceError
     import audit
 
+SESSION_TOUCH_SECONDS = 60
+
 
 def hash_password(password):
     salt = secrets.token_bytes(16)
@@ -195,20 +197,24 @@ class Security:
             raise ServiceError('UNAUTHORIZED', '请登录后操作', 401)
         expired = False
         user = None
-        with self.db.transaction():
+        # 只读校验，最近访问时间至少隔 SESSION_TOUCH_SECONDS 才写一次：2026-12-10 百人压测中
+        # 每个请求都开写事务，数据库写入排队是高峰变慢的主因；空闲超时以分钟计，这点误差可忽略。
+        with self.db.lock:
             digest = token_hash(token)
             session = self.db.one('SELECT * FROM sessions WHERE token_hash=?', (digest,))
             if session:
                 user = self.db.one('SELECT * FROM users WHERE id=?', (session['user_id'],))
                 minutes = self.config.session_idle_minutes
                 current = datetime.now().astimezone()
-                expired = (not user or user['disabled'] or
-                           current - datetime.fromisoformat(session['last_seen']) >= timedelta(minutes=minutes) or
+                idle = current - datetime.fromisoformat(session['last_seen'])
+                expired = (not user or user['disabled'] or idle >= timedelta(minutes=minutes) or
                            current - datetime.fromisoformat(session['created_at']) >= timedelta(hours=12))
                 if expired:
-                    self.db.execute('DELETE FROM sessions WHERE token_hash=?', (digest,))
-                else:
-                    self.db.execute('UPDATE sessions SET last_seen=? WHERE token_hash=?', (now(), digest))
+                    with self.db.transaction():
+                        self.db.execute('DELETE FROM sessions WHERE token_hash=?', (digest,))
+                elif idle >= timedelta(seconds=SESSION_TOUCH_SECONDS):
+                    with self.db.transaction():
+                        self.db.execute('UPDATE sessions SET last_seen=? WHERE token_hash=?', (now(), digest))
         if not user or expired:
             raise ServiceError('UNAUTHORIZED', '请重新登录', 401)
         return public_user(user)

@@ -71,11 +71,18 @@
     return error;
   }
 
+  const RETRY_DELAYS = [1000, 2000];
+
   function create(configuration) {
     const config = configuration || {};
     let reauthenticate = config.reauthenticate, loginFlight = null, authGeneration = 0;
     const fetcher = config.fetch || function(url, options) {
       return root.fetch(url, options);
+    };
+    const pause = config.sleep || function(ms) {
+      return new Promise(function(resolve) {
+        setTimeout(resolve, ms);
+      });
     };
 
     async function request(path, options) {
@@ -163,7 +170,26 @@
         }
         return data;
       }
-      return perform(false);
+      // 2026-12-09 百人压测：进场高峰时连接名额满，服务直接回 503 BUSY（请求未处理），隔 1、2 秒各重试一次。
+      // 网络中断只对读取和上传页图重试；上传在名额满时常表现为连接被断开而非 503。
+      // 重试的上传若遇 CONFLICT，说明前一次其实已收下（页已在排队或识别），按成功处理。
+      let networkRetried = false;
+      for(let attempt = 0;;attempt++) {
+        try {
+          return await perform(false);
+        }
+        catch(error) {
+          if(opts.retryConflict && networkRetried && error.code === 'CONFLICT')
+            return {ok: true};
+          const busy = error.status === 503 && error.code === 'BUSY';
+          const network = error.code === 'NETWORK' && (method === 'GET' || method === 'HEAD' || opts.retryNetwork);
+          if(attempt >= RETRY_DELAYS.length || !(busy || network) || opts.retry === false ||
+            opts.signal && opts.signal.aborted)
+            throw error;
+          networkRetried = networkRetried || network;
+          await pause(RETRY_DELAYS[attempt] + Math.random() * 500);
+        }
+      }
     }
 
     function get(path, query, options) {
@@ -231,6 +257,8 @@
       uploadPage: function(documentId, pageNo, image, mime) {
         return send(pagePath(documentId, pageNo) + '/image', 'PUT', image, {
           raw: true,
+          retryNetwork: true,
+          retryConflict: true,
           headers: {
             'Content-Type': mime || image.type || 'image/png'
           }

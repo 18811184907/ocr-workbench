@@ -3,6 +3,11 @@
 limit_req_zone $binary_remote_addr zone=ocr_login:10m rate=10r/m;
 limit_req_zone $binary_remote_addr zone=ocr_api:10m rate=20r/s;
 server_tokens off;
+# 带 ?v= 的资源随版本号换地址，可长期缓存；不带版本号的按 1 小时，与工作台自身一致。
+map $arg_v $ocr_static_cache {
+    ""      "public, max-age=3600";
+    default "public, max-age=31536000, immutable";
+}
 server {
     listen 80;
     server_name ocr.example.internal;
@@ -21,6 +26,18 @@ server {
     add_header X-Frame-Options DENY always;
     add_header Referrer-Policy no-referrer always;
     add_header Strict-Transport-Security "max-age=31536000" always;
+    # 页面资源文件由 nginx 直接读 /opt/ocr-workbench/web 提供，不占工作台的连接名额
+    # （2026-12-10 百人压测：首次打开页面的高峰主要是取资源文件）。index.html 和接口仍交工作台。
+    # location 里写了 add_header 就不再继承上面的安全头，所以这里重写一遍。
+    location ~* ^/(?!api/)[^?]+\.(js|css|woff2|png|svg|ico)$ {
+        root /opt/ocr-workbench/web;
+        access_log off;
+        add_header Cache-Control $ocr_static_cache always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header X-Frame-Options DENY always;
+        add_header Referrer-Policy no-referrer always;
+        add_header Strict-Transport-Security "max-age=31536000" always;
+    }
     location = /api/auth/login {
         limit_req zone=ocr_login burst=5 nodelay;
         proxy_pass http://127.0.0.1:8765;

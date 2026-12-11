@@ -4,11 +4,11 @@ function harness(extra={}){
  const nodes={},events=[],pending=[],docs=[],core=require('../core.js');let concurrent=0,max=0,current;
  const $=id=>nodes[id]||(nodes[id]={hidden:true,classList:{add(){},remove(){}},handlers:{},
   addEventListener(k,f){this.handlers[k]=f;},appendChild(){},click(){}});
- const api={createDocument:async body=>{events.push('create');const doc={id:1,name:body.name,page_count:body.page_count,pages:[]};docs.push(body);return {document:doc};},listCategories:async()=>({items:extra.categories||[]}),uploadPage:async(id,n,blob,mime)=>{concurrent++;max=Math.max(max,concurrent);assert.equal(mime,'image/png');await Promise.resolve();concurrent--;events.push('put'+n);}};
+ const api={createDocument:async body=>{events.push('create');const doc={id:1,name:body.name,page_count:body.page_count,pages:[]};docs.push(body);return {document:doc};},listCategories:async()=>({items:extra.categories||[]}),listModels:async()=>({items:extra.models||[]}),uploadPage:async(id,n,blob,mime)=>{concurrent++;max=Math.max(max,concurrent);assert.equal(mime,'image/png');await Promise.resolve();concurrent--;events.push('put'+n);}};
  const work={flush:async()=>{},open:async()=>{current={id:1};},current:()=>current,refresh:async()=>{},uploadDone:async()=>{},uploadProgress(){}};
  const media={convert:async()=>[{type:'image/png'}],stream:async(file,limits,consume)=>consume(3,async emit=>{for(let i=0;i<3;i++){events.push('render'+i);await emit({type:'image/png'},i);}})};
  const context={window:{addEventListener(){}},document:{createElement:()=>({setAttribute(){},appendChild(){}})},OCRCore:core,OCRUI:{$,toast:s=>pending.push(s),guard:f=>f},OCRMedia:media,Map,Array,Promise,Error};vm.runInNewContext(fs.readFileSync(require.resolve('../upload.js'),'utf8'),context);
- const controller=context.window.OCRUpload.create({api,work,settings:()=>({limits:{max_file_bytes:1000,max_pages:30},capabilities:extra.capabilities||{},classify_enabled:true})});return{controller,events,docs,pending,nodes,api,max:()=>max};
+ const controller=context.window.OCRUpload.create({api,work,user:()=>extra.user,settings:()=>({limits:{max_file_bytes:1000,max_pages:30},capabilities:extra.capabilities||{},classify_enabled:true})});return{controller,events,docs,pending,nodes,api,max:()=>max};
 }
 test('PDF先建材料再逐页渲染，单页上传并发不超过2',async()=>{
  const h=harness();await h.controller.importFiles([{name:'sample.pdf',size:30}]);assert.equal(h.events[0],'create');assert.ok(h.events.includes('render2'));assert.ok(h.max()<=2);assert.equal(h.docs[0].page_count,3);assert.equal(h.docs[0].category,'PDF 文档');
@@ -37,7 +37,7 @@ test('复杂版面复选框跟随类别默认值，只有经办人改过才随�
  assert.equal(h.nodes['upload-layout-row'].hidden,false);
  const pick=async name=>{h.nodes['upload-category'].value=name;h.nodes['upload-category'].handlers.change({target:{value:name}});};
  await pick('报表');assert.equal(h.nodes['upload-layout'].checked,true);
- assert.equal(h.nodes['upload-layout-hint'].textContent,'该类别默认开启');
+ assert.equal(h.nodes['upload-layout-hint'].textContent,'该类别默认开启');assert.equal(h.nodes['upload-layout-row'].title,'先做版面分析再识别；该类别默认开启');
  await pick('证件');assert.equal(h.nodes['upload-layout'].checked,false);
  await h.controller.importFiles([{name:'跟随.png',size:3}]);
  assert.equal(Object.hasOwn(h.docs[0],'layout'),false);
@@ -53,4 +53,20 @@ test('首页按启用类别展示图标与名称，无类别时隐藏',async()=>
  const h=harness({categories:[{name:'银行流水',code:'bank_statement'},{name:'自定义'}]});await h.controller.refreshCategories();
  assert.equal(h.nodes['home-categories-section'].hidden,false);
  const none=harness();await none.controller.refreshCategories();assert.equal(none.nodes['home-categories-section'].hidden,true);
+});
+test('只有管理员的模型标签变成下拉框，选了才随材料发送，勾复杂版面时不发',async()=>{
+ const models=[{id:0,name:'默认模型',model:'vl',protocol:'openai',builtin:true},{id:3,name:'乙',model:'b',protocol:'openai'},{id:4,name:'版面',model:'x',protocol:'paddlex_layout'}];
+ const op=harness({user:{id:1,role:'operator'},models,categories:[{name:'合同'}]});op.nodes.home={hidden:false};
+ await op.controller.refreshCategories();assert.equal(op.nodes['upload-model'].hidden,true);assert.equal(op.nodes['upload-model-label'].hidden,false);
+ await op.controller.importFiles([{name:'经办.png',size:3}]);assert.equal(Object.hasOwn(op.docs[0],'model_id'),false);
+ const h=harness({user:{id:2,role:'admin'},models,categories:[{name:'合同'}],capabilities:{layout:true}});h.nodes.home={hidden:false};
+ const options=[],labels=[];h.nodes['upload-model'].appendChild=o=>{options.push(o.value);labels.push(o.textContent);};
+ await h.controller.refreshCategories();
+ assert.equal(h.nodes['upload-model'].hidden,false);assert.equal(h.nodes['upload-model-label'].hidden,true);assert.deepEqual(options,['','0','3']);assert.deepEqual(labels,['跟随类别','vl（内置）','乙']);
+ await h.controller.importFiles([{name:'默认.png',size:3}]);assert.equal(Object.hasOwn(h.docs[0],'model_id'),false);
+ h.nodes['upload-model'].value='3';h.nodes['upload-model'].handlers.change();
+ await h.controller.importFiles([{name:'指定.png',size:3}]);assert.equal(h.docs[1].model_id,3);
+ h.nodes['upload-layout'].checked=true;h.nodes['upload-layout'].handlers.change();
+ assert.equal(h.nodes['upload-model'].disabled,true);
+ await h.controller.importFiles([{name:'版面.png',size:3}]);assert.equal(h.docs[2].layout,true);assert.equal(Object.hasOwn(h.docs[2],'model_id'),false);
 });

@@ -169,17 +169,6 @@ a:focus-visible {
     radial-gradient(ellipse at 89% 50%,#e7e1ff 0,transparent 40%),linear-gradient(180deg,#eff3ff,#f8f9fe);
 }
 
-.hero-label {
-  display: inline-block;
-  font-size: 10px;
-  background: #ffffffbb;
-  border: 1px solid #e2e6fa;
-  border-radius: 20px;
-  padding: 7px 14px;
-  color: #737bb8;
-  letter-spacing: .5px;
-}
-
 .hero h1 {
   font-size: 40px;
   line-height: 1.45;
@@ -253,24 +242,6 @@ a:focus-visible {
   padding-top: 15px;
   font-size: 10px;
   color: #9ca4bd;
-}
-
-.model-chip {
-  background: #f2f4ff;
-  border: 1px solid #e2e5fc;
-  border-radius: 5px;
-  padding: 6px 9px;
-  color: #5a6398;
-}
-
-.model-chip i {
-  font-size: 8px;
-  font-style: normal;
-  background: #dedfff;
-  color: #6a65bf;
-  border-radius: 3px;
-  margin-left: 7px;
-  padding: 2px 4px;
 }
 
 .upload-trigger {
@@ -412,51 +383,184 @@ footer button {
   color: #828cc8;
 }
 
-/* 上传时选择材料类别：放在上传卡片外，避免点下拉框触发选文件。 */
-.upload-category {
+/* 上传选项：类别、复杂版面、模型做成一行胶囊，放在上传卡片外，点下拉框不触发选文件。 */
+.upload-options {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
   justify-content: center;
+  align-items: center;
   gap: 10px;
-  margin: 12px auto 0;
-  font-size: 13px;
-  color: #575c73;
+  margin: 16px auto 0;
 }
 
-.upload-category select {
-  height: 34px;
-  min-width: 180px;
-  padding: 0 10px;
-  border: 1px solid #e8eaf2;
-  border-radius: 8px;
-  background: #fff;
-  color: #242943;
-  font: inherit;
-}
-
-.upload-category small {
-  color: #9ba4ba;
-  font-size: 12px;
-}
-
-/* 契约修订 23：复杂版面开关，位于类别下拉下方。 */
-.upload-layout {
-  display: flex;
+.option-pill {
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
   gap: 8px;
-  margin: 10px auto 0;
-  font-size: 13px;
-  color: #575c73;
+  height: 38px;
+  padding: 0 8px 0 16px;
+  border: 1px solid #e4e7f2;
+  border-radius: 19px;
+  background: #fff;
+  box-shadow: 0 2px 8px rgba(60, 70, 140, .04);
+  box-sizing: border-box;
+  font-size: 14px;
+  line-height: 1;
+  color: #9298b0;
+  letter-spacing: .5px;
+  cursor: pointer;
 }
 
-.upload-layout[hidden] {
+.option-pill[hidden],
+.note-pill[hidden] {
   display: none;
 }
 
-.upload-layout small {
-  color: #9ba4ba;
+.option-pill select,
+.option-pill b {
+  height: 34px;
+  padding: 0 6px 0 0;
+  border: 0;
+  background: transparent;
+  color: #2b3050;
+  font: inherit;
+  font-weight: 500;
+  letter-spacing: .2px;
+  outline: none;
+  cursor: pointer;
+}
+
+.option-pill b {
+  display: inline-flex;
+  align-items: center;
+  max-width: 200px;
+  padding-right: 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: default;
+}
+
+.option-pill b[hidden],
+.option-pill select[hidden] {
+  display: none;
+}
+
+.option-pill select:focus-visible {
+  border-radius: 6px;
+  box-shadow: 0 0 0 2px #c9cdfa;
+}
+
+#upload-model {
+  max-width: 170px;
+}
+
+#upload-model:disabled {
+  cursor: not-allowed;
+  opacity: .5;
+}
+
+/* 复杂版面开关：说明文字放进悬停提示，界面只留开关和名称。 */
+.option-switch {
+  padding: 0 16px 0 10px;
+  color: #2b3050;
+  font-weight: 500;
+  letter-spacing: .2px;
+}
+
+.option-switch small {
+  display: none;
+}
+
+.option-switch input {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 18px;
+  margin: 0 2px 0 0;
+  border-radius: 9px;
+  background: #d9dcea;
+  cursor: pointer;
+  transition: background .2s;
+}
+
+.option-switch input::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .2);
+  transition: left .2s;
+}
+
+.option-switch input:checked {
+  background: #5b63e6;
+}
+
+.option-switch input:checked::after {
+  left: 14px;
+}
+
+.option-switch input:focus-visible {
+  box-shadow: 0 0 0 2px #c9cdfa;
+}
+
+/* 补充说明：同样圆角的整条输入框，计数放框内右侧；仅选「智能识别」时出现。 */
+.note-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(600px, 100%);
+  height: 42px;
+  margin: 12px auto 0;
+  padding: 0 18px;
+  border: 1px solid #e4e7f2;
+  border-radius: 21px;
+  background: #fff;
+  box-sizing: border-box;
+}
+
+.note-pill:focus-within {
+  border-color: #c9cdfa;
+}
+
+.note-pill>span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+.note-pill input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: #2b3050;
+  font: inherit;
+  font-size: 14px;
+}
+
+.note-pill input::placeholder {
+  color: #aab0c4;
+  opacity: 1;
+}
+
+.note-pill small {
+  flex: none;
+  color: #b3b9cb;
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .sidebar-foot {

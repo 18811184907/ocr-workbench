@@ -14,8 +14,8 @@
       '图片编码失败')), type, q));
   }
 
-  async function encode(c, limit, png) {
-    let q = .92;
+  async function encode(c, limit, png, quality) {
+    let q = quality || .92;
     let b = await toBlob(c, png ? 'image/png' : 'image/jpeg', q);
     for(let i = 0;b.size > limit && i < 16;i++) {
       if(q > .5) {
@@ -134,7 +134,9 @@
       ctx.translate(c.width / 2, c.height / 2);
       ctx.rotate(degrees * Math.PI / 180);
       ctx.drawImage(im, -im.width / 2, -im.height / 2);
-      return await encode(c, limit, false);
+      // 旋转是对已存原件再编码一次：PNG 保持 PNG（无损，超限时 encode 会转 JPEG），
+      // JPEG 用 0.95 起压，尽量少损失扫描件细节（原为一律 JPEG 0.92）。
+      return await encode(c, limit, blob.type === 'image/png', .95);
     }
     finally {
       if(im.close)

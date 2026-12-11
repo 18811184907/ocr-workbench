@@ -129,6 +129,31 @@ class StrategyHTTPTest(unittest.TestCase):
             self.assertEqual((page['status'], page['error_code']), ('failed', 'MODEL_UNAVAILABLE'))
             self.assertEqual(len(calls_b), 1)
 
+    def test_admin_can_pin_model_operators_follow_category(self):
+        # 2026-12-10：只有管理员上传时可指定识别模型，指定后用该模型自带提示词，改类别也不变；经办人按类别。
+        with upstream(message=reply('甲模型')) as (url_a, calls_a), upstream(message=reply('乙模型')) as (url_b, calls_b):
+            a = self.adm('POST', '/api/admin/models', dict(name='甲', protocol='openai', base_url=url_a, model='a'))['model']
+            b = self.adm('POST', '/api/admin/models', dict(name='乙', protocol='openai', base_url=url_b, model='b',
+                                                           prompt='乙自带'))['model']
+            self.adm('POST', '/api/admin/categories', dict(name='银行流水', model_id=a['id'], prompt='甲提示'))
+            self.adm('POST', '/api/admin/categories', dict(name='合同协议', model_id=a['id']))
+            self.server.application.config.base.mock = False
+            body = dict(name='op.png', category='银行流水', page_count=1, model_id=b['id'])
+            status, value, _ = self.call('POST', '/api/documents', body)
+            self.assertEqual((status, value['error']['code']), (403, 'FORBIDDEN'))
+            self.assertEqual(self.adm('POST', '/api/documents', dict(body, model_id=9999), 400)['error']['code'],
+                             'BAD_REQUEST')
+            self.cookie = self.admin_cookie
+            doc = self.adm('POST', '/api/documents', dict(body, name='admin.png'))['document']
+            doc = self.get_document(doc)
+            self.adm('PUT', '/api/documents/{}'.format(doc['id']), dict(version=doc['version'], category='合同协议'))
+            strategy = json.loads(self.server.db.one('SELECT strategy FROM documents WHERE id=?', (doc['id'],))['strategy'])
+            self.assertEqual((strategy['category'], strategy['model_id'], strategy['prompt']), ('合同协议', b['id'], ''))
+            self.upload(doc)
+            self.assertEqual(self.settle(doc)['pages'][0]['text'], '乙模型')
+            self.assertEqual((len(calls_a), len(calls_b)), (0, 1))
+            self.assertIn('乙自带', json.dumps(calls_b[0][2]['messages'], ensure_ascii=False))
+
     def test_admin_listing_and_v1_category_code(self):
         self.adm('POST', '/api/admin/categories', dict(name='合同协议', code='contract', layout_mode=True))
         items = self.adm('GET', '/api/admin/categories')['items']

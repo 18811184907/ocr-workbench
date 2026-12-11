@@ -29,9 +29,22 @@ def load_strategy(doc):
     return value if isinstance(value, dict) else None
 
 
+def apply_override(db, doc_id, strategy):
+    """管理员指定了识别模型时，策略改用该模型及其自带提示词（类别提示词是按类别模型调的，换模型不适用）。
+    指定的模型已删除则回到类别配置。"""
+    row = db.one('SELECT model_override FROM documents WHERE id=?', (doc_id,))
+    model_id = row and row['model_override']
+    if strategy is None or model_id is None:
+        return strategy
+    profile = db.one('SELECT protocol FROM model_profiles WHERE id=?', (model_id,)) if model_id else {'protocol': None}
+    if not profile or profile['protocol'] == 'paddlex_layout':
+        return strategy
+    return dict(strategy, model_id=model_id, prompt='', model_source='admin')
+
+
 def save_strategy(db, settings, doc_id, category, layout=None):
     from .categories import Categories
-    strategy = Categories(settings).strategy(category, layout)
+    strategy = apply_override(db, doc_id, Categories(settings).strategy(category, layout))
     db.execute('UPDATE documents SET strategy=? WHERE id=?',
                (json.dumps(strategy, ensure_ascii=False) if strategy else None, doc_id))
     return strategy
@@ -232,6 +245,17 @@ class Documents:
         layout = data.get('layout')
         if layout is not None and type(layout) is not bool:
             fail()
+        # 只有管理员可指定识别模型（0 为内置模型）；经办人、对外接口一律按类别。
+        model_override = data.get('model_id')
+        if model_override is not None:
+            if user.get('role') != 'admin' or user.get('kind', 'person') != 'person':
+                fail('FORBIDDEN', '只有管理员可以指定识别模型', 403)
+            if type(model_override) is not int or model_override < 0:
+                fail()
+            if model_override:
+                row = self.db.one('SELECT protocol FROM model_profiles WHERE id=?', (model_override,))
+                if not row or row['protocol'] == 'paddlex_layout':
+                    fail('BAD_REQUEST', '所选识别模型不存在')
         category_status = 'routed'
         if category == '智能识别':
             if config.classify_enabled and self.db.one('SELECT id FROM categories WHERE enabled=1 LIMIT 1'):
@@ -249,12 +273,13 @@ class Documents:
             if usage['n'] >= config.max_documents_per_batch or usage['pages'] + count > config.max_pages_per_batch:
                 fail('QUOTA_EXCEEDED', '今日新建材料份数或页数超过限制，请明日重试或联系管理员', 413)
         cursor = self.db.execute('INSERT INTO documents(batch_id,user_id,name,category,page_count,created_at,updated_at,'
-                                 'category_status,category_source,user_note,api_client_id,external_id,split_status,layout_mode,layout_source) '
-                                 'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                                 'category_status,category_source,user_note,api_client_id,external_id,split_status,layout_mode,layout_source,'
+                                 'model_override) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                                  (batch['id'], user['id'], name, category, count, stamp, stamp, category_status,
                                   'user' if category_status == 'routed' else None, note.strip() or None, api_client_id, external_id,
                                   'uploading' if server_split else None,
-                                  None if layout is None else int(layout), None if layout is None else 'user'))
+                                  None if layout is None else int(layout), None if layout is None else 'user',
+                                  model_override))
         document_id = cursor.lastrowid
         if category_status == 'routed':
             save_strategy(self.db, self.worker.config, document_id, category, layout)

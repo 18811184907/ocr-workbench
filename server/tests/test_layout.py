@@ -540,7 +540,7 @@ class LayoutMigrationTest(unittest.TestCase):
             for _ in range(2):
                 db = database(self, folder)
                 try:
-                    self.assertEqual(db.one('SELECT version FROM schema_version')['version'], 11)
+                    self.assertEqual(db.one('SELECT version FROM schema_version')['version'], 12)
                     self.assertEqual(db.one('SELECT name FROM model_profiles WHERE id=7')['name'], '旧模型')
                     db.execute("UPDATE model_profiles SET protocol='paddlex_layout' WHERE id=7")
                     db.execute("UPDATE model_profiles SET protocol='openai' WHERE id=7")

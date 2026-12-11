@@ -10,7 +10,7 @@ from . import audit
 from .api_v1 import Jobs
 from .admin_api import AdminAPI, pagination
 from .db import Database, now
-from .documents import ABNORMAL_STATES, KIND_SQL, RECOGNITION_SQL, Documents, fail, load_strategy
+from .documents import ABNORMAL_STATES, KIND_SQL, RECOGNITION_SQL, Documents, apply_override, fail, load_strategy
 from .ocr_client import ServiceError
 
 
@@ -465,7 +465,7 @@ class Application:
 
     def _switch_layout(self, doc, layout):
         """契约修订 25：重新识别时改用（或停用）版面分析，改写本材料固定的识别策略；模型与提示词保持不变。"""
-        fresh = Categories(self.config).strategy(doc['category'], layout)
+        fresh = apply_override(self.db, doc['id'], Categories(self.config).strategy(doc['category'], layout))
         if fresh is None:
             fail('LAYOUT_UNAVAILABLE', '未配置版面分析服务，请管理员在「模型配置」中选择版面分析服务', 409)
         strategy = load_strategy(doc) or fresh

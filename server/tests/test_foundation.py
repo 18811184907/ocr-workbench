@@ -68,6 +68,18 @@ class FoundationTest(unittest.TestCase):
         self.assertTrue(logged['must_change_password'])
         self.assertEqual(self.security.authenticate(token)['id'], user['id'])
 
+    def test_session_last_seen_written_at_most_once_a_minute(self):
+        self.security.create_user('touch', 'Touch', 'operator', 'Example123', False)
+        token, _ = self.security.login('touch', 'Example123')
+        recent = (datetime.now().astimezone() - timedelta(seconds=30)).isoformat()
+        self.db.execute('UPDATE sessions SET last_seen=?', (recent,))
+        self.security.authenticate(token)
+        self.assertEqual(self.db.one('SELECT last_seen FROM sessions')['last_seen'], recent)
+        stale = (datetime.now().astimezone() - timedelta(seconds=90)).isoformat()
+        self.db.execute('UPDATE sessions SET last_seen=?', (stale,))
+        self.security.authenticate(token)
+        self.assertGreater(self.db.one('SELECT last_seen FROM sessions')['last_seen'], recent)
+
     def test_sessions_expiry_change_logout_and_admin(self):
         from server.ocr_client import ServiceError
         user, _ = self.security.create_user('admin', 'Admin', 'admin', 'Example123', False)

@@ -20,7 +20,7 @@ class Fix2WorkerTests(unittest.TestCase):
     def test_terminal_database_lock_caps_wait_at_ten_seconds_without_reprocessing(self):
         worker = QueueWorker(MagicMock(), None, SimpleNamespace(max_concurrency=1, max_region_concurrency=1))
         worker.lock_failures[1] = 5
-        worker.process = MagicMock()
+        worker._process = MagicMock()  # 工作循环拿到名额后直接调 _process
         attempts = []
         def persist(page_id):
             attempts.append(page_id)
@@ -33,7 +33,7 @@ class Fix2WorkerTests(unittest.TestCase):
             worker.run()
         self.assertEqual([call.args[0] for call in wait.call_args_list], [10] * 6)
         self.assertEqual(len(attempts), 7)
-        worker.process.assert_not_called()
+        worker._process.assert_not_called()
 
     def test_locked_page_backs_off_then_fails_with_private_audit(self):
         temp = tempfile.TemporaryDirectory()
@@ -54,7 +54,7 @@ class Fix2WorkerTests(unittest.TestCase):
             def wait(delay):
                 delays.append(delay)
                 return False
-            worker.process = broken
+            worker._process = broken
             worker.enqueue(1)
             thread = threading.Thread(target=worker.run)
             with patch.object(worker.stopping, 'wait', side_effect=wait):
