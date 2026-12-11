@@ -30,7 +30,7 @@ class Migration8Test(unittest.TestCase):
             for _ in range(2):
                 db = database(self, folder)
                 try:
-                    self.assertEqual(db.one('SELECT version FROM schema_version')['version'], 11)
+                    self.assertEqual(db.one('SELECT version FROM schema_version')['version'], 12)
                     self.assertEqual(db.query('SELECT * FROM favorites'), [])
                     self.assertEqual(db.one('SELECT value FROM settings')['value'], 'preserved')
                 finally:
@@ -39,7 +39,7 @@ class Migration8Test(unittest.TestCase):
     def test_future_version_rejected(self):
         with tempfile.TemporaryDirectory() as folder:
             db = database(self, folder)
-            db.execute('UPDATE schema_version SET version=12')
+            db.execute('UPDATE schema_version SET version=13')
             db.close()
             with self.assertRaises(ValueError):
                 database(self, folder)
@@ -64,7 +64,7 @@ class Migration8Test(unittest.TestCase):
                 self.assertEqual(db.one('SELECT version FROM schema_version')['version'], 1)
                 db.execute('DROP VIEW favorites')
                 db.migrate()
-                self.assertEqual(db.one('SELECT version FROM schema_version')['version'], 11)
+                self.assertEqual(db.one('SELECT version FROM schema_version')['version'], 12)
             finally:
                 db.close()
 

@@ -4,9 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
     <title>勘文·OCR</title>
-    <link rel="stylesheet" href="style.css?v=20261203d">
-    <link rel="stylesheet" href="workspace.css?v=20261208a">
-    <link rel="stylesheet" href="responsive.css?v=20261208a">
+    <link rel="stylesheet" href="style.css?v=20261210c">
+    <link rel="stylesheet" href="workspace.css?v=20261210c">
+    <link rel="stylesheet" href="responsive.css?v=20261210d">
     <link rel="stylesheet" href="management.css?v=20261206a">
   </head>
   <body>
@@ -28,7 +28,6 @@
     </header>
     <main id="home" class="view home-view">
       <section class="hero">
-        <div class="hero-label" id="home-model-label">未配置模型</div>
         <h1>
           让文档里的文字
           <br>
@@ -41,23 +40,30 @@
           <p>PDF / PNG / JPG / WebP</p>
           <div class="upload-bottom">
             <span id="upload-limits"></span>
-            <span class="model-chip" id="upload-model-label">未配置模型</span>
           </div>
           <button id="upload-home" class="upload-trigger" aria-label="上传材料"></button>
         </div>
-        <label class="upload-category" id="upload-category-row" hidden>
-          <span>材料类别</span>
-          <select id="upload-category" data-testid="upload-category"></select>
-          <small>按类别选择识别模型</small>
-        </label>
-        <label id="upload-layout-row" class="upload-layout" hidden>
-          <input id="upload-layout" type="checkbox" data-testid="upload-layout">
-          <span>复杂版面：先做版面分析再识别</span>
-          <small id="upload-layout-hint"></small>
-        </label>
-        <label id="upload-note-row" class="upload-category" hidden>
+        <!-- 上传选项做成一行胶囊，放在上传卡片外，点下拉框不触发选文件。 -->
+        <div class="upload-options">
+          <label class="option-pill" id="upload-category-row" hidden>
+            <span>类别</span>
+            <select id="upload-category" data-testid="upload-category"></select>
+          </label>
+          <label id="upload-layout-row" class="option-pill option-switch" title="先做版面分析再识别" hidden>
+            <input id="upload-layout" type="checkbox" data-testid="upload-layout">
+            <span>复杂版面</span>
+            <small id="upload-layout-hint"></small>
+          </label>
+          <label class="option-pill" id="upload-model-row">
+            <span>模型</span>
+            <b id="upload-model-label">未配置模型</b>
+            <select id="upload-model" data-testid="upload-model" aria-label="识别模型" hidden></select>
+          </label>
+        </div>
+        <label id="upload-note-row" class="note-pill" hidden>
           <span>补充说明（选填）</span>
-          <input id="upload-note" type="text" maxlength="200" aria-describedby="upload-note-count">
+          <input id="upload-note" type="text" maxlength="200" placeholder="补充说明（选填）：帮助智能分类判断，例如“这是一份借款合同”"
+            aria-describedby="upload-note-count">
           <small id="upload-note-count">0 / 200</small>
         </label>
         <div class="home-hint" id="retention-hint"></div>
@@ -358,7 +364,7 @@
     <script src="management-admin.js?v=20261204e"></script>
     <script src="management.js?v=20261206a"></script>
     <script src="workspace.js?v=20261208a"></script>
-    <script src="upload.js?v=20261204a"></script>
-    <script src="app.js?v=20261204a"></script>
+    <script src="upload.js?v=20261210c"></script>
+    <script src="app.js?v=20261210b"></script>
   </body>
 </html>

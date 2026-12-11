@@ -27,6 +27,18 @@ assert.match(html,/<input id="page-input"[^>]*aria-label="跳转页码"/,'页码
 assert.match(html,/<span id="page-label"[^>]*aria-live="polite"/,'保留可读的当前页码');
 for(const name of ['workspace.js','workspace.css','responsive.css'])
   assert.ok(html.includes(name+'?v=2026'),'作业台缓存版本 '+name);
+// 带 ?v= 的资源长期缓存（immutable）：文件相对上次提交有改动时版本号必须变，否则用户浏览器会一直用旧文件。
+// 不在 git 仓库里（如解压的安装包）时跳过。
+let headHtml=null;
+try{headHtml=cp.execFileSync('git',['show','HEAD:web/index.html'],{cwd:root,encoding:'utf8',stdio:['ignore','pipe','ignore']});}catch(error){}
+if(headHtml!==null){
+  const versions=h=>Object.fromEntries([...h.matchAll(/(?:src|href)="([^"?]+)\?v=([^"]+)"/g)].map(m=>[m[1],m[2]]));
+  const before=versions(headHtml),after=versions(html);
+  const changed=cp.execFileSync('git',['diff','--name-only','HEAD','--','.'],{cwd:root,encoding:'utf8'}).split(/\r?\n/);
+  for(const [file,version] of Object.entries(after))
+    if(before[file]===version&&changed.includes('web/'+file))
+      assert.fail(file+' 已修改但 index.html 中 ?v= 未更新（长期缓存会让用户一直用旧文件）');
+}
 const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);assert.equal(ids.length,new Set(ids).size,'HTML id 不得重复');
 const declared=new Set(ids);for(const file of files){const source=fs.readFileSync(path.join(root,file),'utf8');for(const m of source.matchAll(/\.id\s*=\s*['"]([^'"]+)['"]/g))declared.add(m[1]);for(const m of source.matchAll(/\bfield\(\s*[^,]+,\s*['"]([^'"]+)['"]/g))declared.add(m[1]);}
 for(const file of files){const s=fs.readFileSync(path.join(root,file),'utf8');for(const m of s.matchAll(/(?:\$\(|getElementById\()\s*['"]([^'"]+)['"]/g))assert.ok(declared.has(m[1]),file+' 引用了不存在的 id '+m[1]);assert.ok(!/\.innerHTML\s*=/.test(s),file+' 不允许 innerHTML');}

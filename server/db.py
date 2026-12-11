@@ -233,7 +233,7 @@ MYSQL_CATEGORIES = """CREATE TABLE IF NOT EXISTS categories(id INTEGER PRIMARY K
 MYSQL_SCHEMA = [sql + ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci'
                 for sql in MYSQL_SCHEMA]
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 CLASSIFY_COLUMNS = (('category_source', 'VARCHAR(16)'), ('category_status', 'VARCHAR(16)'),
                     ('classify_result', 'TEXT'), ('classify_ms', 'INTEGER'), ('user_note', 'TEXT'))
 
@@ -273,7 +273,7 @@ class Database:
                     self.execute(statement)
                 self.execute('INSERT INTO schema_version VALUES(3)')
                 version = 3
-            elif version not in (3, 4, 5, 6, 7, 8, 9, 10, 11):
+            elif version not in (3, 4, 5, 6, 7, 8, 9, 10, 11, 12):
                 raise ValueError('Unsupported MySQL schema version')
             if version < 4:
                 # MySQL DDL commits implicitly: tolerate a restart after ADD COLUMN.
@@ -295,6 +295,8 @@ class Database:
                 self._migrate_layout()
             if version < 11:
                 self._migrate_strategy()
+            if version < 12:
+                self._migrate_model_override()
             return
         with self.transaction():
             self.conn.execute('CREATE TABLE IF NOT EXISTS schema_version(version INTEGER NOT NULL)')
@@ -340,11 +342,19 @@ class Database:
                 self._migrate_layout()
             if version < 11:
                 self._migrate_strategy()
+            if version < 12:
+                self._migrate_model_override()
 
     def _columns(self, table):
         if self.backend == 'mysql':
             return {row['Field'] for row in self.query('SHOW COLUMNS FROM ' + table)}
         return {row['name'] for row in self.query('PRAGMA table_info(' + table + ')')}
+
+    def _migrate_model_override(self):
+        """2026-12-10：管理员上传时指定的识别模型，优先于类别配置（经办人仍按类别）。"""
+        if 'model_override' not in self._columns('documents'):
+            self.execute('ALTER TABLE documents ADD COLUMN model_override INTEGER NULL')
+        self.execute('UPDATE schema_version SET version=12')
 
     def _migrate_strategy(self):
         """契约修订 24：类别编码、类别级版面分析服务、材料提交时固定的识别策略。"""

@@ -107,7 +107,7 @@ async function modelsFlow(b, p, temp) {
   await p.route('home');
   const me = await b.request('/auth/me');
   // 修订9规定模拟模式标识为“模拟模式”，不能把它伪装成真实模型。
-  await wait(async () => (await b.text('#home-model-label')) === me.settings.model_label, 'home uses auth model label');
+  await wait(async () => (await b.text('#upload-model-label')) === me.settings.model_label, 'home uses auth model label');
   assert.equal(me.settings.model_label, '模拟模式');
 }
 

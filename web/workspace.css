@@ -916,7 +916,6 @@ dialog form {
 .classify-options textarea { flex: 0 0 100%; min-height: 68px; resize: vertical; }
 .classify-batch { margin-top: 8px; }
 .classify-option:disabled, .classify-action:disabled { opacity: .6; cursor: default; }
-#upload-note { flex: 1 1 160px; min-width: 0; max-width: 360px; padding: 8px; border-radius: 8px; border: 1px solid #dde0ed; font: inherit; }
 @media (max-width: 760px) {
   #classification-card { max-height: none; margin: 8px; }
   .category-title { flex-wrap: wrap; gap: 4px; }

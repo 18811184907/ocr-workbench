@@ -54,13 +54,70 @@
       const chosen = ui.$('upload-category').value;
       const item = categories.find(c => c.name === chosen);
       ui.$('upload-layout').checked = !!(item && item.layout_mode);
-      ui.$('upload-layout-hint').textContent = chosen === '智能识别' ? '默认按分类结果对应类别的设置' :
-        item && item.layout_mode ? '该类别默认开启' : '';
+      layoutHint(chosen === '智能识别' ? '默认按分类结果对应类别的设置' :
+        item && item.layout_mode ? '该类别默认开启' : '');
+      updateModel();
+    }
+    // 开关旁不放说明文字，说明放进悬停提示。
+    function layoutHint(text) {
+      ui.$('upload-layout-hint').textContent = text;
+      ui.$('upload-layout-row').title = '先做版面分析再识别' + (text ? '；' + text : '');
     }
     ui.$('upload-layout').addEventListener('change', () => {
       layoutTouched = true;
-      ui.$('upload-layout-hint').textContent = '本次手动设定';
+      layoutHint('本次手动设定');
+      updateModel();
     });
+
+    // 2026-12-10：管理员上传时可指定识别模型。上传框右下角的模型标签对管理员换成下拉框，默认按类别；
+    // 勾选复杂版面时走版面分析服务，下拉框禁用且不发模型。经办人仍只看到标签。
+    async function refreshModels() {
+      const user = options.user && options.user();
+      const select = ui.$('upload-model');
+      let items = [];
+      if(user && user.role === 'admin') {
+        try {
+          items = ((await api.listModels()).items || []).filter(m => m.protocol !== 'paddlex_layout');
+        }
+        catch(error) {
+          items = [];
+        }
+      }
+      const keep = select.value;
+      select.textContent = '';
+      if(items.length) {
+        const auto = document.createElement('option');
+        auto.value = '';
+        auto.textContent = '跟随类别';
+        select.appendChild(auto);
+        for(const item of items) {
+          const option = document.createElement('option');
+          option.value = String(item.id);
+          // 内置模型名字固定叫「默认模型」，看不出是哪个，改显示实际模型名。
+          option.textContent = item.builtin ? (item.model || '未配置') + '（内置）' : item.name;
+          option.title = item.model;
+          select.appendChild(option);
+        }
+      }
+      select.value = items.some(m => String(m.id) === keep) ? keep : '';
+      select.hidden = !items.length;
+      ui.$('upload-model-label').hidden = !!items.length;
+      updateModel();
+    }
+
+    function updateModel() {
+      const select = ui.$('upload-model');
+      const layout = !ui.$('upload-layout-row').hidden && ui.$('upload-layout').checked;
+      select.disabled = layout;
+      select.title = layout ? '复杂版面走版面分析服务，不用此处的模型' : select.value ?
+        '本次指定，改类别也不变；提示词用模型自带的' : '仅管理员可选；经办人按类别选择模型';
+    }
+    ui.$('upload-model').addEventListener('change', updateModel);
+
+    function modelChoice() {
+      const select = ui.$('upload-model');
+      return !ui.$('home').hidden && !select.hidden && !select.disabled && select.value ? Number(select.value) : null;
+    }
 
     function layoutChoice() {
       return layoutTouched && !ui.$('home').hidden && !ui.$('upload-layout-row').hidden ?
@@ -141,6 +198,7 @@
         select.value = selection || '';
       }
       renderShowcase(items);
+      await refreshModels();
       ui.$('upload-category-row').hidden = !items.length;
       ui.$('upload-category-work').hidden = !items.length;
       updateNote();
@@ -256,7 +314,7 @@
         await loadingCategories;
         const chosen = ui.$('upload-category').value;
         const note = chosen === '智能识别' && !ui.$('home').hidden ? (ui.$('upload-note').value || '').trim() : '';
-        const layout = layoutChoice();
+        const layout = layoutChoice(), model = modelChoice();
         await work.flush();
         for(const file of selected) {
           try {
@@ -273,6 +331,7 @@
                 page_count: total
               };
               if(layout !== null) body.layout = layout;
+              if(model !== null) body.model_id = model;
               if(chosen === '智能识别') {
                 body.file_category = fileCategory;
                 if(note) body.note = note;
@@ -291,6 +350,7 @@
                 server_split: true
               };
               if(layout !== null) body.layout = layout;
+              if(model !== null) body.model_id = model;
               if(chosen === '智能识别') {
                 body.file_category = 'PDF 文档';
                 if(note) body.note = note;
@@ -428,6 +488,9 @@
         selection = null;
         ui.$('upload-note').value = '';
         layoutTouched = false;
+        ui.$('upload-model').textContent = '';
+        ui.$('upload-model').hidden = true;
+        ui.$('upload-model-label').hidden = false;
       }
     };
   }
