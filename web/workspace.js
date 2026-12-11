@@ -4,6 +4,7 @@
   function create(options) {
     const api = options.api, core = OCRCore, ui = OCRUI, $ = ui.$, el = ui.el, button = ui
       .button;
+    const ZOOM_STEPS = [.6, .7, .8, .9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
     let current = null, pageIndex = 0, mode = 'parsed', zoom = 1, list = [], total = 0,
       listPage = 1, favorites = false, query = '', filter = {
         order: 'desc'
@@ -139,9 +140,53 @@
       clearTimeout(scrollTimer);
       scrollTimer = setTimeout(observePage, 60);
     };
-    $('original-stage').onwheel = () => {
+    $('original-stage').onwheel = event => {
       navigationTarget = null;
       clearTimeout(navigationTimer);
+      if(event && (event.ctrlKey || event.metaKey) && sourceFrames.length) {
+        event.preventDefault();
+        const area = $('original-stage').getBoundingClientRect();
+        zoomTo(zoom * (event.deltaY < 0 ? 1.1 : 1 / 1.1), event.clientX - area.left, event.clientY - area.top);
+      }
+    };
+    // 按住鼠标拖动原件；移动超过几像素才算拖动，拖完吞掉随后的点击，不误触页面上的按钮和高亮。
+    let dragging = null;
+    $('original-stage').onpointerdown = event => {
+      const stage = $('original-stage');
+      if(event.button !== 0 || !sourceFrames.length || event.target.closest('button,a,input,select,textarea') ||
+        stage.scrollWidth <= stage.clientWidth && stage.scrollHeight <= stage.clientHeight)
+        return;
+      dragging = {x: event.clientX, y: event.clientY, left: stage.scrollLeft, top: stage.scrollTop, moved: false,
+        id: event.pointerId};
+    };
+    $('original-stage').onpointermove = event => {
+      if(!dragging || event.pointerId !== dragging.id)
+        return;
+      const stage = $('original-stage'), dx = event.clientX - dragging.x, dy = event.clientY - dragging.y;
+      if(!dragging.moved && Math.abs(dx) + Math.abs(dy) < 5)
+        return;
+      if(!dragging.moved) {
+        dragging.moved = true;
+        stage.setPointerCapture(event.pointerId);
+        stage.classList.add('is-dragging');
+        navigationTarget = null;
+      }
+      event.preventDefault();
+      stage.scrollLeft = dragging.left - dx;
+      stage.scrollTop = dragging.top - dy;
+    };
+    $('original-stage').onpointerup = $('original-stage').onpointercancel = event => {
+      if(!dragging || event.pointerId !== dragging.id)
+        return;
+      const stage = $('original-stage'), moved = dragging.moved;
+      dragging = null;
+      stage.classList.remove('is-dragging');
+      if(moved) {
+        stage.releasePointerCapture(event.pointerId);
+        const swallow = click => click.stopPropagation();
+        stage.addEventListener('click', swallow, {capture: true, once: true});
+        setTimeout(() => stage.removeEventListener('click', swallow, {capture: true}), 0);
+      }
     };
 
     function clearLocation() {
@@ -578,6 +623,7 @@
         }
         else if(page.image_url) {
           const image = el('img');
+          image.draggable = false;
           frame.sourceImage = image;
           image.alt = current.name + ' 第 ' + page.page_no + ' 页';
           image.loading = 'lazy';
@@ -657,8 +703,8 @@
       $('zoom-label').textContent = Math.round(zoom * 100) + '%';
       sourceFrames.forEach(item => { item.style.width = Math.round(zoom * 100) + '%'; });
       reserveSourceSpace();
-      $('zoom-in').disabled = zoom >= 2;
-      $('zoom-out').disabled = zoom <= .6;
+      $('zoom-in').disabled = zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1];
+      $('zoom-out').disabled = zoom <= ZOOM_STEPS[0];
       if(keepPage !== false)
         scrollSource(pageIndex, 'auto');
     }
@@ -1472,13 +1518,31 @@
       }
       await switchPage(Math.max(0, Math.min(current.pages.length - 1, Math.trunc(number) - 1)));
     });
+    // 原件缩放 60%–400%；按钮按档位走，Ctrl+滚轮连续缩放。缩放时保持视野中心（或鼠标所指处）不跳走。
+    function zoomTo(next, anchorX, anchorY) {
+      const low = ZOOM_STEPS[0], high = ZOOM_STEPS[ZOOM_STEPS.length - 1];
+      next = Math.max(low, Math.min(high, Math.round(next * 100) / 100));
+      if(next === zoom)
+        return;
+      const stage = $('original-stage');
+      if(!stage.scrollHeight) {
+        zoom = next;
+        updateZoom();
+        return;
+      }
+      const x = anchorX === undefined ? stage.clientWidth / 2 : anchorX;
+      const y = anchorY === undefined ? stage.clientHeight / 2 : anchorY;
+      const fx = (stage.scrollLeft + x) / stage.scrollWidth, fy = (stage.scrollTop + y) / stage.scrollHeight;
+      zoom = next;
+      updateZoom(false);
+      stage.scrollLeft = fx * stage.scrollWidth - x;
+      stage.scrollTop = fy * stage.scrollHeight - y;
+    }
     $('zoom-in').onclick = () => {
-      zoom = Math.min(2, Math.round((zoom + .1) * 10) / 10);
-      updateZoom();
+      zoomTo(ZOOM_STEPS.find(step => step > zoom + .001) || zoom);
     };
     $('zoom-out').onclick = () => {
-      zoom = Math.max(.6, Math.round((zoom - .1) * 10) / 10);
-      updateZoom();
+      zoomTo(ZOOM_STEPS.slice().reverse().find(step => step < zoom - .001) || zoom);
     };
     $('zoom-reset').onclick = () => {
       zoom = 1;
@@ -1510,14 +1574,35 @@
     }
     $('font-size').onchange = setFont;
     setFont();
+    // 轮询间隔随进度调整：有进度 2 秒一查，连续没变化逐步放到 10 秒（材料列表 5 秒到 15 秒）；
+    // 页面在后台时不查，切回前台立即查一次。
+    const docPoll = {id: null, delay: 0, next: 0, key: ''}, listPoll = {delay: 0, next: 0, key: ''};
+    document.addEventListener('visibilitychange', () => {
+      if(!document.hidden)
+        docPoll.next = listPoll.next = 0;
+    });
     setInterval(async () => {
-      if(!active || !current || current.sample || pollBusy || !classificationPending(current) &&
-        !splitActive(current) && !current.pages.some(x => ['waiting', 'queued', 'recognizing'].includes(x.status)))
+      if(!active || !current || current.sample || pollBusy || document.hidden)
+        return;
+      if(!classificationPending(current) && !splitActive(current) &&
+        !current.pages.some(x => ['waiting', 'queued', 'recognizing'].includes(x.status))) {
+        docPoll.delay = docPoll.next = 0;
+        return;
+      }
+      if(docPoll.id !== current.id)
+        Object.assign(docPoll, {id: current.id, delay: 0, next: 0, key: ''});
+      if(!docPoll.delay)
+        Object.assign(docPoll, {delay: 2000, next: Date.now() + 2000, key: core.progressKey(current)});
+      if(Date.now() < docPoll.next)
         return;
       const doc = current;
       pollBusy = true;
+      let changed = false;
       try {
         applyRemote(doc, (await api.getDocument(doc.id)).document);
+        const key = core.progressKey(doc);
+        changed = key !== docPoll.key;
+        docPoll.key = key;
         autoSplit(doc);
         if(current === doc) {
           if(mode === 'edit' && document.activeElement === $('text-editor')) {
@@ -1532,13 +1617,25 @@
       }
       finally {
         pollBusy = false;
+        if(docPoll.id === doc.id) {
+          docPoll.delay = core.nextPollDelay(docPoll.delay, changed, 2000, 10000);
+          docPoll.next = Date.now() + docPoll.delay;
+        }
       }
-    }, 2000);
+    }, 1000);
     setInterval(async () => {
-      if(!options.user() || listBusy || !list.some(d => classificationPending(d) || splitActive(d) ||
-        ['waiting', 'running'].includes(d.recognition)))
+      if(!options.user() || listBusy || document.hidden)
+        return;
+      if(!list.some(d => classificationPending(d) || splitActive(d) || ['waiting', 'running'].includes(d.recognition))) {
+        listPoll.delay = listPoll.next = 0;
+        return;
+      }
+      if(!listPoll.delay)
+        Object.assign(listPoll, {delay: 5000, next: Date.now() + 5000, key: list.map(core.progressKey).join('|')});
+      if(Date.now() < listPoll.next)
         return;
       listBusy = true;
+      let changed = false;
       try {
         const limit = listPage;
         listPage = 1;
@@ -1548,14 +1645,19 @@
           await loadList(true);
         }
         if(active) renderClassification();
+        const key = list.map(core.progressKey).join('|');
+        changed = key !== listPoll.key;
+        listPoll.key = key;
       }
       catch(error) {
         ui.toast(error.message);
       }
       finally {
         listBusy = false;
+        listPoll.delay = core.nextPollDelay(listPoll.delay, changed, 5000, 15000);
+        listPoll.next = Date.now() + listPoll.delay;
       }
-    }, 5000);
+    }, 1000);
     // 契约修订 20：服务器拆分 PDF 的进度。
     function splitActive(doc) {
       return ['queued', 'splitting'].includes(doc.split_status);

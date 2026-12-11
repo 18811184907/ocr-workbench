@@ -251,3 +251,17 @@ test('page footer state label hides done pages and keeps status tones',()=>{
  a.deepEqual(c.pageStateLabel({status:'truncated'},true),{text:'分段重识别中',tone:'run'});
  a.deepEqual(c.pageStateLabel({status:'done'},true),{text:'分段重识别中',tone:'run'});
 });
+
+test('轮询间隔：有进度回到起始，没变化逐步放慢到上限',()=>{
+ a.equal(c.nextPollDelay(0,false,2000,10000),2000);
+ a.equal(c.nextPollDelay(2000,false,2000,10000),3000);
+ a.equal(c.nextPollDelay(3000,false,2000,10000),4500);
+ let d=2000;for(let i=0;i<10;i++)d=c.nextPollDelay(d,false,2000,10000);
+ a.equal(d,10000);
+ a.equal(c.nextPollDelay(10000,true,2000,10000),2000);
+ const doc={id:1,version:3,pages:[{status:'queued'},{status:'done'}]};
+ a.equal(c.progressKey(doc),c.progressKey({...doc,pages:[{status:'queued'},{status:'done'}]}));
+ a.notEqual(c.progressKey(doc),c.progressKey({...doc,pages:[{status:'recognizing'},{status:'done'}]}));
+ a.notEqual(c.progressKey({id:1,pages_done:1}),c.progressKey({id:1,pages_done:2}));
+ a.equal(c.progressKey(null),'');
+});

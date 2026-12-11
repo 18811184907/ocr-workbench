@@ -87,3 +87,16 @@ class TidyTests(unittest.TestCase):
                 # Fence language labels are part of the allowed wrapper markers.
                 self.assertEqual(result, content(source).replace(content(removed), '', 1)
                                  if removed else content(source))
+
+
+class CodeMarkTest(unittest.TestCase):
+    def test_qr_glyph_runs_become_one_mark(self):
+        self.assertEqual(tidy('登记机关\n\n' + '☐' * 15 + '\n\n（印章）北京'),
+                         '登记机关\n\n（二维码）\n\n（印章）北京')
+        grid = '■' * 7 + '\n' + '■ ' * 6 + '\n█' + '▀' * 5 + '█\n下文'
+        self.assertEqual(tidy(grid), '（二维码）\n下文')
+        self.assertEqual(tidy('扫码查询 ' + '█' * 8), '扫码查询 （二维码）')
+
+    def test_checkboxes_and_short_runs_stay(self):
+        text = '是否同意：☐ 是 ☐ 否\n☐☐☐ 三个不动'
+        self.assertEqual(tidy(text), text)

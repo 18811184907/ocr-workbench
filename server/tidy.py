@@ -52,6 +52,29 @@ def _repair_tables(lines: List[str]) -> List[str]:
     return result
 
 
+# 模型会把二维码、条码的黑白格抄成一串方框或色块字符（☐□■█▀ 等），这串字符不含信息。
+# 连续 6 个以上（中间可隔空格）换成「（二维码）」，与「（印章）」写法一致；零散的勾选框「☐ 是 ☐ 否」不受影响。
+_GLYPH = '[▀-▟■-▯◻-◾☐-☒⬛⬜]'
+_CODE_RUN = re.compile(_GLYPH + '(?: ?' + _GLYPH + '){5,}')
+CODE_MARK = '（二维码）'
+
+
+def _mark_codes(lines: List[str]) -> List[str]:
+    result = []
+    for line in lines:
+        line = _CODE_RUN.sub(CODE_MARK, line)
+        # 二维码常被抄成多行方框，合成一个标注。
+        if line.strip() == CODE_MARK and result and result[-1].strip() == CODE_MARK:
+            continue
+        result.append(line)
+    return result
+
+
+def mark_codes(text: str) -> str:
+    """只做二维码标注，不动其他格式；给不经过 tidy 的复杂版面区块用。"""
+    return '\n'.join(_mark_codes(text.split('\n')))
+
+
 def tidy(text: str) -> str:
     """Return OCR text with formatting repaired without rewriting its content."""
     lines = [line.rstrip() for line in text.strip().split('\n')]
@@ -67,7 +90,7 @@ def tidy(text: str) -> str:
                 any(word in intro for word in ('以下是', '如下', '识别结果')) and
                 any(word in intro for word in ('识别', '图片', '图中', '图像', '提取'))):
             del lines[first]
-    return re.sub(r'\n{3,}', '\n\n', '\n'.join(_repair_tables(lines))).strip()
+    return re.sub(r'\n{3,}', '\n\n', '\n'.join(_repair_tables(_mark_codes(lines)))).strip()
 
 
 def join_strips(texts: List[str]) -> str:

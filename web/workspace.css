@@ -430,7 +430,16 @@
 .original-stage .source-image-frame img {
   width: 100%;
   height: auto;
-  cursor: default;
+  cursor: grab;
+  -webkit-user-drag: none;
+  user-select: none;
+}
+
+/* 拖动原件时：抓手光标，不选中文字。 */
+.original-stage.is-dragging,
+.original-stage.is-dragging .source-image-frame img {
+  cursor: grabbing;
+  user-select: none;
 }
 
 .source-highlight {

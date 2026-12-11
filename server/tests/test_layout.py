@@ -38,6 +38,16 @@ class LayoutConversionTest(unittest.TestCase):
         self.assertAlmostEqual(regions[0]['bbox'][1], round(100 / 2000 * 999) / 999)
         self.assertAlmostEqual(regions[1]['bbox'][3], round(1400 / 2000 * 999) / 999)
 
+    def test_qr_code_glyphs_become_a_mark_and_regions_still_match(self):
+        reply = layout_reply([
+            dict(block_label='text', block_bbox=[100, 100, 300, 300], block_content='☐' * 15),
+            dict(block_label='text', block_bbox=[100, 400, 900, 500], block_content='登记机关 ☐ 是 ☐ 否'),
+        ])
+        text, regions = render(layout_client.to_grounded(reply['result']))
+        self.assertEqual(text, '（二维码）\n\n登记机关 ☐ 是 ☐ 否')
+        self.assertEqual(text[regions[0]['start']:regions[0]['end']], '（二维码）')
+        self.assertEqual(text[regions[1]['start']:regions[1]['end']], '登记机关 ☐ 是 ☐ 否')
+
     def test_invalid_box_keeps_text_and_missing_blocks_use_markdown(self):
         reply = layout_reply([dict(block_label='text', block_bbox=[1, 2], block_content='无坐标文字')])
         text, regions = render(layout_client.to_grounded(reply['result']))
