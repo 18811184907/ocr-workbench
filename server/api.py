@@ -177,7 +177,10 @@ class Application:
             strips = data.get('strips')
             if not isinstance(strips, list) or not 2 <= len(strips) <= 4:
                 fail('BAD_REQUEST', '请提供 2 至 4 张分段图片', 400)
-            config = Categories(self.config).route(doc['category'])
+            # 分段重识别与整页识别一样，按材料固定的策略（含管理员指定的模型）选模型和提示词。
+            strategy = load_strategy(doc)
+            routes = Categories(self.config)
+            config = routes.route_strategy(strategy) if strategy is not None else routes.route(doc['category'])
             payloads = [dict(image=image, filename=doc['name'], page=page['page_no'],
                              pages=doc['page_count'], request_id='split-{}-{}'.format(page['id'], i + 1))
                         for i, image in enumerate(strips)]
