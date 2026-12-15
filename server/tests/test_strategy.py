@@ -154,6 +154,14 @@ class StrategyHTTPTest(unittest.TestCase):
             self.assertEqual((len(calls_a), len(calls_b)), (0, 1))
             self.assertIn('乙自带', json.dumps(calls_b[0][2]['messages'], ensure_ascii=False))
 
+            # 分段重识别同样用指定的模型，不回到类别配置。
+            page = self.get_document(doc)['pages'][0]
+            image = 'data:image/png;base64,' + base64.b64encode(PNG).decode('ascii')
+            status, value, _ = self.call('POST', '/api/documents/{}/pages/1/split'.format(doc['id']),
+                                         dict(version=page['version'], strips=[image, image]))
+            self.assertEqual(status, 200, value)
+            self.assertEqual((len(calls_a), len(calls_b)), (0, 3))
+
     def test_admin_model_beats_category_default_layout_but_not_explicit_layout(self):
         # 2026-12-11：类别默认开复杂版面时，管理员指定的模型优先；上传时明确勾选复杂版面才走版面分析。
         layout = self.adm('POST', '/api/admin/models', dict(name='版面', protocol='paddlex_layout',

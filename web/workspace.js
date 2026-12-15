@@ -1139,6 +1139,9 @@
       const value = $('category-select').value, again = $('category-recognize').checked;
       if(!value || value === current.category) {
         $('category-dialog').close();
+        // 类别没变但勾了重新识别：按原类别整份重新识别，不能静默关掉。
+        if(value && again)
+          await recognize('all');
         return;
       }
       await flush();
