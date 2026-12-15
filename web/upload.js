@@ -110,7 +110,7 @@
       const layout = !ui.$('upload-layout-row').hidden && ui.$('upload-layout').checked;
       select.disabled = layout;
       select.title = layout ? '复杂版面走版面分析服务，不用此处的模型' : select.value ?
-        '本次指定，改类别也不变；提示词用模型自带的' : '仅管理员可选；经办人按类别选择模型';
+        '本次指定，改类别也不变；提示词用模型自带的；类别默认的复杂版面不再生效' : '仅管理员可选；经办人按类别选择模型';
     }
     ui.$('upload-model').addEventListener('change', updateModel);
 

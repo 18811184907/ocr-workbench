@@ -9,7 +9,7 @@ from collections import OrderedDict, deque
 from contextlib import nullcontext
 from concurrent.futures import ThreadPoolExecutor
 
-from . import audit
+from . import audit, image_trim
 from .db import now, OperationalError, is_busy
 from .ocr_client import ServiceError, recognize
 from .tidy import tidy, join_strips
@@ -492,7 +492,13 @@ class QueueWorker:
         error = None
         try:
             raw = self.storage.read(page['image_path'])
-            data = dict(image='data:{};base64,{}'.format(page['image_mime'], base64.b64encode(raw).decode('ascii')),
+            mime, frame = page['image_mime'], None
+            # 2026-12-14：图片材料识别前裁掉四周空白再发给模型，原件不动；PDF 页保留版面原样。
+            if not config.mock and not str(page['name']).lower().endswith('.pdf'):
+                trimmed = image_trim.trim(raw, mime)
+                if trimmed:
+                    raw, mime, frame = trimmed
+            data = dict(image='data:{};base64,{}'.format(mime, base64.b64encode(raw).decode('ascii')),
                         filename=page['name'], page=page['page_no'], pages=page['page_count'], request_id=str(page_id))
             try:
                 if unavailable is not None:
@@ -506,6 +512,7 @@ class QueueWorker:
                 config, fallback = fallback, None
                 text, finish, usage = self._fallback_recognize(data, len(raw), config, page_id)
             text, regions = render(text)
+            regions = image_trim.map_regions(regions, frame)
             if regions is None and not config.mock:
                 text = tidy(text)
                 # 契约修订 25：常规识别的重复循环同样压缩（版面分析已在 layout_client 中按区块处理）。

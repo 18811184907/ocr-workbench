@@ -166,6 +166,17 @@
     return values;
   }
 
+  // 状态栏用的短模型名：标签为「显示名 · 模型 ID」，显示名已含模型 ID 时只留显示名。
+  function shortModelLabel(label) {
+    const text = String(label || '').trim();
+    const cut = text.lastIndexOf(' · ');
+    if(cut < 0)
+      return text;
+    const squash = s => s.toLowerCase().replace(/[\s._-]/g, '');
+    const name = text.slice(0, cut), id = text.slice(cut + 3);
+    return squash(id) && squash(name).includes(squash(id)) ? name : text;
+  }
+
   function exportSource(doc) {
     if(doc.sample)
       return MODEL_PRESETS[0].model + ' 识别结果';
@@ -312,7 +323,9 @@
 
   function classificationCard(doc, categories) {
     const c = doc.classification || {};
-    if(c.status !== 'awaiting' && c.status !== 'classifying')
+    // 第一次判断（没有轮次记录）不出卡片：标题旁的「判断中」和右侧插画已说明状态；
+    // 只有经办人回答或补充描述后的再判断（第 2 轮起）才显示「正在重新判断」。
+    if(c.status !== 'awaiting' && !(c.status === 'classifying' && (c.round || 1) >= 2))
       return null;
     const candidates = c.candidates || [], best = candidates[0], full = !!c.full_list;
     let options = candidates.map(candidate => {
@@ -1236,6 +1249,7 @@
     isExternalModel,
     validateModel,
     exportSource,
+    shortModelLabel,
     statusNames,
     recognitionStatus,
     recognitionName,

@@ -222,7 +222,10 @@ async function pendingFlow(b,p,temp){
     r=t.getBoundingClientRect();return t.scrollHeight<=t.clientHeight&&Math.abs((v.left+v.right)/2-(r.left+r.right)/2)<2})()`),
   'illustration centered without scrollbar');
   await b.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
-  assert.equal(await b.evaluate(`getComputedStyle(document.querySelector('#parsed-text .pending-scan')).animationName`),'none');
+  // 系统关了动画效果时仍慢速扫描（使用者要能看出在工作），取景框不再缩放。
+  assert.deepEqual(await b.evaluate(`(()=>{const q=s=>getComputedStyle(document.querySelector('#parsed-text '+s));
+    return [q('.pending-scan').animationName,q('.pending-scan').animationDuration,q('.pending-frame').animationName]})()`),
+    ['pending-scan','4s','none']);
   await b.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
   await b.evaluate(`window.t27Status='recognizing'`);
   await wait(async()=>(await b.text(view+' .pending-label'))==='识别中…'&&/识别中/.test(await b.text('#page-status')),'recognizing illustration');

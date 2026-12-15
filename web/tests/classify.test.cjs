@@ -18,6 +18,9 @@ test('确认卡按轮次显示候选、常用类别或完整清单', () => {
   assert.equal(second.round, 2);
   doc.classification.status = 'classifying';
   assert.equal(core.classificationCard(doc, items).busy, true);
+  // 第一次判断（无轮次记录）不出卡片，免得显示「正在重新判断」「把握不足」。
+  assert.equal(core.classificationCard({classification:{status:'classifying'}}, items), null);
+  assert.equal(core.classificationCard({classification:{status:'classifying', round:1}}, items), null);
   doc.classification.status = 'routed';
   assert.equal(core.classificationCard(doc, items), null);
 });
@@ -46,6 +49,6 @@ test('待确认卡带超时倒计时：只在待确认且服务端给了剩余�
   assert.equal(core.classificationCard(doc, items).timeout.seconds, 0);
   delete doc.classification.timeout_category;
   assert.equal(core.classificationCard(doc, items).timeout, null);
-  doc.classification = {status:'classifying', timeout_seconds:42, timeout_category:'其他材料'};
+  doc.classification = {status:'classifying', round:2, timeout_seconds:42, timeout_category:'其他材料'};
   assert.equal(core.classificationCard(doc, items).timeout, null);
 });

@@ -58,7 +58,7 @@
         transform: 'rotate(6 110 97)'});
       svgNode(svg, 'rect', {x: 56, y: 48, width: 88, height: 112, rx: 8, fill: 'url(#' + paper + ')',
         stroke: '#cfd3fb', 'stroke-width': 1.5});
-      const lines = svgNode(svg, 'g', {fill: '#535cf5'});
+      const lines = svgNode(svg, 'g', {fill: '#535cf5', class: 'pending-lines'});
       svgNode(lines, 'rect', {x: 68, y: 64, width: 40, height: 6, rx: 3, 'fill-opacity': .6});
       for(const [y, width] of [[80, 64], [92, 58], [104, 64], [116, 44]])
         svgNode(lines, 'rect', {x: 68, y, width, height: 4, rx: 2, 'fill-opacity': .22});
@@ -897,10 +897,16 @@
       cardKey = key;
       card.textContent = '';
       const disabled = state.busy || answerBusy || !doc.editable;
-      const title = state.busy ? '正在重新判断…' : describing ? '请用一句话说明这份材料是什么' : state.question;
+      const title = state.busy ? '正在根据你的描述重新判断…' : describing ? '请用一句话说明这份材料是什么' : state.question;
       const header = el('div', undefined, 'classify-heading');
       header.append(el('strong', title), el('small', '第 ' + state.round + ' / 2 轮'));
-      card.append(header, el('p', '智能体把握不足 ' + (threshold || 80) + '%，选定后才开始识别'));
+      card.append(header, el('p', state.busy ? '通常几秒钟，判断完会自动开始识别或再请你确认' :
+        '智能体把握不足 ' + (threshold || 80) + '%，选定后才开始识别'));
+      // 再判断进行中没有可操作的选项，不摆一排点不了的按钮。
+      if(state.busy) {
+        countdown = null;
+        return;
+      }
       countdown = null;
       if(timeout && !state.busy) {
         countdown = {node: el('p', '', 'classify-timeout'), doc: doc.id, category: timeout.category};
@@ -1020,7 +1026,8 @@
       $('page-hint').textContent = hints.map(w => w.message).join('；');
       $('text-origin').textContent = doc.sample ? '示例，不保存' : !doc.editable ?
         '只读：仅可查看与导出' : page.text !== page.model_text ? '人工修改' : '模型识别结果';
-      $('page-model-label').textContent = doc.sample ? '原型样张' : page.model_label || '';
+      $('page-model-label').textContent = doc.sample ? '原型样张' : core.shortModelLabel(page.model_label);
+      $('page-model-label').title = doc.sample ? '' : page.model_label || '';
       const abnormal = doc.pages.filter(x => ['empty', 'truncated', 'failed',
         'cancelled'].includes(x.status));
       $('warning').hidden = !abnormal.length;
