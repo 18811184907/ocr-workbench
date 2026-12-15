@@ -81,6 +81,11 @@ test('修订9 导出来源按页去重，空值回落，示例保留样张来源
  a.match(c.combinedText(d),/来源：甲 · vision、乙 · ocr/);
  a.equal(JSON.parse(c.resultJSON(d)).source,'甲 · vision、乙 · ocr');
  a.equal(c.exportSource({pages:[]}), '模型识别结果');
+ a.equal(c.shortModelLabel('智谱 GLM-4V-Flash（备用） · glm-4v-flash'), '智谱 GLM-4V-Flash（备用）');
+ a.equal(c.shortModelLabel('千问视觉 · Qwen/Qwen3-VL-32B-Instruct'), '千问视觉 · Qwen/Qwen3-VL-32B-Instruct');
+ a.equal(c.shortModelLabel('Qwen3-VL-32B · Qwen/Qwen3-VL-32B'), 'Qwen3-VL-32B · Qwen/Qwen3-VL-32B');
+ a.equal(c.shortModelLabel('模拟模式'), '模拟模式');
+ a.equal(c.shortModelLabel(''), '');
  a.equal(c.exportSource({sample:true,pages:[]}), 'PaddleOCR-VL-1.6 识别结果');
 });
 test('v2 材料状态优先级与中文名称',()=>{

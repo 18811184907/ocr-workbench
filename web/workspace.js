@@ -58,7 +58,7 @@
         transform: 'rotate(6 110 97)'});
       svgNode(svg, 'rect', {x: 56, y: 48, width: 88, height: 112, rx: 8, fill: 'url(#' + paper + ')',
         stroke: '#cfd3fb', 'stroke-width': 1.5});
-      const lines = svgNode(svg, 'g', {fill: '#535cf5'});
+      const lines = svgNode(svg, 'g', {fill: '#535cf5', class: 'pending-lines'});
       svgNode(lines, 'rect', {x: 68, y: 64, width: 40, height: 6, rx: 3, 'fill-opacity': .6});
       for(const [y, width] of [[80, 64], [92, 58], [104, 64], [116, 44]])
         svgNode(lines, 'rect', {x: 68, y, width, height: 4, rx: 2, 'fill-opacity': .22});
@@ -1026,7 +1026,8 @@
       $('page-hint').textContent = hints.map(w => w.message).join('；');
       $('text-origin').textContent = doc.sample ? '示例，不保存' : !doc.editable ?
         '只读：仅可查看与导出' : page.text !== page.model_text ? '人工修改' : '模型识别结果';
-      $('page-model-label').textContent = doc.sample ? '原型样张' : page.model_label || '';
+      $('page-model-label').textContent = doc.sample ? '原型样张' : core.shortModelLabel(page.model_label);
+      $('page-model-label').title = doc.sample ? '' : page.model_label || '';
       const abnormal = doc.pages.filter(x => ['empty', 'truncated', 'failed',
         'cancelled'].includes(x.status));
       $('warning').hidden = !abnormal.length;

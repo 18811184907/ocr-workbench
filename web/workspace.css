@@ -882,6 +882,36 @@ dialog form {
   to { transform: translateY(104px); }
 }
 
+/* 识别中让画面持续有动静：取景框呼吸、文字行依次闪亮。 */
+.pending-frame {
+  transform-origin: 100px 100px;
+  animation: pending-frame 2.4s ease-in-out infinite;
+}
+
+@keyframes pending-frame {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(.95); opacity: .7; }
+}
+
+.pending-lines rect {
+  animation: pending-line 2.4s ease-in-out infinite;
+}
+
+.pending-lines rect:nth-child(2) { animation-delay: .3s; }
+.pending-lines rect:nth-child(3) { animation-delay: .6s; }
+.pending-lines rect:nth-child(4) { animation-delay: .9s; }
+.pending-lines rect:nth-child(5) { animation-delay: 1.2s; }
+
+@keyframes pending-line {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .35; }
+}
+
+#parsed-text .is-static .pending-frame,
+#parsed-text .is-static .pending-lines rect {
+  animation: none;
+}
+
 #parsed-text .is-static .pending-art {
   filter: grayscale(1);
   opacity: .45;
@@ -932,8 +962,7 @@ dialog form {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pending-scan {
-    animation: none;
-    transform: translateY(52px);
-  }
+  /* 系统关了动画效果时仍保留慢速扫描，用户要能看出在工作；取景框不缩放。 */
+  .pending-scan { animation-duration: 4s; }
+  .pending-frame { animation: none; }
 }

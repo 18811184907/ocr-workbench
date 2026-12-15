@@ -166,6 +166,17 @@
     return values;
   }
 
+  // 状态栏用的短模型名：标签为「显示名 · 模型 ID」，显示名已含模型 ID 时只留显示名。
+  function shortModelLabel(label) {
+    const text = String(label || '').trim();
+    const cut = text.lastIndexOf(' · ');
+    if(cut < 0)
+      return text;
+    const squash = s => s.toLowerCase().replace(/[\s._-]/g, '');
+    const name = text.slice(0, cut), id = text.slice(cut + 3);
+    return squash(id) && squash(name).includes(squash(id)) ? name : text;
+  }
+
   function exportSource(doc) {
     if(doc.sample)
       return MODEL_PRESETS[0].model + ' 识别结果';
@@ -1238,6 +1249,7 @@
     isExternalModel,
     validateModel,
     exportSource,
+    shortModelLabel,
     statusNames,
     recognitionStatus,
     recognitionName,
