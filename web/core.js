@@ -312,7 +312,9 @@
 
   function classificationCard(doc, categories) {
     const c = doc.classification || {};
-    if(c.status !== 'awaiting' && c.status !== 'classifying')
+    // 第一次判断（没有轮次记录）不出卡片：标题旁的「判断中」和右侧插画已说明状态；
+    // 只有经办人回答或补充描述后的再判断（第 2 轮起）才显示「正在重新判断」。
+    if(c.status !== 'awaiting' && !(c.status === 'classifying' && (c.round || 1) >= 2))
       return null;
     const candidates = c.candidates || [], best = candidates[0], full = !!c.full_list;
     let options = candidates.map(candidate => {

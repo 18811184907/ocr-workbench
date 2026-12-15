@@ -154,6 +154,26 @@ class StrategyHTTPTest(unittest.TestCase):
             self.assertEqual((len(calls_a), len(calls_b)), (0, 1))
             self.assertIn('乙自带', json.dumps(calls_b[0][2]['messages'], ensure_ascii=False))
 
+    def test_admin_model_beats_category_default_layout_but_not_explicit_layout(self):
+        # 2026-12-11：类别默认开复杂版面时，管理员指定的模型优先；上传时明确勾选复杂版面才走版面分析。
+        layout = self.adm('POST', '/api/admin/models', dict(name='版面', protocol='paddlex_layout',
+                                                            base_url='http://127.0.0.1:9/layout-parsing',
+                                                            model='PaddleOCR-VL'))['model']
+        qwen = self.adm('POST', '/api/admin/models', dict(name='千问', protocol='openai',
+                                                          base_url='http://127.0.0.1:9/v1', model='qwen'))['model']
+        self.adm('POST', '/api/admin/categories', dict(name='票据凭证', layout_mode=True, layout_model_id=layout['id']))
+        self.cookie = self.admin_cookie
+
+        def strategy(**extra):
+            body = dict(name='票.png', category='票据凭证', page_count=1, **extra)
+            doc = self.adm('POST', '/api/documents', body)['document']
+            return json.loads(self.server.db.one('SELECT strategy FROM documents WHERE id=?', (doc['id'],))['strategy'])
+        self.assertEqual(strategy()['layout'], True)
+        pinned = strategy(model_id=qwen['id'])
+        self.assertEqual((pinned['model_id'], pinned['layout'], pinned['layout_model_id']), (qwen['id'], False, -1))
+        explicit = strategy(model_id=qwen['id'], layout=True)
+        self.assertEqual((explicit['layout'], explicit['layout_model_id']), (True, layout['id']))
+
     def test_admin_listing_and_v1_category_code(self):
         self.adm('POST', '/api/admin/categories', dict(name='合同协议', code='contract', layout_mode=True))
         items = self.adm('GET', '/api/admin/categories')['items']

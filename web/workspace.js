@@ -897,10 +897,16 @@
       cardKey = key;
       card.textContent = '';
       const disabled = state.busy || answerBusy || !doc.editable;
-      const title = state.busy ? '正在重新判断…' : describing ? '请用一句话说明这份材料是什么' : state.question;
+      const title = state.busy ? '正在根据你的描述重新判断…' : describing ? '请用一句话说明这份材料是什么' : state.question;
       const header = el('div', undefined, 'classify-heading');
       header.append(el('strong', title), el('small', '第 ' + state.round + ' / 2 轮'));
-      card.append(header, el('p', '智能体把握不足 ' + (threshold || 80) + '%，选定后才开始识别'));
+      card.append(header, el('p', state.busy ? '通常几秒钟，判断完会自动开始识别或再请你确认' :
+        '智能体把握不足 ' + (threshold || 80) + '%，选定后才开始识别'));
+      // 再判断进行中没有可操作的选项，不摆一排点不了的按钮。
+      if(state.busy) {
+        countdown = null;
+        return;
+      }
       countdown = null;
       if(timeout && !state.busy) {
         countdown = {node: el('p', '', 'classify-timeout'), doc: doc.id, category: timeout.category};

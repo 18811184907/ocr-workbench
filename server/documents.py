@@ -29,9 +29,10 @@ def load_strategy(doc):
     return value if isinstance(value, dict) else None
 
 
-def apply_override(db, doc_id, strategy):
+def apply_override(db, doc_id, strategy, layout=None):
     """管理员指定了识别模型时，策略改用该模型及其自带提示词（类别提示词是按类别模型调的，换模型不适用）。
-    指定的模型已删除则回到类别配置。"""
+    指定的模型已删除则回到类别配置。layout 为 None 表示复杂版面取类别默认值：此时指定的模型优先，
+    关掉类别默认的版面分析；只有上传或重识别时明确勾选的复杂版面才压过指定模型。"""
     row = db.one('SELECT model_override FROM documents WHERE id=?', (doc_id,))
     model_id = row and row['model_override']
     if strategy is None or model_id is None:
@@ -39,12 +40,15 @@ def apply_override(db, doc_id, strategy):
     profile = db.one('SELECT protocol FROM model_profiles WHERE id=?', (model_id,)) if model_id else {'protocol': None}
     if not profile or profile['protocol'] == 'paddlex_layout':
         return strategy
-    return dict(strategy, model_id=model_id, prompt='', model_source='admin')
+    result = dict(strategy, model_id=model_id, prompt='', model_source='admin')
+    if layout is None:
+        result.update(layout=False, layout_model_id=-1)
+    return result
 
 
 def save_strategy(db, settings, doc_id, category, layout=None):
     from .categories import Categories
-    strategy = apply_override(db, doc_id, Categories(settings).strategy(category, layout))
+    strategy = apply_override(db, doc_id, Categories(settings).strategy(category, layout), layout)
     db.execute('UPDATE documents SET strategy=? WHERE id=?',
                (json.dumps(strategy, ensure_ascii=False) if strategy else None, doc_id))
     return strategy
