@@ -210,7 +210,8 @@ def recognize(data, size, config, mock=False):
             if result.get('errorCode') not in (0, None):
                 raise ValueError('layout service error')
             flags = []
-            text = layout_client.to_grounded(result['result'], flags, layout_client.skip_labels(config))
+            text = layout_client.to_grounded(result['result'], flags, layout_client.skip_labels(config),
+                                             qr_boxes=data.get('_qr_boxes'))
             confidence = layout_client.det_confidence(result['result'])
             probe = getattr(config, 'layout_probe', None)
             if isinstance(probe, list):

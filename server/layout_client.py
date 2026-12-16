@@ -6,6 +6,7 @@
 """
 import html
 import math
+import unicodedata
 import re
 from html.parser import HTMLParser
 
@@ -284,7 +285,76 @@ def _det_scores(pruned):
     return scores
 
 
-def to_grounded(result, flags=None, skip=None):
+_PICTURES = {'image', 'header_image', 'footer_image', 'chart', 'figure'}
+_SQUARES = re.compile(r'[▀-▟■-▯◻-◾☐-☒⬛⬜](?:[ \t]*[▀-▟■-▯◻-◾☐-☒⬛⬜])+')
+
+
+def _qr_block(box):
+    return dict(block_label='qr', block_content='（二维码）', block_bbox=box)
+
+
+def _with_codes(blocks, codes, width, height, angle, skip):
+    if not codes or not all(_number(v) and v > 0 for v in (width, height)):
+        return blocks
+    # Compare in the upright reading frame. The normal output path undoes rotation.
+    sizes = (width, height, width, height)
+    rects = []
+    for block in blocks:
+        box = _box(block.get('block_bbox'))
+        rects.append([v/n for v, n in zip(box, sizes)] if box else None)
+    upright = [_unrotate(q, (360-angle) % 360 if angle in (90, 180, 270) else 0, 1, 1)[0]
+               for q in codes]
+    inserts, replacements, matched = {}, {}, set()
+    for q in sorted(upright, key=lambda b: (b[1], b[0])):
+        x, y, r, b = q
+        cy = (y+b)/2
+        candidates = []
+        for i, rect in enumerate(rects):
+            label = blocks[i].get('block_label')
+            if not isinstance(label, str):
+                label = 'text'
+            if not rect or label == 'seal' or (label in skip and label not in _PICTURES):
+                continue
+            l, t, right, bottom = rect
+            overlap = max(0, min(r, right)-max(x, l)) * max(0, min(b, bottom)-max(y, t))
+            if not overlap:
+                continue
+            cq = overlap/((r-x)*(b-y))
+            cb = overlap/((right-l)*(bottom-t))
+            if cq + 1e-12 < .6:
+                continue
+            content = blocks[i].get('block_content') or ''
+            if not isinstance(content, str):
+                continue
+            residual = re.sub(r'[▀-▟■-▯◻-◾☐-☒⬛⬜\s]', '', content)
+            empty = all(unicodedata.category(ch).startswith('P') for ch in residual)
+            whole = cb + 1e-12 >= .4 and (label in _PICTURES or empty)
+            matched.add(i)
+            candidates.append((whole, cb, cq, -i))
+        if candidates:
+            whole, _, _, neg = max(candidates)
+            i = -neg
+            if whole and i not in replacements:
+                replacements[i] = _qr_block(blocks[i]['block_bbox'])
+                continue
+            index = i if cy < (rects[i][1]+rects[i][3])/2 else i+1
+        else:
+            index = next((i for i, rect in enumerate(rects) if rect and rect[1] > cy), len(blocks))
+        inserts.setdefault(index, []).append(_qr_block([v*n for v, n in zip(q, sizes)]))
+    result = []
+    for i, block in enumerate(blocks):
+        result.extend(inserts.get(i, ()))
+        # Nested text and image blocks can describe the same code. Only the
+        # chosen owner emits a marker, even if another block contains a grid.
+        if i in matched and i not in replacements:
+            content = block.get('block_content') or ''
+            block = dict(block, block_content=_SQUARES.sub('', content).replace('（二维码）', ''))
+        result.append(replacements.get(i, block))
+    result.extend(inserts.get(len(blocks), ()))
+    return result
+
+
+def to_grounded(result, flags=None, skip=None, qr_boxes=None):
     """产线返回的 result → 带坐标标签的文本。缺区块列表时退回产线 Markdown（无坐标）。
     flags（列表）收集处理中发现的问题，目前只有 'repetition'（压缩过重复循环）。"""
     pages = result.get('layoutParsingResults') if isinstance(result, dict) else None
@@ -293,7 +363,10 @@ def to_grounded(result, flags=None, skip=None):
     page = pages[0]
     pruned = page.get('prunedResult') if isinstance(page.get('prunedResult'), dict) else {}
     blocks = pruned.get('parsing_res_list')
-    if isinstance(blocks, list) and blocks and all(isinstance(b, dict) for b in blocks):
+    markdown = page.get('markdown')
+    has_markdown = isinstance(markdown, dict) and bool(markdown.get('text'))
+    if (isinstance(blocks, list) and (blocks or (qr_boxes and not has_markdown))
+            and all(isinstance(b, dict) for b in blocks)):
         # 实测（PaddleOCR-VL 服务，2026-12-03）：列表本身已按阅读顺序排列；表格等区块的
         # block_order 为 None，按它排序会把表格挪到页尾，所以保持列表原顺序。
         # 双栏正文会被并进同组（group_id 相同）的第一块，其余块内容为空：把空块的框并入该块。
@@ -303,6 +376,7 @@ def to_grounded(result, flags=None, skip=None):
         preprocess = pruned.get('doc_preprocessor_res')
         angle = preprocess.get('angle') if isinstance(preprocess, dict) else None
         width, height = pruned.get('width'), pruned.get('height')
+        blocks = _with_codes(blocks, qr_boxes, width, height, angle, SKIP_LABELS if skip is None else skip)
         for block in blocks:
             label = block.get('block_label') if isinstance(block.get('block_label'), str) else 'text'
             content = block.get('block_content')
@@ -335,7 +409,6 @@ def to_grounded(result, flags=None, skip=None):
                 safe, _det(*_unrotate(box, angle, width, height)), text))
         if parts:
             return '\n'.join(parts)
-    markdown = page.get('markdown')
     text = markdown.get('text') if isinstance(markdown, dict) else None
     if not isinstance(text, str):
         raise ValueError('markdown text missing')

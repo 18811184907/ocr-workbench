@@ -40,11 +40,14 @@ class LayoutConversionTest(unittest.TestCase):
 
     def test_qr_code_glyphs_become_a_mark_and_regions_still_match(self):
         reply = layout_reply([
-            dict(block_label='text', block_bbox=[100, 100, 300, 300], block_content='☐' * 15),
+            dict(block_label='text', block_bbox=[100, 100, 300, 300], block_content='█' * 8),
             dict(block_label='text', block_bbox=[100, 400, 900, 500], block_content='登记机关 ☐ 是 ☐ 否'),
+            # 2026-12-14 实测营业执照：二维码区块只剩一个「☐」。
+            dict(block_label='image', block_bbox=[100, 600, 300, 800], block_content=' ☐\n'),
+            dict(block_label='text', block_bbox=[100, 900, 300, 950], block_content='☐'),
         ])
         text, regions = render(layout_client.to_grounded(reply['result']))
-        self.assertEqual(text, '（二维码）\n\n登记机关 ☐ 是 ☐ 否')
+        self.assertEqual(text, '（二维码）\n\n登记机关 ☐ 是 ☐ 否\n\n☐\n\n☐')
         self.assertEqual(text[regions[0]['start']:regions[0]['end']], '（二维码）')
         self.assertEqual(text[regions[1]['start']:regions[1]['end']], '登记机关 ☐ 是 ☐ 否')
 
@@ -417,6 +420,41 @@ class LayoutHTTPTest(unittest.TestCase):
             self.assertEqual((len(layout_calls), len(ocr_calls)), (2, 1))
             self.assertEqual(self.call('POST', '/api/documents', dict(name='x.png', category='报表', page_count=1,
                                                                     layout='yes'))[0], 400)
+
+    def test_qr_layout_and_masked_fallback(self):
+        import base64
+        import io
+        from server import pdf_render, qr_detect
+        from server.tests import test_qr_detect
+        if not pdf_render.available():
+            self.skipTest('image adapter unavailable')
+        fixture = test_qr_detect.QRTests()
+        fixture.setUp()
+        stream = io.BytesIO()
+        fixture.code().save(stream, 'PNG')
+        raw = stream.getvalue()
+        reply = dict(choices=[dict(message=dict(content='[QRCODE]'), finish_reason='stop')])
+        layout = layout_reply([dict(block_label='image', block_bbox=[0, 0, 1000, 2000], block_content='图')])
+        responses = iter([layout, layout_reply(error=1)])
+        with upstream(message=lambda _: next(responses)) as (url, calls), upstream(message=reply) as (ocr, plain):
+            self.register(url, ocr)
+            self.adm('PUT', '/api/admin/settings', dict(values=dict(layout_fallback=True), reset=[]))
+            for name, reason in [('layout.png', 'stop'), ('retry.png', 'layout_fallback'), ('page.pdf', 'stop')]:
+                doc = self.create(name, '证件' if name.endswith('pdf') else '报表')
+                path = '/api/documents/{}/pages/1/image'.format(doc['id'])
+                self.assertEqual(self.call('PUT', path, raw=raw, mime='image/png')[0], 200)
+                page = self.settle(doc)['pages'][0]
+                self.assertEqual((page['text'], page['finish_reason']), ('（二维码）', reason))
+                self.assertEqual(self.call('GET', '/api/pages/{}/image'.format(page['id']))[1], raw)
+            self.assertEqual((len(calls), len(plain)), (2, 2))
+            for _, _, body in calls:
+                self.assertEqual(base64.b64decode(body['file']), raw)
+                self.assertNotIn('_qr_boxes', body)
+                self.assertNotIn('messages', body)
+            for _, _, body in plain:
+                image, prompt = body['messages'][0]['content']
+                self.assertEqual(prompt['text'].count('QRCODE'), 1)
+                self.assertFalse(qr_detect.detect_bytes(base64.b64decode(image['image_url']['url'].split(',')[1])))
 
     def test_fallback_and_disabled_fallback(self):
         with upstream(status=500, message={'errorCode': 500, 'errorMsg': 'down'}) as (layout_url, layout_calls), \

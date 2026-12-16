@@ -52,27 +52,31 @@ def _repair_tables(lines: List[str]) -> List[str]:
     return result
 
 
-# 模型会把二维码、条码的黑白格抄成一串方框或色块字符（☐□■█▀ 等），这串字符不含信息。
-# 连续 6 个以上（中间可隔空格）换成「（二维码）」，与「（印章）」写法一致；零散的勾选框「☐ 是 ☐ 否」不受影响。
+# 单行复选框可能来自表单。只有连续块元素或多行纯网格才足以兜底。
 _GLYPH = '[▀-▟■-▯◻-◾☐-☒⬛⬜]'
-_CODE_RUN = re.compile(_GLYPH + '(?: ?' + _GLYPH + '){5,}')
+_GRID = re.compile(r'(?:[ \t]*' + _GLYPH + r'){6,}[ \t]*')
+_BLOCKS = re.compile('[▀-▟]{8,}')
 CODE_MARK = '（二维码）'
-
-
-def _mark_codes(lines: List[str]) -> List[str]:
-    result = []
-    for line in lines:
-        line = _CODE_RUN.sub(CODE_MARK, line)
-        # 二维码常被抄成多行方框，合成一个标注。
-        if line.strip() == CODE_MARK and result and result[-1].strip() == CODE_MARK:
-            continue
-        result.append(line)
-    return result
+_DUPLICATE = re.compile(CODE_MARK + r'(?:\s*' + CODE_MARK + r')+')
 
 
 def mark_codes(text: str) -> str:
-    """只做二维码标注，不动其他格式；给不经过 tidy 的复杂版面区块用。"""
-    return '\n'.join(_mark_codes(text.split('\n')))
+    lines = text.split('\n')
+    result = []
+    i = 0
+    while i < len(lines):
+        start = i
+        while i < len(lines) and _GRID.fullmatch(lines[i]):
+            i += 1
+        if i - start >= 3:
+            result.append(CODE_MARK)
+        elif i == start:
+            result.append(lines[i])
+            i += 1
+        else:
+            result.extend(lines[start:i])
+    marked = _BLOCKS.sub(CODE_MARK, '\n'.join(result))
+    return _DUPLICATE.sub(CODE_MARK, marked) if marked != text else text
 
 
 def tidy(text: str) -> str:
@@ -90,7 +94,7 @@ def tidy(text: str) -> str:
                 any(word in intro for word in ('以下是', '如下', '识别结果')) and
                 any(word in intro for word in ('识别', '图片', '图中', '图像', '提取'))):
             del lines[first]
-    return re.sub(r'\n{3,}', '\n\n', '\n'.join(_repair_tables(_mark_codes(lines)))).strip()
+    return re.sub(r'\n{3,}', '\n\n', '\n'.join(_repair_tables(mark_codes('\n'.join(lines)).split('\n')))).strip()
 
 
 def join_strips(texts: List[str]) -> str:

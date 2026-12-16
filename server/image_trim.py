@@ -62,30 +62,42 @@ def trim(raw, mime):
         Image = pdf_render.image_module()
         image = Image.open(io.BytesIO(raw))
         image.load()
-        width, height = image.size
-        sample = image.copy()
-        sample.thumbnail((SAMPLE, SAMPLE))
-        box = content_box(*_profile(sample))
-        if box is None:
-            return None
-        sx, sy = width / sample.size[0], height / sample.size[1]
-        left, top = int(box[0] * sx), int(box[1] * sy)
-        right, bottom = min(width, int(round(box[2] * sx))), min(height, int(round(box[3] * sy)))
-        cropped = image.crop((left, top, right, bottom))
-        out = io.BytesIO()
-        if mime == 'image/png':
-            cropped.save(out, 'PNG')
-        else:
-            if cropped.mode not in ('RGB', 'L'):
-                background = Image.new('RGB', cropped.size, 'white')
-                background.paste(cropped, mask=cropped.convert('RGBA').split()[3])
-                cropped = background
-            cropped.save(out, 'JPEG', quality=92)
-            mime = 'image/jpeg'
-        return out.getvalue(), mime, (left / width, top / height, (right - left) / width, (bottom - top) / height)
+        cropped, frame = crop(image)
+        if frame:
+            return (*encode(cropped, mime), frame)
+        return None
     except Exception as exc:  # 图片损坏或库异常：不裁，照常识别
         LOG.warning('trim_skipped error=%s', type(exc).__name__)
         return None
+
+
+def crop(image):
+    width, height = image.size
+    sample = image.copy()
+    sample.thumbnail((SAMPLE, SAMPLE))
+    box = content_box(*_profile(sample))
+    if box is None:
+        return image, None
+    sx, sy = width / sample.size[0], height / sample.size[1]
+    left, top = int(box[0] * sx), int(box[1] * sy)
+    right, bottom = min(width, int(round(box[2] * sx))), min(height, int(round(box[3] * sy)))
+    cropped = image.crop((left, top, right, bottom))
+    return cropped, (left / width, top / height, (right - left) / width, (bottom - top) / height)
+
+
+def encode(cropped, mime):
+    Image = pdf_render.image_module()
+    out = io.BytesIO()
+    if mime == 'image/png':
+        cropped.save(out, 'PNG')
+    else:
+        if cropped.mode not in ('RGB', 'L'):
+            background = Image.new('RGB', cropped.size, 'white')
+            background.paste(cropped, mask=cropped.convert('RGBA').split()[3])
+            cropped = background
+        cropped.save(out, 'JPEG', quality=92)
+        mime = 'image/jpeg'
+    return out.getvalue(), mime
 
 
 def map_regions(regions, frame):
