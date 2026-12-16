@@ -40,6 +40,18 @@ def image_module():
     return _state['image']
 
 
+def chops_module():
+    _load()
+    from PIL import ImageChops
+    return ImageChops
+
+
+def font_module():
+    _load()
+    from PIL import ImageFont
+    return ImageFont
+
+
 def open_document(path):
     if not _load():
         raise RuntimeError('缺少 PDF 依赖')

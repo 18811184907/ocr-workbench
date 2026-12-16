@@ -174,7 +174,10 @@ class ClassifyHTTP(unittest.TestCase):
         self.assertEqual([p['model_label'] for p in doc['pages']], ['合同模型 · reader'] * 2)
         self.assertEqual([c[2]['model'] for c in predictions], ['judge'])
         self.assertEqual([c[2]['model'] for c in pages], ['reader'] * 2)
-        self.assertTrue(all(c[2]['messages'][0]['content'][1]['text'] == '逐行转写合同' for c in pages))
+        from server import pdf_render, qr_codes
+        self.assertNotIn(qr_codes.RULE, predictions[0][2]['messages'][0]['content'][1]['text'])
+        expected = '逐行转写合同' + ('\n' + qr_codes.RULE if pdf_render.available() else '')
+        self.assertEqual([c[2]['messages'][0]['content'][1]['text'] for c in pages], [expected] * 2)
 
     def test_batch_ownership_and_timeout(self):
         from server import classify

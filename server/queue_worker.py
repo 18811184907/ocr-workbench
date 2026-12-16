@@ -1,5 +1,4 @@
 """OCR workers with per-owner round-robin; the database is the durable source of truth."""
-import base64
 import queue
 import threading
 import time
@@ -9,7 +8,7 @@ from collections import OrderedDict, deque
 from contextlib import nullcontext
 from concurrent.futures import ThreadPoolExecutor
 
-from . import audit, image_trim
+from . import audit, image_trim, qr_codes
 from .db import now, OperationalError, is_busy
 from .ocr_client import ServiceError, recognize
 from .tidy import tidy, join_strips
@@ -304,7 +303,17 @@ class QueueWorker:
                 raise ServiceError('BUSY', '服务正在关闭', 503, True)
             self.active += 1
         try:
+            # Classification shares this method with raw=True and has no OCR metadata.
+            if not raw and not config.mock:
+                data, size, boxes = qr_codes.prepare_region(data, size)
+            else:
+                boxes = data.get('_qr_boxes', [])
+            ordinary = (not raw or '_qr_boxes' in data) and getattr(config, 'protocol', '') != 'paddlex_layout'
+            if ordinary:
+                config = qr_codes.ordinary_config(config)
             text, finish, usage = recognize(data, size, config, config.mock)
+            if ordinary:
+                text = qr_codes.restore(text, len(boxes), data.get('request_id'))
             if not raw:
                 text, regions = render(text)
                 if regions is None and not config.mock:
@@ -492,13 +501,11 @@ class QueueWorker:
         error = None
         try:
             raw = self.storage.read(page['image_path'])
-            mime, frame = page['image_mime'], None
-            # 2026-12-14：图片材料识别前裁掉四周空白再发给模型，原件不动；PDF 页保留版面原样。
-            if not config.mock and not str(page['name']).lower().endswith('.pdf'):
-                trimmed = image_trim.trim(raw, mime)
-                if trimmed:
-                    raw, mime, frame = trimmed
-            data = dict(image='data:{};base64,{}'.format(mime, base64.b64encode(raw).decode('ascii')),
+            backup = {} if fallback and getattr(config, 'layout_fallback', False) else None
+            raw, mime, frame, boxes = qr_codes.prepare(
+                raw, page['image_mime'], trim=not str(page['name']).lower().endswith('.pdf'),
+                mask=getattr(config, 'protocol', '') != 'paddlex_layout', mock=config.mock, fallback=backup)
+            data = dict(image=qr_codes.data_url(raw, mime), _qr_boxes=boxes,
                         filename=page['name'], page=page['page_no'], pages=page['page_count'], request_id=str(page_id))
             try:
                 if unavailable is not None:
@@ -510,6 +517,9 @@ class QueueWorker:
                     raise
                 # 契约修订 23：版面分析失败时本页改用常规识别一次，并在结束原因中留下标记。
                 config, fallback = fallback, None
+                if backup and 'masked' in backup:
+                    raw, mime = backup['masked']
+                    data['image'] = qr_codes.data_url(raw, mime)
                 text, finish, usage = self._fallback_recognize(data, len(raw), config, page_id)
             text, regions = render(text)
             regions = image_trim.map_regions(regions, frame)

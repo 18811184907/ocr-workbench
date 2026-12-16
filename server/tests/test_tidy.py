@@ -91,11 +91,16 @@ class TidyTests(unittest.TestCase):
 
 class CodeMarkTest(unittest.TestCase):
     def test_qr_glyph_runs_become_one_mark(self):
-        self.assertEqual(tidy('登记机关\n\n' + '☐' * 15 + '\n\n（印章）北京'),
+        self.assertEqual(tidy('登记机关\n\n' + '█' * 8 + '\n\n（印章）北京'),
                          '登记机关\n\n（二维码）\n\n（印章）北京')
         grid = '■' * 7 + '\n' + '■ ' * 6 + '\n█' + '▀' * 5 + '█\n下文'
         self.assertEqual(tidy(grid), '（二维码）\n下文')
         self.assertEqual(tidy('扫码查询 ' + '█' * 8), '扫码查询 （二维码）')
+
+    def test_thresholds(self):
+        for text in ('☐', '■□☐' * 8, '█' * 7, '□' * 6 + '\n' + '■' * 6):
+            self.assertEqual(tidy(text), text)
+        self.assertEqual(tidy('（二维码）' + '▀' * 8), '（二维码）')
 
     def test_checkboxes_and_short_runs_stay(self):
         text = '是否同意：☐ 是 ☐ 否\n☐☐☐ 三个不动'

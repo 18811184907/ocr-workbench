@@ -155,7 +155,7 @@ class Application:
             doc = self.documents.get(parts[1], user, True)
             self.documents.require_routed(doc)
             page = self.documents.page(doc, parts[3])
-        payload = dict(image=data.get('image'), filename=doc['name'], page=page['page_no'], pages=doc['page_count'], request_id='region')
+        payload = dict(image=data.get('image'), filename=doc['name'], page=page['page_no'], pages=doc['page_count'], request_id='region-{}'.format(page['id']))
         size = validate_page(payload, self.config)
         started = time.monotonic()
         text, _, _ = self.worker.region(payload, size, user['id'])
