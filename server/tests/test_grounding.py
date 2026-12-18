@@ -55,14 +55,14 @@ class PageProjectionTests(unittest.TestCase):
         page = dict.fromkeys(keys)
         regions = [dict(bbox=[0, 0, 1, 1], start=0, end=2)]
         page.update(text='正文', model_text='正文', regions=json.dumps(regions))
-        self.assertEqual(Documents.page_detail(page)['regions'], regions)
+        self.assertEqual(Documents.project_page(page)['regions'], regions)
         page['text'] = '修改正文'
-        self.assertIsNone(Documents.page_detail(page)['regions'])
+        self.assertIsNone(Documents.project_page(page)['regions'])
         page['text'] = page['model_text']
         for value in (None, '', '[]', 'null', '{}', 'broken-json'):
             with self.subTest(value=value):
                 page['regions'] = value
-                self.assertIsNone(Documents.page_detail(page)['regions'])
+                self.assertIsNone(Documents.project_page(page)['regions'])
 
 
 class GroundingAPITests(unittest.TestCase):
@@ -135,7 +135,7 @@ class MigrationTests(unittest.TestCase):
             db.execute("INSERT INTO settings(`key`,value) VALUES('grounding-migration','kept')")
             db.migrate()
             db.migrate()
-            self.assertEqual(db.one('SELECT version FROM schema_version')['version'], 12)
+            self.assertEqual(db.one('SELECT version FROM schema_version')['version'], 13)
             self.assertEqual(db.one('SELECT text,regions FROM pages WHERE id=1'), dict(text='kept', regions=None))
             value = [dict(bbox=[0, 0, 1, 1], start=0, end=4)]
             db.execute('UPDATE pages SET regions=? WHERE id=1', (json.dumps(value),))

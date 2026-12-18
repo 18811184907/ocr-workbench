@@ -17,6 +17,39 @@ function harness(doc,overrides,environment){
 }
 function action(h,index,label){return h.nodes['document-list'].children[index].children[1].children.find(n=>n.attributes['aria-label']===label);}
 
+test('核验提示逐条展开和收起，取消确认时不导出',async()=>{
+ const warnings=['一','二','三','四'].map(message=>({code:'check_balance',message}));
+ const doc={id:37,name:'check.png',editable:true,pages:[
+  {page_no:1,status:'done',version:1,text:'正文',model_text:'正文',image_url:'/p/1',warnings}]};
+ const h=harness(doc);await h.work.open(37);
+ const [toggle,rows]=h.nodes['page-hint'].children[0].children;
+ assert.equal(toggle.textContent,'自动核对发现 4 处疑点，请对照原件确认 · 展开 ▾');
+ assert.equal(rows.hidden,true);
+ toggle.onclick();assert.equal(rows.hidden,false);
+ assert.equal(toggle.textContent,'自动核对发现 4 处疑点，请对照原件确认 · 收起 ▴');
+ assert.deepEqual(rows.children.map(n=>n.children.map(c=>c.textContent)),
+  [['余额','一'],['余额','二'],['余额','三'],['余额','四']]);
+ toggle.onclick();assert.equal(rows.hidden,true);
+ await h.nodes['export-txt'].onclick();assert.equal(h.calls.includes('export'),false);
+});
+
+test('疑似缺表页保留版面警告，不自动分段覆盖',async()=>{
+ const doc=splitDoc(), requests=[], storage=new Map();
+ doc.pages.forEach(p=>{p.finish_reason='table_sparse';});
+ const api={request:async(route)=>{requests.push(route);return {settings:{limits:{}}};}};
+ const h=harness(doc,api,{sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},
+  OCRMedia:{split:async()=>['image','image']}});
+ await h.work.open(18);await new Promise(r=>setTimeout(r,30));
+ assert.equal(requests.filter(r=>r.includes('/split')).length,0);
+});
+test('表格重试仍缺行时显示核对提示',async()=>{
+ const message='表格内容疑似缺失，请对照原件核对或重新识别';
+ const doc={id:38,name:'table.png',editable:true,pages:[{page_no:1,status:'truncated',
+  version:1,text:'表头',model_text:'表头',image_url:'/p/1',warnings:[{code:'table_sparse',message}]}]};
+ const h=harness(doc);await h.work.open(38);
+ assert.equal(h.nodes['page-hint'].textContent,message);
+ assert.equal(h.nodes['page-hint'].hidden,false);
+});
 test('修订 26：页状态行显示空合并单元格提示，截断类提示不重复显示',async()=>{
  const hint={code:'empty_merged_cell',message:'表格有空的合并单元格，请对照原件核对'};
  const doc={id:31,name:'t.pdf',editable:true,pages:[
@@ -28,6 +61,21 @@ test('修订 26：页状态行显示空合并单元格提示，截断类提示�
  h.nodes['page-input'].value='2';await h.nodes['page-input'].onkeydown({key:'Enter',preventDefault(){}});
  assert.equal(h.nodes['page-hint'].hidden,true);
 });
+test('修改上页余额后翻页，重新读取接续页提示',async()=>{
+ const doc={id:55,name:'balance.pdf',editable:true,pages:[1,2].map(n=>({page_no:n,
+  status:'done',version:1,text:'page '+n,model_text:'page '+n,image_url:'/page/'+n}))};
+ let saved=false;
+ const h=harness(doc,{saveText:async()=>{saved=true;return {page:{version:2}};},
+  getDocument:async()=>({document:{...doc,pages:doc.pages.map(page=>({...page,
+   warnings:saved&&page.page_no===2?[{code:'check_balance',message:'余额不连续'}]:[]}))}})});
+ await h.work.open(55);
+ h.nodes['text-editor'].oninput({target:{value:'新余额'}});
+ h.nodes['page-input'].value='2';
+ await h.nodes['page-input'].onkeydown({key:'Enter',preventDefault(){}});
+ assert.equal(h.nodes['page-hint'].hidden,false);
+ assert.equal(h.nodes['page-hint'].children[0].children[1].children[0].children[1].textContent,'余额不连续');
+});
+
 test('continuous source keeps every page, jumps clamp to bounds and flush before switching',async()=>{
  const doc={id:23,name:'pages.pdf',editable:true,pages:[1,2,3].map(n=>({page_no:n,
   status:'done',version:1,text:'page '+n,model_text:'page '+n,image_url:'/page/'+n}))};

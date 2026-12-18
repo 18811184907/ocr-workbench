@@ -8,21 +8,21 @@ from collections import OrderedDict, deque
 from contextlib import nullcontext
 from concurrent.futures import ThreadPoolExecutor
 
-from . import audit, image_trim, qr_codes
+from . import audit, bands, checks, image_trim, pdf_render, qr_codes, recheck
 from .db import now, OperationalError, is_busy
 from .ocr_client import ServiceError, recognize
 from .tidy import tidy, join_strips
 from .layout_client import plain_inline_math
 from .repeats import collapse_repeats
 from .grounding import render
-from .categories import Categories
-from .documents import layout_state, load_strategy
+from .categories import Categories, suggested_prompt
+from .documents import check_options, layout_state, load_strategy
 from .model_profiles import ModelProfiles
 from .config import MAX_CONCURRENCY
 
 
 NEAR_LIMIT_RATIO = 0.85
-TRUNCATED_REASONS = ('length', 'repetition', 'length_repetition')
+TRUNCATED_REASONS = ('length', 'repetition', 'length_repetition', 'table_sparse')
 
 
 class DynamicSlots:
@@ -484,6 +484,17 @@ class QueueWorker:
                 fallback, unavailable = None, exc
             if fallback is not None:
                 config, fallback = fallback, config
+            compare_id = strategy.get('compare_model_id') if strategy else None
+            if strategy is None and hasattr(self.config, 'snapshot'):
+                category = self.db.one('SELECT compare_model_id FROM categories WHERE name=? AND enabled=1',
+                                       (page['category'],))
+                compare_id = category and category['compare_model_id']
+            loop_id = getattr(config, 'loop_fallback_model_id', -1)
+            # 契约修订 29：备用、比对模型沿用类别提示词；类别未填时用该类别的建议提示词，
+            # 否则通用提示词会让流水等两行一笔的表格被逐字段换行输出。
+            extra_prompt = (strategy.get('prompt') or suggested_prompt(strategy.get('code'))
+                            if strategy else None)
+            financial = check_options(self.db, self.config, page)[1] if hasattr(self.config, 'snapshot') else False
             model_id, model_limit = model_key(config)
             if not self.model_slots.acquire(model_id, model_limit):
                 with self.model_lock:
@@ -493,15 +504,17 @@ class QueueWorker:
                 return
             held.append(model_id)
             label = getattr(config, 'model_label', '模拟模式' if config.mock else '默认模型 · ' + config.model)
-            self.db.execute('UPDATE pages SET model_label=? WHERE id=?', (label, page_id))
+            self.db.execute('UPDATE pages SET compare_text=NULL,compare_label=NULL,model_label=? WHERE id=?', (label, page_id))
             self.db.execute("UPDATE pages SET status='recognizing',attempts=attempts+1,updated_at=? WHERE id=?",
                             (now(), page_id))
             attempt = page['attempts'] + 1
         started = time.monotonic()
         error = None
+        new_label = compare_text = compare_label = trail = review = band_trail = None
         try:
             raw = self.storage.read(page['image_path'])
-            backup = {} if fallback and getattr(config, 'layout_fallback', False) else None
+            backup = {} if fallback and (getattr(config, 'layout_fallback', False) or
+                                         loop_id >= 0 or compare_id is not None) else None
             raw, mime, frame, boxes = qr_codes.prepare(
                 raw, page['image_mime'], trim=not str(page['name']).lower().endswith('.pdf'),
                 mask=getattr(config, 'protocol', '') != 'paddlex_layout', mock=config.mock, fallback=backup)
@@ -520,26 +533,48 @@ class QueueWorker:
                 if backup and 'masked' in backup:
                     raw, mime = backup['masked']
                     data['image'] = qr_codes.data_url(raw, mime)
-                text, finish, usage = self._fallback_recognize(data, len(raw), config, page_id)
-            text, regions = render(text)
-            regions = image_trim.map_regions(regions, frame)
-            if regions is None and not config.mock:
-                text = tidy(text)
-                # 契约修订 25：常规识别的重复循环同样压缩（版面分析已在 layout_client 中按区块处理）。
-                text, repeated = collapse_repeats(text)
-                if repeated:
-                    # 契约修订 26：循环到长度上限时两个原因都保留（length_repetition），仍按 length 自动分段。
-                    finish = 'length_repetition' if finish == 'length' else 'repetition'
-                # 契约修订 26：常规识别也还原被误当公式的数字与符号（含 \( \)、\[ \] 定界符）。
-                text = plain_inline_math(text)
-            status = 'truncated' if finish in TRUNCATED_REASONS else ('empty' if not text.strip() else 'done')
-            completion_tokens = usage.get('completion_tokens') if isinstance(usage, dict) else None
-            if (not config.mock and finish not in TRUNCATED_REASONS and status != 'empty' and
-                    type(completion_tokens) in (int, float) and
-                    completion_tokens >= NEAR_LIMIT_RATIO * config.max_tokens):
-                status, finish = 'truncated', 'near_limit'
-            if not config.mock and not text:
-                status = 'empty'
+                text, finish, usage = self._fallback_recognize(dict(data), len(raw), config, page_id)
+            angle = usage.get('angle') if isinstance(usage, dict) else None
+            text, finish, status, regions = self._page_result(text, finish, usage, config, frame)
+            if getattr(config, 'protocol', '') == 'paddlex_layout' and not config.mock:
+                (text, finish, status, regions), trail = self._table_retry(
+                    page_id, config, data, raw, frame, (text, finish, status, regions), financial)
+                if trail and trail['chosen'] != 'original':
+                    new_label = label + '（原图表格识别不完整，已改用增强图：' + trail['chosen_label'] + '）'
+            elif finish in bands.TRIGGERS and not config.mock:
+                banded = self._band_retry(page_id, config, data, raw, (text, finish, status, regions))
+                if banded:
+                    (text, finish, status, regions), band_trail = banded
+            # 附加调用只持有目标模型的槽，避免两份材料交叉等待。
+            if fallback and backup and 'masked' in backup:
+                raw, mime = backup['masked']
+                data['image'] = qr_codes.data_url(raw, mime)
+            # 增强图已重试过的页不再叠加备用模型，避免同一页多重重试。
+            if finish in ('repetition', 'length_repetition') and not (trail and trail['tries']):
+                rescue = self._extra_page(loop_id, config, held, data, len(raw), frame, extra_prompt)
+                if rescue:
+                    extra, result = rescue
+                    if result[1:3] == ('stop', 'done'):
+                        config = extra
+                        text, _, status, regions = result
+                        finish = 'loop_fallback'
+                        new_label = extra.model_label + '（原模型重复循环，已改用备用模型）'
+                    else:
+                        logging.warning('loop_fallback_incomplete page_id=%s', page_id)
+            if financial and status in ('done', 'truncated') and not config.mock:
+                checked = self._recheck(page_id, held, raw, angle, text, regions)
+                if checked:
+                    text, regions, review = checked
+                    if review['result'] == 'corrected':
+                        changes = '；'.join('{}{} {}→{}'.format(c['item'], ('期末', '期初')[c['col']],
+                                                               c['before'], c['after']) for c in review['applied'][:3])
+                        new_label = (new_label or label) + '（局部复核修正：' + changes + (
+                            ' 等' if len(review['applied']) > 3 else '') + '）'
+            if status in ('done', 'truncated'):
+                compared = self._extra_page(compare_id, config, held, data, len(raw), frame, extra_prompt)
+                if compared:
+                    extra, result = compared
+                    compare_text, compare_label = result[0], extra.model_label
         except ServiceError as exc:
             error = exc
         except Exception:
@@ -550,8 +585,216 @@ class QueueWorker:
                 return
             self.finish(page_id, page, attempt, started, error, text if not error else None,
                         finish if not error else None, status if not error else None,
-                        regions if not error else None)
+                        regions if not error else None, new_label, compare_text, compare_label, trail, review,
+                        band_trail)
             self._release_deferred(page['api_client_id'])
+
+    @staticmethod
+    def _page_result(text, finish, usage, config, frame):
+        text, regions = render(text)
+        regions = image_trim.map_regions(regions, frame)
+        if regions is None and not config.mock:
+            text = tidy(text)
+            # 契约修订 25：常规识别的重复循环同样压缩（版面分析已在 layout_client 中按区块处理）。
+            text, repeated = collapse_repeats(text)
+            if repeated:
+                # 契约修订 26：循环到长度上限时两个原因都保留（length_repetition），仍按 length 自动分段。
+                finish = 'length_repetition' if finish == 'length' else 'repetition'
+            # 契约修订 26：常规识别也还原被误当公式的数字与符号（含 \( \)、\[ \] 定界符）。
+            text = plain_inline_math(text)
+        status = 'truncated' if finish in TRUNCATED_REASONS else ('empty' if not text.strip() else 'done')
+        completion_tokens = usage.get('completion_tokens') if isinstance(usage, dict) else None
+        if (not config.mock and finish not in TRUNCATED_REASONS and status != 'empty' and
+                type(completion_tokens) in (int, float) and
+                completion_tokens >= NEAR_LIMIT_RATIO * config.max_tokens):
+            status, finish = 'truncated', 'near_limit'
+        if not config.mock and not text and finish != 'table_sparse':
+            status = 'empty'
+        return text, finish, status, regions
+
+    def _table_retry(self, page_id, config, data, raw, frame, first, financial):
+        """契约修订 29/30：版面分析表格缺失时，用增强图（只发给模型，原件不动）
+        重识别并择优。返回 (选中的页结果, 记录)；未触发时记录为 None。"""
+        def measure(variant, label, result, started):
+            entry = dict(variant=variant, label=label, finish=result[1],
+                         amounts=len(checks.MONEY.findall(checks.visible(result[0] or ''))),
+                         ms=int((time.monotonic() - started) * 1000))
+            if financial:
+                entry.update(checks.financial_score(result[0]))
+            return entry
+
+        def complete(entry):
+            if entry['finish'] == 'table_sparse':
+                return False
+            return not financial or (entry['executed'] > 0 and entry['failed'] == 0
+                                     and entry['keys'] == entry['expected'])
+
+        def rank(entry):
+            # 依次比：表格结构完整、勾稽可执行且全部相符、关键字段数、相符减不符、可执行数、金额数。
+            structure = entry['finish'] != 'table_sparse'
+            if not financial:
+                return structure, entry['amounts']
+            verified = entry['executed'] > 0 and entry['failed'] == 0
+            return (structure, verified, entry['keys'], entry['passed'] - entry['failed'],
+                    entry['executed'], entry['amounts'])
+
+        entries = [measure('original', '原图', first, time.monotonic())]
+        entries[0]['ms'] = None
+        # 契约修订 30：勾稽不符改由局部复核处理，整页增强只用于表格缺失。
+        limit = getattr(config, 'table_retry_limit', 3)
+        if first[1] != 'table_sparse' or type(limit) is not int or limit <= 0:
+            return first, None
+        trail = dict(trigger='table_sparse', limit=limit, tries=0)
+        results = [first]
+        for kind, label in pdf_render.ENHANCEMENTS[:limit]:
+            image = pdf_render.enhance(raw, kind)
+            if image is None:
+                continue
+            started = time.monotonic()
+            trail['tries'] += 1
+            try:
+                reply = self._recognize(dict(data, image=qr_codes.data_url(image, 'image/jpeg')), len(image),
+                                        self.slots, admitted=True, config=config, raw=True)
+            except ServiceError as exc:
+                # 服务出错不再继续增强重试，保留已有结果，也不触发版面分析失败回退。
+                entries.append(dict(variant=kind, label=label, error=exc.code,
+                                    ms=int((time.monotonic() - started) * 1000)))
+                break
+            results.append(self._page_result(*reply, config, frame))
+            entries.append(measure(kind, label, results[-1], started))
+            if complete(entries[-1]):
+                break
+        scored = [(entry, result) for entry, result in zip([e for e in entries if 'error' not in e], results)]
+        best, chosen = max(scored, key=lambda pair: rank(pair[0]))
+        if trail['tries'] == 0:
+            reason = '缺少图像处理组件或图片无法增强，未重试'
+        elif best['variant'] == 'original':
+            reason = '增强图均未优于原图，保留原图结果'
+        elif complete(best):
+            reason = ('表格完整、关键字段齐全、勾稽 {passed}/{executed} 项相符'.format(**best)
+                      if financial else '表格完整') + ('，提前结束' if best is entries[-1] else '')
+        else:
+            reason = '均未完全通过，按结构、关键字段与勾稽结果择优'
+        trail.update(attempts=entries, chosen=best['variant'], chosen_label=best['label'], reason=reason)
+        logging.info('table_retry page_id=%s %s', page_id, json.dumps(trail, ensure_ascii=False))
+        return chosen, trail
+
+    def _band_retry(self, page_id, config, data, raw, first):
+        """契约修订 31：常规识别输出过长或循环时按条带重识别。返回 (选中的页结果, 记录)；未启用返回 None。
+        第一条带用本页已占的名额；空闲名额能拿到几个就并行几路，拿不到就依次识别，不挤占排队的其他页。"""
+        depth = getattr(config, 'band_retry_depth', 2)
+        if type(depth) is not int or depth <= 0 or getattr(config, 'protocol', '') == 'paddlex_layout':
+            return None
+        trail = dict(trigger=first[1], depth=depth)
+        ink = pdf_render.ink_rows(raw)
+        if ink is None:
+            trail.update(chosen='original', reason='缺少图像处理组件或图片无法读取，未分条带')
+            logging.info('band_retry page_id=%s %s', page_id, json.dumps(trail, ensure_ascii=False))
+            return first, trail
+        model_id, model_limit = model_key(config)
+        strip_config = bands.band_config(config)
+        extra = 0
+        try:
+            while extra < bands.parts_for(first[1]) - 1:
+                if not self.slots.acquire(blocking=False):
+                    break
+                if not self.model_slots.acquire(model_id, model_limit, timeout=0):
+                    self.slots.release()
+                    break
+                extra += 1
+
+            def call(image):
+                payload = dict(data, image=qr_codes.data_url(image, 'image/jpeg'))
+                payload.pop('_qr_boxes', None)
+                return self._recognize(payload, len(image), self.slots, admitted=True, config=strip_config)
+
+            def mapper(function, items):
+                if extra == 0 or len(items) == 1:
+                    return [function(item) for item in items]
+                with ThreadPoolExecutor(max_workers=min(extra + 1, len(items))) as pool:
+                    return list(pool.map(function, items))
+            try:
+                outcome = bands.run(raw, ink, first[1], depth, call, mapper, config.max_tokens)
+            except Exception as exc:  # 条带出错不影响原结果
+                logging.warning('band_retry_failed page_id=%s error=%s', page_id, type(exc).__name__)
+                trail.update(chosen='original', reason='分条带识别出错，保留原结果')
+                return first, trail
+        finally:
+            for _ in range(extra):
+                self.slots.release()
+                self._release_model(model_id)
+        text = plain_inline_math(outcome['text'])
+        trail.update(calls=outcome['calls'], lanes=extra + 1, segments=outcome['segments'],
+                     attempts=outcome['attempts'], complete=outcome['complete'])
+        if outcome['complete'] and text.strip():
+            chosen, reason = (text, 'band_split', 'done', None), '各条带均完整识别'
+        elif bands.content_lines(text) > bands.content_lines(first[0]):
+            chosen, reason = (text, 'band_partial', 'truncated', None), '部分条带仍不完整，但内容多于原结果'
+        else:
+            chosen, reason = first, '条带结果不比原结果完整，保留原结果'
+        trail.update(chosen='bands' if chosen is not first else 'original', reason=reason)
+        logging.info('band_retry page_id=%s %s', page_id, json.dumps(trail, ensure_ascii=False))
+        return chosen, trail
+
+    def _recheck(self, page_id, held, raw, angle, text, regions):
+        """契约修订 30：勾稽不符时用复核模型局部重读。未启用、无不符或模型不可用时返回 None。"""
+        target = getattr(self.config, 'recheck_model_id', -1)
+        if type(target) is not int or target < 0 or not recheck.targets(text)[0]:
+            return None
+        try:
+            with self.db.lock:
+                profile = ModelProfiles(self.config).get(target)
+                if profile['protocol'] == 'paddlex_layout':
+                    return None
+                config = self.config.snapshot(profile)
+            if held:
+                self._release_model(held.pop())
+            if not self.model_slots.acquire(target, config.model_concurrency, timeout=config.queue_wait_seconds):
+                raise ServiceError('BUSY', '模型繁忙', 429)
+        except Exception as exc:
+            logging.warning('recheck_unavailable page_id=%s error=%s', page_id, type(exc).__name__)
+            return None
+
+        def call(question, image, max_tokens):
+            config.prompt, config.max_tokens = question, max_tokens
+            data = dict(image=qr_codes.data_url(image, 'image/jpeg'), filename='recheck', page=1, pages=1,
+                        request_id=str(page_id))
+            return self._recognize(data, len(image), self.slots, admitted=True, config=config, raw=True)[0]
+        try:
+            text, regions, review = recheck.run(text, regions, raw, angle, call)
+        except Exception as exc:
+            logging.warning('recheck_failed page_id=%s error=%s', page_id, type(exc).__name__)
+            return None
+        finally:
+            self._release_model(target)
+        review['model'] = config.model_label
+        logging.info('recheck page_id=%s %s', page_id, json.dumps(review, ensure_ascii=False))
+        return text, regions, review
+
+    def _extra_page(self, target, current, held, data, size, frame, prompt=None):
+        if type(target) is not int or target < 0 or target == model_key(current)[0]:
+            return None
+        try:
+            with self.db.lock:
+                profile = ModelProfiles(self.config).get(target)
+                if profile['protocol'] == 'paddlex_layout':
+                    return None
+                config = self.config.snapshot(profile)
+            if (prompt or '').strip():
+                config.prompt = prompt
+            if held:
+                self._release_model(held.pop())
+            if not self.model_slots.acquire(target, config.model_concurrency, timeout=config.queue_wait_seconds):
+                raise ServiceError('BUSY', '模型繁忙', 429)
+            try:
+                result = self._recognize(dict(data), size, self.slots, admitted=True, config=config, raw=True)
+            finally:
+                self._release_model(target)
+            return config, self._page_result(*result, config, frame)
+        except Exception as exc:
+            logging.warning('extra_ocr_failed page_id=%s model_id=%s error=%s',
+                            data['request_id'], target, type(exc).__name__)
+            return None
 
     def _layout_config(self, page, routed, strategy=None):
         """复杂版面材料的调用配置；材料不走复杂版面或未配置服务时返回 None。
@@ -593,7 +836,8 @@ class QueueWorker:
             self._release_model(model_id)
         return text, 'layout_fallback' if finish == 'stop' else finish, usage
 
-    def finish(self, page_id, page, attempt, started, error, text, finish, status, regions=None):
+    def finish(self, page_id, page, attempt, started, error, text, finish, status, regions=None,
+               new_label=None, compare_text=None, compare_label=None, trail=None, review=None, band_trail=None):
         with self.db.transaction():
             current = self.db.one('SELECT * FROM pages WHERE id=?', (page_id,))
             if current['status'] != 'recognizing' or current['attempts'] != attempt:
@@ -607,13 +851,17 @@ class QueueWorker:
             else:
                 self.last_ok_at, self.last_error = now(), None
                 unchanged = current['text'] == current['model_text'] or current['text'] is None
-                self.db.execute('UPDATE pages SET regions=?,status=?,model_text=?,text=?,finish_reason=?,latency_ms=?, '
+                self.db.execute('UPDATE pages SET model_label=COALESCE(?,model_label),compare_text=?,compare_label=?,'
+                                'regions=?,status=?,model_text=?,text=?,finish_reason=?,latency_ms=?, '
                                 'error_code=NULL,error_message=NULL,version=version+1,updated_at=? WHERE id=?',
-                                (json.dumps(regions, ensure_ascii=False) if regions else None,
+                                (new_label, compare_text, compare_label, json.dumps(regions, ensure_ascii=False) if regions else None,
                                  status, text, text if unchanged else current['text'], finish, latency, now(), page_id))
             self.db.execute('UPDATE documents SET updated_at=? WHERE id=?',
                             (now(), page['document_id']))
             owner = self.db.one('SELECT * FROM users WHERE id=?', (page['user_id'],))
             audit.write(self.db, 'recognize_failed' if error else 'recognize_done', owner,
                         batch_id=page['batch_id'], document_id=page['document_id'], page_no=current['page_no'],
-                        detail={'code': error.code} if error else {'status': status})
+                        detail={'code': error.code} if error else
+                        dict({'status': status}, **({'table_retry': trail} if trail else {}),
+                             **({'recheck': review} if review else {}),
+                             **({'band_retry': band_trail} if band_trail else {})))

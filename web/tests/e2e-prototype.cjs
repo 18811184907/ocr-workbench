@@ -94,6 +94,16 @@ async function resultViewFlow(b,p,temp){
   assert.equal(await b.evaluate('getComputedStyle(document.querySelector("#parsed-text table")).fontSize'),'20px');
   await b.fill('#font-size','15');
   await p.shot('result-table',1536,900,name);
+  // 宽长表：横向滚动条浮在文本区底部并与表格同步（2026-12-17 使用者要求）。
+  await b.evaluate(`(()=>{const t=document.querySelector('#parsed-text .result-table table');t.style.minWidth='3000px';
+    const body=t.tBodies[0];for(let i=0;i<60;i++)body.append(body.rows[0].cloneNode(true))})()`);
+  await wait(()=>b.evaluate(`!document.querySelector('#parsed-text .table-float-scroll').hidden`),'float scrollbar');
+  const rail=await b.evaluate(`(()=>{const r=document.querySelector('#parsed-text .table-float-scroll');r.scrollLeft=500;
+    return {rail:r.getBoundingClientRect().bottom,box:document.querySelector('#parsed-text').getBoundingClientRect().bottom}})()`);
+  assert.ok(Math.abs(rail.rail-rail.box)<=2,'float scrollbar pinned to bottom '+JSON.stringify(rail));
+  await wait(()=>b.evaluate(`document.querySelector('#parsed-text .result-table .result-block-content').scrollLeft===500`),
+    'table follows float scrollbar');
+  await p.shot('result-table-wide',1536,900,name);
   await b.click('#parsed-text .result-table .block-edit');
   assert.equal(await b.evaluate(`(()=>{const e=document.querySelector('#text-editor');
     return e.value.slice(e.selectionStart,e.selectionEnd).startsWith('| 项目 |')})()`),true);
@@ -104,7 +114,7 @@ async function resultViewFlow(b,p,temp){
   const malicious='| 字段 |\n| --- |\n| '+attack+' |\n\n'+attack;
   await p.edit(malicious);await b.click('#edit-toggle');
   assert.equal(await b.evaluate(`document.querySelectorAll('#parsed-text script,#parsed-text img,#parsed-text iframe,'+
-    '#parsed-text [style],#parsed-text [href],#parsed-text [onerror]').length`),0);
+    '#parsed-text .result-block-content [style],#parsed-text [href],#parsed-text [onerror]').length`),0);
   assert.equal(await b.evaluate('window.t19Xss===undefined'),true);
 
 }
@@ -243,6 +253,26 @@ async function pendingFlow(b,p,temp){
   await wait(async()=>(await b.evaluate(footStates))[0]==='','footer state cleared when done');
   await b.evaluate(`window.fetch=window.t27Fetch`);
 }
+// 模拟模式下通过人工编辑产生真实的服务端核验提示。
+async function crosscheckFlow(b,p){
+  const original=(await p.detail('pending-proto.png')).pages[0].text;
+  await p.edit(['甲ת֧','乙ת֧','丙ת֧','丁ת֧'].join('\n'));
+  const toggle='#page-hint button',rows='#page-hint .check-row';
+  await wait(()=>b.visible(toggle),'check warnings collapsed');
+  assert.equal(await b.text(toggle),'自动核对发现 4 处疑点，请对照原件确认 · 展开 ▾');
+  await p.shot('check-panel',1536,900,'pending-proto.png');
+  assert.equal(await b.visible(rows),false);
+  await b.click(toggle);
+  await wait(()=>b.visible(rows),'check warnings expanded');
+  assert.equal(await b.evaluate('document.querySelectorAll("#page-hint .check-row").length'),4);
+  assert.match(await b.text(rows),/异常字符/);
+  assert.doesNotMatch(await b.text('#page-hint .check-text'),/^第 \d+ 页/);
+  await p.shot('check-panel-open',1536,900,'pending-proto.png');
+  await b.click(toggle);
+  await wait(async()=>!await b.visible(rows),'check warnings collapsed again');
+  await p.edit(original);
+  await wait(async()=>!await b.visible('#page-hint'),'warnings cleared after edit');
+}
 async function main(){
   const session=await start(),{browser:b,page:p,temp}=session;
   try{
@@ -302,6 +332,7 @@ async function main(){
     await resultViewFlow(b,p,temp);
     await sourceLocateFlow(b,p,temp);
     await pendingFlow(b,p,temp);
+    await crosscheckFlow(b,p);
     await p.route('home');
     for(const [w,h] of [[1536,900],[1366,768]])await p.shot('home',w,h);
     // 首页展示启用的材料类别（修订 24），原示例卡片已去掉。
@@ -314,6 +345,8 @@ async function main(){
     await wait(async()=>(await p.detail(names[0])).pages[0].text===edited,'saved to server');
     await p.reload();await wait(()=>b.visible('#home'),'home after refresh');await p.route('workspace');await wait(async()=>/proto-main/.test(await b.text('#document-list')),'refresh document list');await b.clickText('#document-list button b',names[0]);await wait(async()=>(await b.text('#current-name'))===names[0],'reopen after refresh');
     assert.equal((await p.detail(names[0])).pages[0].text,edited);
+    await b.click('#upload-work');await wait(async()=>await b.visible('#home')&&await b.evaluate(`document.activeElement&&document.activeElement.id==='upload-home'`),'workspace upload goes to home upload area');
+    await p.route('workspace');await b.clickText('#document-list button b',names[0]);await wait(async()=>(await b.text('#current-name'))===names[0],'reopen after upload jump');
     await b.click('#recognize');await wait(()=>b.visible('#recognize-dialog'),'recognize dialog');await b.click('#recognize-scope-all');await b.click('#apply-recognize');await wait(async()=>/人工修改/.test(await b.text('#toast')),'manual edit rejection');
     assert.equal((await p.detail(names[0])).pages[0].text,edited,'manual text retained');
     await b.click('#reset-text');await wait(()=>b.visible('#reset-dialog'),'restore dialog');await b.click('#apply-reset');await wait(async()=>(await p.detail(names[0])).pages[0].text===first.pages[0].model_text,'restore original');

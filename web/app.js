@@ -123,6 +123,14 @@
   });
   for(const b of document.querySelectorAll('[data-route]'))
     b.onclick = ui.guard(() => route(b.dataset.route));
+  // 2026-12-17 使用者要求：工作台「上传材料」回到首页上传区，便于选择类别、复杂版面和补充说明。
+  $('upload-work').onclick = ui.guard(async () => {
+    await route('home');
+    if(routeName !== 'home')
+      return;
+    $('drop-zone').scrollIntoView({block: 'center'});
+    $('upload-home').focus();
+  });
   $('user-menu-btn').onclick = () => {
     const menu = $('user-menu');
     menu.hidden = !menu.hidden;

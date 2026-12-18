@@ -3,7 +3,7 @@ import json
 import difflib
 import re
 
-from . import audit
+from . import audit, checks
 from .db import now
 from .ocr_client import ServiceError
 
@@ -71,7 +71,11 @@ PAGE_WARNINGS = {
     'length': '模型输出达到长度上限，内容可能不完整',
     'near_limit': '模型输出接近长度上限，内容可能不完整',
     'repetition': '模型输出出现重复循环，已压缩，内容可能不完整',
+    'loop_fallback': '原模型输出重复循环，本页已改用备用模型识别',
+    'table_sparse': '表格内容疑似缺失，请对照原件核对或重新识别',
     'layout_fallback': '版面分析失败，本页已按常规识别',
+    'band_split': '整页输出过长或循环，本页已自动分条带识别并拼接，请留意切缝处',
+    'band_partial': '分条带识别后仍有部分条带不完整，请对照原件核对',
     'empty_merged_cell': '表格有空的合并单元格，请对照原件核对',
 }
 
@@ -97,6 +101,19 @@ def page_warnings(finish_reason, text=None):
     if text and _has_empty_merged_cell(text):
         codes.append('empty_merged_cell')
     return [dict(code=code, message=PAGE_WARNINGS[code]) for code in codes if code in PAGE_WARNINGS]
+
+
+def check_options(db, config, doc):
+    strategy = load_strategy(doc)
+    if strategy is None:
+        strategy = db.one('SELECT code FROM categories WHERE name=?', (doc['category'],)) or {}
+    bank = strategy.get('code') == 'bank_statement' and getattr(config, 'statement_check', True)
+    financial = strategy.get('code') == 'financial_statement' and getattr(config, 'financial_check', True)
+    return bank, financial
+
+
+def document_checks(db, config, doc, pages):
+    return checks.evaluate(pages, *check_options(db, config, doc))
 
 
 def fail(code='BAD_REQUEST', message='请求参数无效', status=400):
@@ -144,15 +161,30 @@ class Documents:
                       image_purged=any(p['image_purged_at'] for p in pages),
                       editable=doc['user_id'] == user['id'] and not doc['deleted_at'])
         if detail:
+            warnings = document_checks(self.db, self.worker.config, doc, pages)
             result.update(fields=json.loads(doc['fields_json']), checklist=json.loads(doc['checklist_json']),
-                          pages=[self.page_detail(p) for p in pages])
+                          pages=[self.project_page(p, w) for p, w in zip(pages, warnings)])
         return result
 
+    def page_detail(self, page):
+        doc = self.db.one('SELECT category,strategy FROM documents WHERE id=?', (page['document_id'],))
+        bank, financial = check_options(self.db, self.worker.config, doc)
+        if financial:
+            pages = self.db.query('SELECT page_no,text,status FROM pages WHERE document_id=? AND page_no<>?',
+                                  (page['document_id'], page['page_no']))
+            pages = sorted([*pages, page], key=lambda p: p['page_no'])
+            groups = checks.evaluate(pages, bank, financial)
+            return self.project_page(page, groups[pages.index(page)])
+        previous = self.db.one('SELECT page_no,text,status FROM pages WHERE document_id=? AND page_no=?',
+                               (page['document_id'], page['page_no'] - 1))
+        pages = [previous, page] if previous else [page]
+        return self.project_page(page, checks.evaluate(pages, bank)[-1])
+
     @staticmethod
-    def page_detail(page):
+    def project_page(page, warnings=()):
         keys = ('id', 'page_no', 'status', 'finish_reason', 'latency_ms', 'error_code', 'error_message', 'attempts', 'version', 'model_label')
         result = {key: page[key] for key in keys}
-        result['warnings'] = page_warnings(page['finish_reason'], page['text'])
+        result['warnings'] = page_warnings(page['finish_reason'], page['text']) + list(warnings)
         regions = None
         if page['text'] == page['model_text'] and page.get('regions'):
             try:
@@ -182,6 +214,12 @@ class Documents:
         return batch
 
     def event(self, action, doc, user, ip, page=None, detail=None):
+        # 这些事件与重识别请求或分段结果在同一事务内提交。
+        if action == 'recognize_request':
+            self.db.execute("UPDATE pages SET compare_text=NULL,compare_label=NULL "
+                            "WHERE document_id=? AND status='queued'", (doc['id'],))
+        elif action == 'recognize_split':
+            self.db.execute('UPDATE pages SET compare_text=NULL,compare_label=NULL WHERE id=?', (page['id'],))
         audit.write(self.db, action, user, ip, batch_id=doc['batch_id'], document_id=doc['id'],
                     page_no=page['page_no'] if page else None, detail=detail)
 
@@ -213,7 +251,7 @@ class Documents:
             self.db.execute("UPDATE documents SET category_status='classifying',classify_result=NULL,"
                             "version=version+1,updated_at=? WHERE id=?", (now(), doc['id']))
             doc['category_status'] = 'classifying'
-        self.db.execute("UPDATE pages SET image_path=?,image_mime=?,image_bytes=?,image_sha256=?,image_purged_at=NULL,"
+        self.db.execute("UPDATE pages SET image_path=?,image_mime=?,image_bytes=?,image_sha256=?,image_purged_at=NULL,compare_text=NULL,compare_label=NULL,"
                         "status=?,version=version+1,updated_at=? WHERE id=?",
                         (path, mime, raw_size, sha, 'queued' if routed else 'waiting', now(), page['id']))
         self.reset_review(doc, user, ip)

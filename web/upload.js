@@ -5,7 +5,7 @@
     const api = options.api, ui = OCRUI, work = options.work;
     let busy = false;
     const pending = new Map();
-    const pickers = ['upload-category', 'upload-category-work'];
+    const pickers = ['upload-category'];
     const batches = new Map();
     let categories = [], selection = null, refreshSerial = 0, batchKey = '';
     let loadingCategories = Promise.resolve();
@@ -179,8 +179,7 @@
         if(smart) {
           const option = document.createElement('option');
           option.value = '智能识别';
-          // 工作台侧栏窄，小下拉框不带「推荐」字样。
-          option.textContent = id === 'upload-category-work' ? '智能识别' : '智能识别（推荐）';
+          option.textContent = '智能识别（推荐）';
           select.appendChild(option);
         }
         const auto = document.createElement('option');
@@ -200,7 +199,6 @@
       renderShowcase(items);
       await refreshModels();
       ui.$('upload-category-row').hidden = !items.length;
-      ui.$('upload-category-work').hidden = !items.length;
       updateNote();
       updateLayout();
       if(work.refreshClassification)
@@ -452,8 +450,8 @@
         input.click();
       });
     }
-    for(const id of ['upload-home', 'upload-work'])
-      ui.$(id).onclick = () => ui.$('file-input').click();
+    // 工作台侧栏的「上传材料」跳转首页上传区（app.js），在首页选好类别等选项后再选文件。
+    ui.$('upload-home').onclick = () => ui.$('file-input').click();
     ui.$('file-input').onchange = ui.guard(e => importFiles(e.target.files));
     for(const name of ['dragenter', 'dragover'])
       ui.$('drop-zone').addEventListener(name, e => {

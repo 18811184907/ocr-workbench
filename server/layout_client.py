@@ -354,9 +354,23 @@ def _with_codes(blocks, codes, width, height, angle, skip):
     return result
 
 
-def to_grounded(result, flags=None, skip=None, qr_boxes=None):
+def _check_table(content, text, box, width, height, flags, stats):
+    # 合并单元格保留 HTML，只数行内可见数字，忽略 colspan 等属性。
+    rows = re.sub(r'</tr\s*>', '\n', text, flags=re.I)
+    rows = re.sub(r'<[^>]*>', '', rows)
+    count = sum(bool(re.search(r'\d', line)) for line in rows.splitlines())
+    if stats is not None:
+        stats['table_rows'] = stats.get('table_rows', 0) + count
+    large = (box and _number(width) and _number(height) and width > 0 and height > 0
+             and max(0, box[2]-box[0]) * max(0, box[3]-box[1]) >= width * height * .15)
+    if (large and count <= 2) or re.search(r'<nl\s*/?>', content, re.I):
+        if 'table_sparse' not in flags:
+            flags.append('table_sparse')
+
+
+def to_grounded(result, flags=None, skip=None, qr_boxes=None, stats=None):
     """产线返回的 result → 带坐标标签的文本。缺区块列表时退回产线 Markdown（无坐标）。
-    flags（列表）收集处理中发现的问题，目前只有 'repetition'（压缩过重复循环）。"""
+    flags 收集重复循环与疑似缺表标记，stats 记录全页表格数据行数。"""
     pages = result.get('layoutParsingResults') if isinstance(result, dict) else None
     if not isinstance(pages, list) or not pages or not isinstance(pages[0], dict):
         raise ValueError('layoutParsingResults missing')
@@ -386,6 +400,8 @@ def to_grounded(result, flags=None, skip=None, qr_boxes=None):
             group = block.get('group_id')
             owner = groups.get(group) if _number(group) else None
             if not content.strip():
+                if label == 'table' and flags is not None:
+                    _check_table(content, '', box, width, height, flags, stats)
                 if owner is not None and box and owner[1]:
                     owner[1] = [min(owner[1][0], box[0]), min(owner[1][1], box[1]),
                                 max(owner[1][2], box[2]), max(owner[1][3], box[3])]
@@ -398,6 +414,8 @@ def to_grounded(result, flags=None, skip=None, qr_boxes=None):
                 continue  # 透印、底纹等误检块：检测置信度低且识别陷入重复循环，整块丢弃
             if flags is not None:
                 flags.extend(block_flags)
+                if label == 'table':
+                    _check_table(content, entry[2], box, width, height, flags, stats)
             entries.append(entry)
             if _number(group) and group not in groups:
                 groups[group] = entry
@@ -409,6 +427,8 @@ def to_grounded(result, flags=None, skip=None, qr_boxes=None):
                 safe, _det(*_unrotate(box, angle, width, height)), text))
         if parts:
             return '\n'.join(parts)
+        if not has_markdown and flags is not None and 'table_sparse' in flags:
+            return ''
     text = markdown.get('text') if isinstance(markdown, dict) else None
     if not isinstance(text, str):
         raise ValueError('markdown text missing')

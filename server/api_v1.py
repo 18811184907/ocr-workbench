@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from .categories import Categories
 from .db import now
-from .documents import fail, layout_state, page_warnings
+from .documents import fail, layout_state, page_warnings, document_checks
 from .maintenance import operation_guard
 from .ocr_client import ServiceError
 
@@ -47,12 +47,13 @@ class Jobs:
         self.wait_lock = threading.Lock()
 
     def project(self, doc):
-        rows = self.db.query('SELECT page_no,status,model_text,finish_reason,error_code,error_message,updated_at FROM pages '
+        rows = self.db.query('SELECT page_no,status,model_text AS text,compare_text,finish_reason,error_code,error_message,updated_at FROM pages '
                              'WHERE document_id=? ORDER BY page_no', (doc['id'],))
         status = status_of(doc, rows)
-        pages = [dict(page_no=p['page_no'], status=p['status'], text=p['model_text'] or '',
+        warnings = document_checks(self.db, self.app.config, doc, rows)
+        pages = [dict(page_no=p['page_no'], status=p['status'], text=p['text'] or '',
                       error_code=p['error_code'], error_message=p['error_message'],
-                      warnings=page_warnings(p['finish_reason'], p['model_text'])) for p in rows]
+                      warnings=page_warnings(p['finish_reason'], p['text']) + w) for p, w in zip(rows, warnings)]
         candidates = json.loads(doc['classify_result'] or '{}').get('candidates') or []
         classification = dict(source=doc['category_source'], candidates=candidates,
                               p=candidates[0].get('p') if candidates else None)

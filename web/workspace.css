@@ -525,7 +525,62 @@
 }
 
 .page-status-line #page-hint {
+  white-space: pre-line;
+  max-height: 16em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.5;
   color: #ba8744;
+}
+
+/* 自动核对疑点：标题一行，逐条为「类型标签 + 说明」，正文用深灰便于阅读。 */
+.page-status-line .check-panel {
+  white-space: normal;
+  margin-top: 2px;
+}
+
+.page-status-line .check-summary {
+  font-size: 12px;
+  font-weight: 600;
+  color: #b0742a;
+  padding: 0;
+  min-height: 0;
+  text-align: left;
+}
+
+.page-status-line .check-rows {
+  margin-top: 4px;
+  border-left: 2px solid #f0d9b5;
+  padding-left: 8px;
+}
+
+.page-status-line .check-row {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 3px 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #4a5163;
+}
+
+.page-status-line .check-row + .check-row {
+  border-top: 1px dashed #eceef4;
+}
+
+.page-status-line .check-tag {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 3px;
+  background: #fdf3e3;
+  color: #a86a1f;
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+.page-status-line .check-text {
+  min-width: 0;
 }
 
 .page-status-line #text-origin {

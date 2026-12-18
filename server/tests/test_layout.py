@@ -18,7 +18,8 @@ from server.ocr_client import ServiceError, recognize
 def layout_reply(blocks=None, width=1000, height=2000, error=0):
     blocks = blocks if blocks is not None else [
         dict(block_label='doc_title', block_bbox=[100, 100, 900, 200], block_order=1, block_content='虚构标题'),
-        dict(block_label='table', block_bbox=[100, 1000, 900, 1400], block_order=None,
+        # 正常小表占页 14%，大表少行的重试另见 test_crosscheck_r2。
+        dict(block_label='table', block_bbox=[100, 1000, 800, 1400], block_order=None,
              block_content='<table><tr><th>项目</th><th>金额</th></tr><tr><td>甲</td><td>1.00</td></tr></table>'),
         dict(block_label='number', block_bbox=[480, 1950, 520, 1990], block_order=None, block_content='3'),
     ]
@@ -588,7 +589,7 @@ class LayoutMigrationTest(unittest.TestCase):
             for _ in range(2):
                 db = database(self, folder)
                 try:
-                    self.assertEqual(db.one('SELECT version FROM schema_version')['version'], 12)
+                    self.assertEqual(db.one('SELECT version FROM schema_version')['version'], 13)
                     self.assertEqual(db.one('SELECT name FROM model_profiles WHERE id=7')['name'], '旧模型')
                     db.execute("UPDATE model_profiles SET protocol='paddlex_layout' WHERE id=7")
                     db.execute("UPDATE model_profiles SET protocol='openai' WHERE id=7")

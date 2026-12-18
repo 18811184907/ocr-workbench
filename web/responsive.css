@@ -540,8 +540,31 @@ html {
 }
 
 #parsed-text .result-table .result-block-content {
+  /* 宽表只横向滚动；自身滚动条隐藏，改用浮在文本区底部的滚动条（2026-12-17 使用者要求）。 */
   overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
   white-space: normal;
+  overflow-wrap: normal;
+}
+
+#parsed-text .result-table .result-block-content::-webkit-scrollbar {
+  display: none;
+}
+
+/* 表格可见时贴在文本区可视范围底部，与表格横向滚动同步。 */
+#parsed-text .table-float-scroll {
+  /* 抵消文本区 24px 底部内边距，贴到可视范围最底下。 */
+  position: sticky;
+  bottom: -24px;
+  z-index: 2;
+  overflow-x: auto;
+  overflow-y: hidden;
+  background: rgba(255, 255, 255, .92);
+}
+
+#parsed-text .table-float-scroll > div {
+  height: 1px;
 }
 
 #parsed-text table {
@@ -563,6 +586,13 @@ html {
 #parsed-text th {
   font-weight: 600;
   background: #f6f7fb;
+}
+
+/* 金额等不含空格的数字不在单元格内断开；中文项目名照常换行。 */
+#parsed-text .result-table td,
+#parsed-text .result-table th {
+  overflow-wrap: normal;
+  word-break: normal;
 }
 
 #parsed-text .result-block-head {
@@ -734,6 +764,10 @@ html {
 
   .reading {
     padding: 18px;
+  }
+
+  #parsed-text .table-float-scroll {
+    bottom: -18px;
   }
 
   .sidebar-foot {
@@ -1235,6 +1269,8 @@ html {
 }
 .page-status-line>span:not(:empty)+span:not(:empty)::before { content: "\00b7 "; }
 .page-status-line #save-hint { font-size: inherit; padding: 0; color: inherit; }
+/* 提示与核对疑点单独占一整行，排在页状态信息下方。 */
+.page-status-line #page-hint { order: 1; flex-basis: 100%; }
 .page-status-line #save-hint:disabled { opacity: 1; cursor: default; }
 #workspace .result-tools [aria-pressed=true] { color: var(--blue); background: #eeefff; }
 @media(max-width:760px) {

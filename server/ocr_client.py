@@ -209,9 +209,9 @@ def recognize(data, size, config, mock=False):
         if protocol == 'paddlex_layout':
             if result.get('errorCode') not in (0, None):
                 raise ValueError('layout service error')
-            flags = []
+            flags, stats = [], {}
             text = layout_client.to_grounded(result['result'], flags, layout_client.skip_labels(config),
-                                             qr_boxes=data.get('_qr_boxes'))
+                                             qr_boxes=data.get('_qr_boxes'), stats=stats)
             confidence = layout_client.det_confidence(result['result'])
             probe = getattr(config, 'layout_probe', None)
             if isinstance(probe, list):
@@ -231,7 +231,13 @@ def recognize(data, size, config, mock=False):
                                 angle, confidence, retry.layout_probe[0])
                     return plain
             # 契约修订 25：压缩过重复循环的页记 repetition，队列据此标为「可能截断」。
-            return text, 'repetition' if flags else 'stop', None
+            # 契约修订 30：转正角度随用量返回，供局部复核把裁图转正。
+            extra = {'angle': angle} if angle else None
+            if 'repetition' in flags:
+                return text, 'repetition', extra
+            if 'table_sparse' in flags:
+                return text, 'table_sparse', dict(stats, **(extra or {}))
+            return text, 'stop', extra
         if protocol == 'anthropic':
             text = result['content']
             finish = 'length' if result.get('stop_reason') == 'max_tokens' else 'stop'

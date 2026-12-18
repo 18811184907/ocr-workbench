@@ -45,3 +45,4 @@ qa/stress/results/
 qa/qrcode/samples/
 qa/qrcode/out/
 qa/qrcode/out-codex/
+qa/crosscheck/out/

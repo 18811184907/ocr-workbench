@@ -104,6 +104,8 @@ test('v2 核对放行列出异常页且不接受空文稿',()=>{
  a.deepEqual(c.reviewReadiness([{page_no:2,status:'truncated',text:'补全'},{page_no:3,status:'done',text:''}]),{allowed:false,warnings:[2],blocked:[3]});
  a.deepEqual(c.reviewReadiness([{status:'empty',text:' '},{status:'cancelled',text:'a'}]),{allowed:false,warnings:[],blocked:[1,2]});
  a.equal(c.reviewReadiness([]).allowed,false);
+ a.deepEqual(c.reviewReadiness([{status:'done',text:'流水',warnings:[{code:'check_balance'},{code:'check_date'}]}]),
+   {allowed:true,warnings:[1],blocked:[]});
 });
 test('v2 文件必须为有限正数字节，魔数识别不接受短签名',()=>{
  for(const size of [-1,NaN,Infinity,'10'])a.equal(c.validateFile({name:'x.png',size},limits).ok,false);

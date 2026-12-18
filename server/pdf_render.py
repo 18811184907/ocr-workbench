@@ -52,6 +52,136 @@ def font_module():
     return ImageFont
 
 
+# 契约修订 29：识别用增强图。实测（2026-12-16，模糊资产负债表）版面服务对同一像素结果固定，
+# 原图稳定缺表，轻微改动像素（重新压缩、对比度增强、放大）即可完整识别。只生成发送给模型的副本，原件不动。
+ENHANCEMENTS = (('jpeg75', '重新压缩'), ('contrast', '对比度增强'), ('upscale', '放大 1.5 倍'))
+UPSCALE_MAX_EDGE = 4096
+
+
+def enhance(raw, kind):
+    """返回 kind 方式增强后的 JPEG 字节；缺少依赖、图片无法打开或该方式不适用时返回 None。"""
+    if not _load():
+        return None
+    import io
+    from PIL import ImageFilter, ImageOps
+    image_module = _state['image']
+    try:
+        with image_module.open(io.BytesIO(raw)) as source:
+            image = source.convert('RGB')
+        quality = 92
+        if kind == 'jpeg75':
+            quality = 75
+        elif kind == 'contrast':
+            image = ImageOps.autocontrast(image.convert('L'), cutoff=1)
+            image = image.filter(ImageFilter.UnsharpMask(2, 150, 3)).convert('RGB')
+        elif kind == 'upscale':
+            scale = min(1.5, float(UPSCALE_MAX_EDGE) / max(image.size))
+            if scale < 1.1:
+                return None
+            image = image.resize((int(image.width * scale), int(image.height * scale)), image_module.LANCZOS)
+        else:
+            return None
+        buffer = io.BytesIO()
+        image.save(buffer, 'JPEG', quality=quality)
+        return buffer.getvalue()
+    except Exception as exc:  # 损坏或不支持的图片：放弃增强，不影响原结果
+        LOG.warning('enhance_failed kind=%s error=%s', kind, type(exc).__name__)
+        return None
+
+
+def _upright(raw, angle):
+    import io
+    with _state['image'].open(io.BytesIO(raw)) as source:
+        image = source.convert('RGB')
+    # 版面服务的转正图 = 原页图逆时针转 angle 度（见 layout_client._unrotate），Pillow 的 rotate 也是逆时针。
+    return image.rotate(angle, expand=True) if angle in (90, 180, 270) else image
+
+
+def _jpeg(image, quality=92):
+    import io
+    buffer = io.BytesIO()
+    image.save(buffer, 'JPEG', quality=quality)
+    return buffer.getvalue()
+
+
+def upright_jpeg(raw, angle=None):
+    """契约修订 30：局部复核定位用的转正整页图，返回 (JPEG 字节, 宽, 高)；缺依赖或图片无法处理时返回 None。"""
+    if not _load():
+        return None
+    try:
+        image = _upright(raw, angle)
+        return _jpeg(image), image.width, image.height
+    except Exception as exc:
+        LOG.warning('upright_failed error=%s', type(exc).__name__)
+        return None
+
+
+def band_jpeg(raw, angle, box, band=0.06, scale=2):
+    """转正图上 box（0–1 相对坐标）所在行上下各扩 band 页高、左右各扩 1% 页宽的条带，放大 scale 倍后返回 JPEG。
+    定位常差一到数行，条带留足余量，由复核模型按项目名找行。"""
+    if not _load():
+        return None
+    try:
+        image = _upright(raw, angle)
+        width, height = image.size
+        x0, y0, x1, y1 = box
+        middle = (y0 + y1) / 2
+        crop = image.crop((int(max(0.0, x0 - .01) * width), int(max(0.0, middle - band) * height),
+                           int(min(1.0, x1 + .01) * width), int(min(1.0, middle + band) * height)))
+        if crop.width < 8 or crop.height < 8:
+            return None
+        factor = min(float(scale), float(UPSCALE_MAX_EDGE) / max(crop.size))
+        if factor > 1:
+            crop = crop.resize((int(crop.width * factor), int(crop.height * factor)), _state['image'].LANCZOS)
+        return _jpeg(crop)
+    except Exception as exc:
+        LOG.warning('band_failed error=%s', type(exc).__name__)
+        return None
+
+
+def ink_rows(raw):
+    """契约修订 31：每行墨迹像素数，规则同浏览器 OCRMedia.rowInk（背景取灰度中位数，比背景暗 60 以上算墨迹）。
+    返回 (宽, 高, 列表)；缺依赖或图片无法打开时返回 None。"""
+    if not _load():
+        return None
+    import io
+    try:
+        with _state['image'].open(io.BytesIO(raw)) as source:
+            image = source.convert('L')
+        width, height = image.size
+        histogram, middle, total, background = image.histogram(), (width * height + 1) // 2, 0, 0
+        for background in range(256):
+            total += histogram[background]
+            if total >= middle:
+                break
+        limit = background - 60
+        data = image.point([1 if value <= limit else 0 for value in range(256)]).tobytes()
+        return width, height, [sum(data[y * width:(y + 1) * width]) for y in range(height)]
+    except Exception as exc:
+        LOG.warning('ink_rows_failed error=%s', type(exc).__name__)
+        return None
+
+
+def strip_jpeg(raw, top, bottom, scale=1.5):
+    """整页宽、第 top 到 bottom 行（像素）的条带，放大 scale 倍（长边不超过 UPSCALE_MAX_EDGE）后返回 JPEG。"""
+    if not _load():
+        return None
+    import io
+    try:
+        with _state['image'].open(io.BytesIO(raw)) as source:
+            image = source.convert('RGB')
+        crop = image.crop((0, max(0, int(top)), image.width, min(image.height, int(bottom))))
+        if crop.width < 8 or crop.height < 8:
+            return None
+        factor = min(float(scale), float(UPSCALE_MAX_EDGE) / max(crop.size))
+        if factor > 1:
+            crop = crop.resize((int(crop.width * factor), int(crop.height * factor)), _state['image'].LANCZOS)
+        return _jpeg(crop)
+    except Exception as exc:
+        LOG.warning('strip_failed error=%s', type(exc).__name__)
+        return None
+
+
 def open_document(path):
     if not _load():
         raise RuntimeError('缺少 PDF 依赖')

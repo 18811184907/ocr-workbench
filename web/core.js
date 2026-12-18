@@ -387,7 +387,8 @@
     const warnings = [], blocked = [];
     pages.forEach((p, index) => {
       const n = p.page_no || index + 1;
-      if(['empty', 'truncated'].includes(p.status) && String(p.text || '').trim())
+      if((['empty', 'truncated'].includes(p.status) || (p.status === 'done' &&
+          (p.warnings || []).some(w => w.code.startsWith('check_')))) && String(p.text || '').trim())
         warnings.push(n);
       else if(p.status !== 'done' || !String(p.text || '').trim())
         blocked.push(n);

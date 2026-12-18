@@ -53,7 +53,7 @@
         resolve(value);
       }
       const yes = button('确认继续', () => done(true), 'primary');
-      if(title === '确认异常页已补全') {
+      if(title === '确认异常页已核对') {
         d.id = 'review-dialog';
         yes.id = 'apply-review';
       }

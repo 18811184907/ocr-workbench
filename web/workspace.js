@@ -318,12 +318,51 @@
       Promise.resolve().then(drainSplits);
     }
 
+    const tableObservers = [];
+    const CHECK_TAGS = {check_sum: '勾稽', check_footing: '明细加总', check_cross: '跨表', check_duplicate: '重复行',
+      check_missing: '缺项', check_balance: '余额', check_date: '日期', check_char: '异常字符', check_compare: '两模型差异'};
+
+    // 宽表的横向滚动条浮在文本区可视范围底部（粘性定位），与表格本身的横向滚动双向同步。
+    function floatScroll(content) {
+      const rail = el('div', undefined, 'table-float-scroll'), track = el('div');
+      rail.setAttribute('aria-hidden', 'true');
+      rail.append(track);
+      const fit = () => {
+        track.style.width = content.scrollWidth + 'px';
+        rail.hidden = content.scrollWidth <= content.clientWidth + 1;
+        rail.scrollLeft = content.scrollLeft;
+      };
+      rail.onscroll = () => {
+        if(content.scrollLeft !== rail.scrollLeft)
+          content.scrollLeft = rail.scrollLeft;
+      };
+      content.onscroll = () => {
+        if(rail.scrollLeft !== content.scrollLeft)
+          rail.scrollLeft = content.scrollLeft;
+      };
+      rail.hidden = true;
+      requestAnimationFrame(fit);
+      if(window.ResizeObserver) {
+        const observer = new ResizeObserver(fit);
+        // 表格本身也观察：字号变化等只让表格变宽、容器尺寸不变时同样要更新滚动条。
+        for(const node of [content, content.querySelector('table')])
+          if(node)
+            observer.observe(node);
+        tableObservers.push(observer);
+      }
+      return rail;
+    }
+
+    function canAutoSplit(page) {
+      // 重复循环和疑似缺表页保留版面结果与警告，避免常规分段覆盖。
+      return page.status === 'truncated' && !['split', 'repetition', 'table_sparse', 'band_partial'].includes(page.finish_reason);
+    }
+
     function autoSplit(doc) {
       if(!active || !doc || doc.sample || !doc.editable)
         return;
-      // 重复循环页（修订 25）不自动分段：分段走常规识别，会丢掉版面分析的表格与定位。
       for(const page of doc.pages)
-        if(page.status === 'truncated' && !['split', 'repetition'].includes(page.finish_reason))
+        if(canAutoSplit(page))
           queueSplit(doc, page, true);
     }
 
@@ -345,7 +384,7 @@
             applyRemote(doc, (await api.getDocument(doc.id)).document);
             const page = doc.pages.find(x => x.id === item.pageId);
             if(!page || !doc.editable || !page.image_url || page.image_purged ||
-              item.automatic && (page.status !== 'truncated' || ['split', 'repetition'].includes(page.finish_reason)))
+              item.automatic && !canAutoSplit(page))
               continue;
             if(current === doc)
               render();
@@ -722,8 +761,11 @@
         box.childNodes[0] === pendingNode && pendingNode.dataset.animated === String(pending.animated);
       if(kept)
         setPendingLabel(pendingNode, pending);
-      else
+      else {
         box.textContent = '';
+        for(const observer of tableObservers.splice(0))
+          observer.disconnect();
+      }
       const regions = pageRegions();
       if(sourceFrame)
         sourceFrame.classList.toggle('source-locatable', regions.some(Boolean));
@@ -782,6 +824,8 @@
         const content = el('div', undefined, 'result-block-content');
         content.append(core.resultFragment(block, marked, DOMPurify));
         card.append(head, content);
+        if(block.type === 'table')
+          card.append(floatScroll(content));
         $('parsed-text').append(card);
       }
       pendingNode = kept ? pendingNode : null;
@@ -1020,10 +1064,39 @@
       $('review-status').textContent = doc.review_status === 'reviewed' ? '已核对' : '待核对';
       $('favorite-current').textContent = doc.favorite ? '★ 已收藏' : '☆ 收藏';
       $('page-status').textContent = '第 ' + page.page_no + ' 页 · ' + pageStatus(doc, page);
-      // 修订 26：页状态之外的核对提示（目前只有空的合并单元格；截断类已体现在页状态里）。
-      const hints = (page.warnings || []).filter(w => w.code === 'empty_merged_cell');
-      $('page-hint').hidden = !hints.length;
-      $('page-hint').textContent = hints.map(w => w.message).join('；');
+      const hint = $('page-hint'), warnings = page.warnings || [];
+      const checks = warnings.filter(w => w.code.startsWith('check_'));
+      hint.textContent = warnings.filter(w => ['empty_merged_cell', 'loop_fallback', 'table_sparse', 'band_split', 'band_partial'].includes(w.code))
+        .map(w => w.message).join('\n');
+      if(checks.length) {
+        const box = el('div', undefined, 'check-panel'), rows = el('div', undefined, 'check-rows');
+        const summary = '自动核对发现 ' + checks.length + ' 处疑点，请对照原件确认';
+        if(checks.length > 3) {
+          rows.hidden = true;
+          const toggle = button('', () => {
+            rows.hidden = !rows.hidden;
+            update();
+          }, 'btn link check-summary');
+          function update() {
+            toggle.textContent = summary + (rows.hidden ? ' · 展开 ▾' : ' · 收起 ▴');
+            toggle.setAttribute('aria-expanded', String(!rows.hidden));
+          }
+          update();
+          box.append(toggle);
+        }
+        else
+          box.append(el('div', summary, 'check-summary'));
+        for(const w of checks) {
+          const row = el('div', undefined, 'check-row');
+          // 当前页已在状态行标明，逐条去掉服务端消息里的「第 N 页：」前缀。
+          row.append(el('span', CHECK_TAGS[w.code] || '核对', 'check-tag'),
+            el('span', w.message.replace(/^第 \d+ 页：/, ''), 'check-text'));
+          rows.append(row);
+        }
+        box.append(rows);
+        hint.append(box);
+      }
+      hint.hidden = !checks.length && !hint.textContent;
       $('text-origin').textContent = doc.sample ? '示例，不保存' : !doc.editable ?
         '只读：仅可查看与导出' : page.text !== page.model_text ? '人工修改' : '模型识别结果';
       $('page-model-label').textContent = doc.sample ? '原型样张' : core.shortModelLabel(page.model_label);
@@ -1089,11 +1162,24 @@
       autoSplit(current);
     }
 
+    // 单页保存只返回当前页，改动末笔余额也会影响下一页。
+    const refreshChecks = new WeakSet();
+    async function refreshAfterEdit(doc) {
+      if(!refreshChecks.has(doc))
+        return;
+      const remote = (await api.getDocument(doc.id)).document;
+      if(!editor.dirty(doc)) {
+        applyRemote(doc, remote);
+        refreshChecks.delete(doc);
+      }
+    }
+
     async function switchPage(index, fromScroll) {
       if(!current || index < 0 || index >= current.pages.length)
         return;
       const doc = current, serial = ++switchSerial;
       await flush();
+      await refreshAfterEdit(doc);
       if(current !== doc || serial !== switchSerial)
         return;
       pageIndex = index;
@@ -1293,7 +1379,7 @@
       let acknowledged = false;
       if(ready.warnings.length) {
         acknowledged = await ui.confirm('第 ' + ready.warnings.join('、') +
-          ' 页为空结果或可能截断。请确认已对照原件补全内容，再确认整份核对。', '确认异常页已补全');
+          ' 页为空、可能截断或有核验提示。请对照原件确认内容。', '确认异常页已核对');
         if(!acknowledged)
           return;
       }
@@ -1316,6 +1402,12 @@
 
     async function exportResult() {
       await flush();
+      await refreshAfterEdit(current);
+      const flagged = current.pages.filter(page =>
+        (page.warnings || []).some(w => w.code.startsWith('check_'))).map(page => page.page_no);
+      if(flagged.length && !await ui.confirm('第 ' + flagged.join('、') +
+        ' 页有核验提示，请对照原件核实。是否继续导出？', '确认导出'))
+        return;
       const json = mode === 'json', text = json ? core.resultJSON(current) : core
         .combinedText(current);
       ui.download(new Blob([json ? text : '\ufeff' + text], {
@@ -1457,6 +1549,8 @@
       });
     $('text-editor').oninput = e => {
       if(current && current.editable && !e.target.readOnly) {
+        if(!current.sample && pageIndex < current.pages.length - 1)
+          refreshChecks.add(current);
         editor.change(current, p(), e.target.value);
         renderMeta();
       }

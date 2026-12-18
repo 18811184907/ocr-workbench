@@ -13,7 +13,7 @@ else:
     from model_profiles import ModelProfiles
     import audit
 
-FIELDS = ('name', 'description', 'model_id', 'prompt', 'enabled', 'sort', 'layout_mode', 'code', 'layout_model_id')
+FIELDS = ('name', 'description', 'model_id', 'prompt', 'enabled', 'sort', 'layout_mode', 'code', 'layout_model_id', 'compare_model_id')
 CODE_RE = re.compile(r'^[a-z][a-z0-9_-]{0,31}$')
 LOG = logging.getLogger('ocr.categories')
 OTHER_CODE = 'other'
@@ -130,6 +130,7 @@ class Categories:
         result = {key: row[key] for key in ('id', 'name', 'description', 'model_id', 'prompt', 'sort', 'updated_at')}
         result['enabled'] = bool(row['enabled'])
         result['layout_mode'] = bool(row.get('layout_mode'))
+        result['compare_model_id'] = row.get('compare_model_id')
         result['code'] = row.get('code')
         result['layout_model_id'] = row.get('layout_model_id')
         result['suggested_prompt'] = suggested_prompt(row.get('code'))
@@ -155,6 +156,16 @@ class Categories:
             if values.get('model_id') is not None:
                 if ModelProfiles(self.settings).get(values['model_id'])['protocol'] == 'paddlex_layout':
                     invalid('model_id')
+            compare = values.get('compare_model_id')
+            if compare is not None:
+                if type(compare) is not int or not 0 <= compare <= 2147483647:
+                    invalid('compare_model_id')
+                try:
+                    profile = ModelProfiles(self.settings).get(compare)
+                except ServiceError:
+                    invalid('compare_model_id')
+                if profile['protocol'] == 'paddlex_layout':
+                    invalid('compare_model_id')
             if values.get('layout_model_id') is not None:
                 try:
                     protocol = ModelProfiles(self.settings).get(values['layout_model_id'])['protocol']
@@ -164,7 +175,7 @@ class Categories:
                     invalid('layout_model_id')
             row = self.get(category_id) if category_id is not None else dict(
                 description='', model_id=None, prompt='', enabled=1, sort=0, layout_mode=0, code=None,
-                layout_model_id=None)
+                layout_model_id=None, compare_model_id=None)
             row.update(values)
             row['enabled'] = 1 if row['enabled'] else 0
             row['layout_mode'] = 1 if row.get('layout_mode') else 0
@@ -259,6 +270,7 @@ class Categories:
                 layout_id = row['layout_model_id'] if row and row.get('layout_model_id') is not None \
                     else getattr(self.settings, 'layout_model_id', -1)
             return dict(category=category, code=row.get('code') if row else None, model_id=model_id,
+                        compare_model_id=row.get('compare_model_id') if row else None,
                         prompt=row['prompt'] if row else '', layout=on, layout_model_id=layout_id)
 
     def route_strategy(self, strategy):
