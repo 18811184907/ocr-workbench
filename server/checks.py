@@ -49,9 +49,29 @@ def _rows(text):
         yield pending
 
 
-def transactions(text):
-    columns = None
+def transactions(text, state=None):
+    """逐笔给出 (日期, 时间, 交易金额, 余额)。带“交易金额”列的按列读，读不出时取行内前两个金额；收入、支出分列的，
+    以及日期带分隔符的，按流水合并的规则读（契约修订 35）。state 供续页沿用表头（mapping）和上一笔余额（previous）。"""
+    from . import ledger      # ledger 依赖本模块，只能在用时导入
+    state = {} if state is None else state
+    mapping, before, columns = state.get('mapping'), state.get('previous'), None
     for line in _rows(text):
+        raw_cells = ledger._cells(line)
+        found = ledger._header(raw_cells)
+        if found:
+            mapping = state['mapping'] = found
+            if ledger.is_split(found):
+                columns = None
+                continue
+        date_like = re.match(r'\s*\|?\s*\d{4}[-/.年]', line)
+        if not found and mapping and (ledger.is_split(mapping) or date_like):
+            row = ledger._transaction(ledger._align(raw_cells, line, mapping), line, mapping)
+            if row:
+                ledger.settle(row, before)
+                before = row['balance']
+                yield (re.sub(r'\D', '', row['date']), re.sub(r'\D', '', row['time']) or None,
+                       row['amount'], row['balance'])
+            continue
         line = line.strip().strip('|').strip()
         cells = [c.strip() for c in line.split('|')] if '|' in line else line.split()
         if not cells:
@@ -74,16 +94,19 @@ def transactions(text):
             amounts = list(islice(MONEY.finditer(line), 2))
         if len(amounts) == 2:
             amount, balance = (Decimal(m.group().replace(',', '')) for m in amounts)
+            before = balance
             yield day, clock, amount, balance
 
 
-def statement(text, previous, warn):
+def statement(text, previous, warn, state=None):
+    state = {} if state is None else state
+    state['previous'] = previous
     totals = {'收入': [0, Decimal(0)], '支出': [0, Decimal(0)]}
     # 金额为 0 的行（如利息税 0.00）银行可能计入收入或支出笔数（2026-12-16 材料 57 第 8 页），两边都容许。
     zeros = 0
     last = None
     dates = {}
-    for day, clock, amount, balance in transactions(text):
+    for day, clock, amount, balance in transactions(text, state):
         when = day + (' ' + clock if clock else '')
         if len(day) != 8:
             dates.setdefault('日期不完整，可能被扫描边缘截去或漏识别', []).append(when)
@@ -449,6 +472,7 @@ def evaluate(pages, bank, financial=False):
     results = []
     items = {}
     previous = last_no = None
+    state = {}
     for page in pages:
         no = page['page_no']
         text = visible(page.get('text') or '')
@@ -465,12 +489,12 @@ def evaluate(pages, bank, financial=False):
                 warn('check_char', '发现异常字符，请核对「' + line[max(0, offset-16):offset+17] + '」')
         if bank:
             if last_no != no - 1:
-                previous = None
+                previous, state = None, {}
             with localcontext() as ctx:
                 ctx.prec = max(28, len(text) + 2)
-                previous = statement(text, previous, warn)
+                previous = statement(text, previous, warn, state)
             if page.get('status') != 'done':
-                previous = None
+                previous, state = None, {}
             last_no = no
         if financial:
             duplicate_warning(text, warn)

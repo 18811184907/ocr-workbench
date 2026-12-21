@@ -35,7 +35,10 @@ EXTRA_LABEL = '附言及对方信息'
 def _cells(line):
     line = line.strip()
     if '|' in line:
-        return [cell.strip() for cell in line.strip('|').split('|')]
+        # 首尾只各去一个竖线：HTML 行尾的空单元格也是连续竖线，全去掉会少列。
+        line = line[1:] if line.startswith('|') else line
+        line = line[:-1] if line.endswith('|') else line
+        return [cell.strip() for cell in line.split('|')]
     return line.split()
 
 
@@ -43,6 +46,9 @@ def _field(cell):
     text = re.sub(r'[\s*]', '', cell)
     if not text or len(text) > 16 or re.search(r'笔数|合计|\d', text):
         return None
+    if not any(word in text for word in FIELDS[0][1] + FIELDS[1][1]) and \
+            all(any(word in text for word in words) for _, words in FIELDS[2:4]):
+        return 'amount'      # “收入/支出金额”合在一列，按带符号的交易金额读
     for field, words in FIELDS:
         if any(word in text for word in words):
             return field
@@ -64,6 +70,12 @@ def _header(cells):
         elif name:
             mapping[index] = name
     return mapping
+
+
+def is_split(mapping):
+    """收入、支出（贷方、借方）分列，没有带符号的交易金额列。"""
+    fields = set((mapping or {}).values())
+    return bool(fields & {'income', 'expense'}) and 'amount' not in fields
 
 
 def _money(cell):
@@ -99,16 +111,40 @@ def _stamp(text):
     return day, clock
 
 
-def _plain(cells, line):
+def _plain(line, mapping):
     """无表头或列数对不上时的兜底：按出现顺序取前两个金额为交易金额、余额。"""
     amounts = list(checks.MONEY.finditer(line))
     if len(amounts) < 2:
         return None
     first, second = (Decimal(m.group().replace(',', '')) for m in amounts[:2])
-    rest = checks.MONEY.sub('', line)
+    rest = checks.MONEY.sub('', line).replace('|', ' ').strip()
     rest = STAMP.sub('', rest, count=1)
-    summary = ' '.join(part for part in re.split(r'[|\s]+', rest) if part)
-    return dict(amount=first, balance=second, summary=summary)
+    summary = ' '.join(rest.split())
+    found = dict(amount=first, balance=second, summary=summary, raw=(amounts[0].group(), amounts[1].group()))
+    if is_split(mapping):
+        order = [f for _, f in sorted(mapping.items()) if f in ('income', 'expense', 'balance')]
+        values = dict(zip(order, (Decimal(m.group().replace(',', '')) for m in amounts)))
+        raws = dict(zip(order, (m.group() for m in amounts)))
+        if len(order) == 3 == len(amounts) and not (values['income'] and values['expense']):
+            # 没有发生的一列印成 0.00，三个金额与三列一一对应。
+            side = 'expense' if values['expense'] else 'income'
+            found.update(amount=values['income'] - abs(values['expense']), balance=values['balance'],
+                         raw=(raws[side], raws['balance']))
+        else:
+            # 空格子丢了，看不出在哪一列：先不定方向，由 settle 按余额判断。
+            if order[0] == 'balance':
+                found.update(amount=second, balance=first, raw=found['raw'][::-1])
+            found.update(amount=abs(found['amount']), unsigned=bool(found['amount']))
+    return found
+
+
+def settle(row, previous):
+    """收支方向未定的交易按上一笔余额定方向；两个方向都接不上时保持未定。"""
+    if row.get('unsigned') and previous is not None:
+        for amount in (row['amount'], -row['amount']):
+            if previous + amount == row['balance']:
+                row.update(amount=amount, unsigned=False)
+                break
 
 
 def _align(cells, line, mapping):
@@ -123,9 +159,26 @@ def _aligned(cells, line, mapping):
     """各格能否按表头列读。纯文本丢了空格子就会错列，须金额类和余额所在格都是两位小数金额才可信。"""
     if not mapping:
         return False
-    if '|' in line:
-        return abs(len(cells) - max(mapping) - 1) <= 1
+    width = max(mapping) + 1
     index = {field: i for i, field in mapping.items()}
+    if '|' in line:
+        size = len(cells)
+        while size > width and not cells[size - 1]:
+            size -= 1
+        if abs(size - width) > 1:
+            return False
+        if not is_split(mapping):
+            return True
+        # 收支分列最怕错列：收入、支出不能同时有数；少一格时余额格须是两位小数金额。
+        sides = [_money(cells[i]) for f, i in index.items() if f in ('income', 'expense') and i < len(cells)]
+        balance = index.get('balance', width)
+        return not (len(sides) == 2 and all(sides)) and \
+            (size >= width or balance < len(cells) and bool(checks.MONEY.fullmatch(cells[balance])))
+    if is_split(mapping):
+        # 纯文本里空格子会丢，只有收入、支出、余额三格都印了金额时才按列读。
+        needed = [index.get(f) for f in ('income', 'expense', 'balance')]
+        return all(i is not None and i < len(cells) and checks.MONEY.fullmatch(cells[i]) for i in needed) and \
+            not all(_money(cells[i]) for i in needed[:2])
     needed = [index.get('amount'), index.get('balance')]
     return all(i is not None and i < len(cells) and checks.MONEY.fullmatch(cells[i]) for i in needed)
 
@@ -160,10 +213,11 @@ def _transaction(cells, line, mapping):
             else:
                 row['others'][field] = cell
     if values.get('balance') is None or all(values.get(k) is None for k in ('amount', 'income', 'expense')):
-        fallback = None if weak else _plain(cells, line)
+        fallback = None if weak else _plain(line, mapping)
         if fallback is None:
             return None
         values = dict(amount=fallback['amount'], balance=fallback['balance'])
+        row.update(_raw=fallback['raw'], unsigned=fallback.get('unsigned', False))
         row.setdefault('summary', fallback['summary'])
     if values.get('amount') is not None:
         amount = values['amount']
@@ -295,11 +349,17 @@ def _finish(rows, others, extra_label, issues):
     kept, dropped, breaks = [], 0, []
     previous = None
     for row in rows:
-        key = (row['date'], row['time'], row['amount'], row['balance'])
-        if kept and kept[-1]['page'] != row['page'] and key == kept[-1]['_key']:
+        amount = abs(row['amount']) if row.get('unsigned') else row['amount']
+        key = (row['date'], row['time'], amount, row['balance'])
+        if kept and kept[-1]['page'] != row['page'] and (key == kept[-1]['_key'] or row.get('unsigned') and
+                                                         key == kept[-1]['_key'][:2] + (abs(kept[-1]['amount']), kept[-1]['balance'])):
             dropped += 1          # 跨页重复（上页末行在本页开头又出现）
             continue
-        row['_key'] = key
+        if previous is not None and kept[-1]['page'] + 1 >= row['page']:
+            settle(row, previous['balance'])
+        if row.get('unsigned'):
+            row['note'] = '；'.join(filter(None, (row.get('note'), '收入、支出未能区分，暂计为收入')))
+        row['_key'] = (row['date'], row['time'], row['amount'], row['balance'])
         if previous is None or kept[-1]['page'] + 1 < row['page']:
             row['check'] = '' if previous is None else '与上一笔之间有缺页，余额未核对'
         elif previous['balance'] + row['amount'] == row['balance']:

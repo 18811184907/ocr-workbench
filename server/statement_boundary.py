@@ -30,7 +30,7 @@ def scan(items):
 
 
 def _same(a, b):
-    return (a['key'], a['amount'], a['balance']) == (b['key'], b['amount'], b['balance'])
+    return (a['key'], a['balance']) == (b['key'], b['balance']) and sr.same_amount(a, b)
 
 
 def first_break(before, after):
@@ -38,7 +38,7 @@ def first_break(before, after):
     if not before or not after:
         return None
     first = 1 if _same(before[-1], after[0]) else 0
-    if first >= len(after) or before[-1]['balance'] + after[first]['amount'] == after[first]['balance']:
+    if first >= len(after) or sr.follows(before[-1]['balance'], after[first]):
         return None
     return first
 
@@ -74,7 +74,7 @@ def _read(item, index, tail, call):
     image = pdf_render.band_jpeg(raw, item['angle'], [0.0, top, 1.0, bottom], band=(bottom - top) / 2 + .03)
     if image is None:
         return [], '图片无法处理'
-    return sr.reread_rows(call(sr.ROWS_PROMPT.format(header=' | '.join(row['header'])), image, 2048), row['header']), None
+    return sr.reread_rows(call(sr.rows_prompt(row['header']), image, 2048), row['header']), None
 
 
 def candidates(rows, index, tail, reread):
@@ -85,18 +85,19 @@ def candidates(rows, index, tail, reread):
     found = []
     if position is None:
         position = next((i for i, r in enumerate(reread) if r['key'] == anchor['key'] and
-                         (r['amount'] == anchor['amount']) != (r['balance'] == anchor['balance'])), None)
+                         sr.same_amount(r, anchor) != (r['balance'] == anchor['balance'])), None)
         if position is not None:
-            field = 'balance' if reread[position]['amount'] == anchor['amount'] else 'amount'
-            found.append(('value', index, field, reread[position][field + '_raw']))
+            field = 'balance' if sr.same_amount(reread[position], anchor) else 'amount'
+            change = sr.value_change(rows, index, field, reread[position])
+            if change:
+                found.append(change)
     if position is None:
         outside = reread
     else:
         outside = reread[position + 1:] if tail else reread[:position]
-    width = len(anchor['cells'])
     for row in outside:
         if not any(_same(row, known) for known in rows):
-            found.append(('append' if tail else 'insert', index, (row['cells'] + [''] * width)[:width]))
+            found.append(('append' if tail else 'insert', index, sr.fit(row['cells'], anchor)))
     return found
 
 
@@ -114,7 +115,8 @@ def _try(before, after, picked):
             return None
         new = sr.parse(applied[0], item['inherited'])
         if len(new) != len(item['rows']) + sum(change[0] != 'value' for change in changes) or \
-                len(sr.breaks(new)) > len(sr.breaks(item['rows'])) or sr.score(applied[0]) > sr.score(item['text']):
+                len(sr.breaks(new)) > len(sr.breaks(item['rows'])) or \
+                sr.score(applied[0], item['inherited']) > sr.score(item['text'], item['inherited']):
             return None
         results.append(applied)
         rows.append(new)

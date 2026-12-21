@@ -8,6 +8,7 @@ import itertools
 import json
 import re
 import time
+from html import unescape
 
 from . import checks, ledger, pdf_render
 
@@ -18,7 +19,14 @@ GROUND_PROMPT = ('在图中的银行流水表格里找出下列交易行（以�
                  '每项形如 {{"item":标识,"bbox_2d":[x1,y1,x2,y2]}}，bbox 覆盖该行整行，坐标按 0–1000 相对图片宽高。'
                  '交易行：{items}。只输出 JSON。')
 ROWS_PROMPT = ('图中是银行流水表格的一段。请按下列列名，用 Markdown 表格（含表头）逐行抄写图中所有以日期开头的交易行：'
-               '{header}。忽略交易行下方的附言、对方户名等续行；金额照原样抄写，保留正负号；看不清的格留空。只输出表格。')
+               '{header}。{split}忽略交易行下方的附言、对方户名等续行；金额照原样抄写，保留正负号；看不清的格留空。只输出表格。')
+
+SPLIT_NOTE = '收入、支出（贷方、借方）分列的，金额写在原来所在的列，另一列留空，不要移位。'
+
+
+def rows_prompt(header):
+    split = ledger.is_split(ledger._header(header))
+    return ROWS_PROMPT.format(header=' | '.join(header), split=SPLIT_NOTE if split else '')
 
 
 def parse(text, inherited=None):
@@ -42,12 +50,28 @@ def scan(text, inherited=None):
         if not row or mapping is None:
             continue
         index = {field: i for i, field in mapping.items()}
-        if 'balance' not in index or 'amount' not in index or max(index['balance'], index['amount']) >= len(cells):
+        extra = {}
+        if ledger.is_split(mapping) and 'balance' in index:
+            if '_raw' in row:      # 错列或丢了空格子，只有金额原文，没有可靠的列
+                amount_raw, balance_raw = row['_raw']
+                extra = dict(unsigned=row['unsigned'])
+            else:
+                sides = {f: index[f] for f in ('income', 'expense') if index.get(f, len(cells)) < len(cells)}
+                side = 'expense' if row['amount'] < 0 and 'expense' in sides else next(
+                    (f for f in sides if ledger._money(cells[sides[f]])), next(iter(sides)))
+                amount_raw, balance_raw = cells[sides[side]], cells[index['balance']]
+                extra = dict(sides=sides)
+            if rows and extra.get('unsigned'):
+                ledger.settle(row, rows[-1]['balance'])
+                extra.update(unsigned=row['unsigned'])
+        elif 'balance' in index and 'amount' in index and max(index['balance'], index['amount']) < len(cells):
+            amount_raw, balance_raw = cells[index['amount']], cells[index['balance']]
+        else:
             continue
         rows.append(dict(cells=cells, header=header, date_cell=cells[index.get('date', 0)],
                          second=cells[index.get('date', 0) + 1] if index.get('date', 0) + 1 < len(cells) else '',
                          key=_key(row), amount=row['amount'], balance=row['balance'],
-                         amount_raw=cells[index['amount']], balance_raw=cells[index['balance']]))
+                         amount_raw=amount_raw, balance_raw=balance_raw, **extra))
     return rows, (mapping, header) if mapping else None
 
 
@@ -58,12 +82,43 @@ def _key(row):
 
 
 def breaks(rows):
-    return [i for i in range(1, len(rows)) if rows[i - 1]['balance'] + rows[i]['amount'] != rows[i]['balance']]
+    return [i for i in range(1, len(rows)) if not follows(rows[i - 1]['balance'], rows[i])]
 
 
-def score(text):
+def follows(previous, row):
+    """上一笔余额能否接上本笔；收支方向未定的（见 ledger.settle）两个方向都算。"""
+    return previous + row['amount'] == row['balance'] or \
+        bool(row.get('unsigned')) and previous - row['amount'] == row['balance']
+
+
+def same_amount(a, b):
+    return a['amount'] == b['amount'] or \
+        bool(a.get('unsigned') or b.get('unsigned')) and abs(a['amount']) == abs(b['amount'])
+
+
+def score(text, inherited=None):
+    if inherited:      # 续页没有表头，补上沿用的表头才能按列核验
+        text = '| ' + ' | '.join(inherited[1]) + ' |\n' + text
     groups = checks.evaluate([dict(page_no=1, text=text, status='done')], True)
     return sum(w['code'] in CODES for w in groups[0])
+
+
+def value_change(rows, index, field, new):
+    """按重抄行 new 改 rows[index] 的金额或余额。收支分列的金额连同所在列一起改（误列到另一栏也能纠正）。"""
+    raw = new[field + '_raw']
+    if field == 'balance' or 'sides' not in rows[index]:
+        return ('value', index, field, raw) if raw else None
+    if 'sides' not in new:
+        return None      # 重抄行自身错列，不知道金额该在哪一列
+    cells = tuple((column, new['cells'][new['sides'][side]] if side in new['sides'] else '')
+                  for side, column in rows[index]['sides'].items())
+    return ('value', index, field, raw, cells) if raw else None
+
+
+def fit(cells, row):
+    """补行的列数与同页其他行一致。"""
+    width = max(len(row['cells']), len(row['header']))
+    return (list(cells) + [''] * width)[:width]
 
 
 def _label(row):
@@ -149,6 +204,28 @@ def _splice(text, regions, start, end, new):
     return text[:start] + new + text[end:], regions
 
 
+def _cell_spans(text, start, end):
+    """交易行各单元格内容在原文中的 [(起, 止)]，序号与 ledger._cells 一致；不是表格行返回空列表。"""
+    if text[end:end + 5].lower() == '</tr>':
+        begin = text.lower().rfind('<tr', 0, start)
+        cells = [m.span(1) for m in re.finditer(r'<t[dh]\b[^>]*>(.*?)</t[dh]>', text[begin:end], re.I | re.S)]
+        cells = [(begin + a, begin + b) for a, b in cells]
+        return cells[1:] if cells and cells[0][0] == cells[0][1] else cells
+    begin = text.rfind('\n', 0, start) + 1
+    bars = [m.start() for m in re.finditer(r'\|', text[begin:end])]
+    if len(bars) < 2:
+        return []
+    line = text[begin:end]
+    edges = ([] if line.lstrip().startswith('|') else [-1]) + bars + ([] if line.rstrip().endswith('|') else [len(line)])
+    spans = []
+    for left, right in zip(edges, edges[1:]):
+        body = line[left + 1:right]
+        lead = len(body) - len(body.lstrip()) if body.strip() else min(1, len(body))
+        size = len(body.strip())
+        spans.append((begin + left + 1 + lead, begin + left + 1 + lead + size))
+    return spans
+
+
 def _html_row(cells):
     return '<tr>' + ''.join('<td>{}</td>'.format(c.replace('<', '&lt;')) for c in cells) + '</tr>'
 
@@ -169,7 +246,7 @@ def _after_row(text, start, end):
 
 
 def _apply(text, regions, rows, changes):
-    """changes：('value', 行号, 'amount'|'balance', 新原文) 或 ('insert', 行号, 单元格列表)（插在该行之前），
+    """changes：('value', 行号, 'amount'|'balance', 新原文[, ((列, 新原文), …)])（末项用于收支分列）或 ('insert', 行号, 单元格列表)（插在该行之前），
     或 ('append', 行号, 单元格列表)（插在该行及其附言行之后，只支持表格）。
     按原文位置从后往前改，同一行先改值再插行；同处插多行时保持给出的顺序。任一处找不到返回 None。"""
     located = []
@@ -185,7 +262,13 @@ def _apply(text, regions, rows, changes):
         start = -start
         end = _row_end(text, start)      # 同一行前一处改动可能已改变行长
         row = rows[change[1]]
-        if change[0] == 'value':
+        if len(change) > 4:
+            spans = _cell_spans(text, start, end)
+            for column, new in sorted(change[4], reverse=True):
+                if column >= len(spans) or _compact(unescape(text[slice(*spans[column])])) != _compact(row['cells'][column]):
+                    return None
+                text, regions = _splice(text, regions, *spans[column], new.replace('<', '&lt;') or ' ')
+        elif change[0] == 'value':
             field, new = change[2], change[3]
             old = row[field + '_raw']
             hits = [m for m in re.finditer(r'(?<![\d.,])' + re.escape(old) + r'(?![\d.,])', text[start:end])]
@@ -223,14 +306,15 @@ def _candidates(rows, first, last, reread):
         index = original.get(row['key'])
         if index is not None:
             for field in ('amount', 'balance'):
-                if row[field] != rows[index][field] and row[field + '_raw']:
-                    found.append(('value', index, field, row[field + '_raw']))
+                same = same_amount(row, rows[index]) if field == 'amount' else row[field] == rows[index][field]
+                change = None if same else value_change(rows, index, field, row)
+                if change:
+                    found.append(change)
             continue
         # 重抄出原识别没有的交易：插在重抄顺序里下一笔已知交易之前。
         later = [original[r['key']] for r in reread[position + 1:] if r['key'] in original]
         if later:
-            cells = list(row['cells']) + [''] * max(0, len(rows[later[0]]['cells']) - len(row['cells']))
-            found.append(('insert', later[0], cells[:len(rows[later[0]]['cells'])]))
+            found.append(('insert', later[0], fit(row['cells'], rows[later[0]])))
     return found
 
 
@@ -270,7 +354,7 @@ def run(text, regions, raw, angle, call):
         top, bottom = min(b[1] for b in picked), max(b[3] for b in picked)
         box = [0.0, top, 1.0, bottom]
         image = pdf_render.band_jpeg(raw, angle, box, band=(bottom - top) / 2 + .03)
-        reread = reread_rows(call(ROWS_PROMPT.format(header=' | '.join(rows[i]['header'])), image, 1024),
+        reread = reread_rows(call(rows_prompt(rows[i]['header']), image, 1024),
                              rows[i]['header']) if image else []
         record['reads'].append(dict(row=i, rows=len(reread)))
         if reread:
@@ -302,6 +386,13 @@ def run(text, regions, raw, angle, call):
 
 def _describe(rows, change):
     row = rows[change[1]]
+    if len(change) > 4:
+        before = {column: cell for column, cell in enumerate(row['cells'])}
+        names = {row['sides'][side]: name for side, name in (('income', '收入'), ('expense', '支出')) if side in row['sides']}
+
+        def show(cells):
+            return ' '.join(names[c] + ' ' + cells[c] for c in sorted(names) if ledger._money(cells[c])) or '空'
+        return dict(row=row['date_cell'], field='amount', before=show(before), after=show(dict(change[4])))
     if change[0] == 'value':
         return dict(row=row['date_cell'], field=change[2], before=row[change[2] + '_raw'], after=change[3])
     return dict(row=row['date_cell'], field='insert', before='', after=' | '.join(change[2]))
