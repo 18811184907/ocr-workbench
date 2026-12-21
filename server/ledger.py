@@ -237,24 +237,26 @@ def _plain(line, mapping):
         if len(order) == 3 == len(amounts) and not (values['income'] and values['expense']):
             # 没有发生的一列印成 0.00，三个金额与三列一一对应。
             side = 'expense' if values['expense'] else 'income'
-            found.update(amount=values['income'] - abs(values['expense']), balance=values['balance'],
-                         raw=(raws[side], raws['balance']))
+            found.update(amount=values['income'] - abs(values['expense']), balance=values['balance'], side=side,
+                         red=values['expense'] < 0, raw=(raws[side], raws['balance']))
         else:
             # 空格子丢了，看不出在哪一列：先不定方向，由 settle 按余额判断。
             if order[0] == 'balance':
                 found.update(amount=second, balance=first, raw=found['raw'][::-1])
-            found.update(amount=abs(found['amount']), unsigned=bool(found['amount']))
+            found.update(amount=abs(found['amount']), unsigned=bool(found['amount']), minus=found['amount'] < 0)
     elif by_columns(mapping):
         signs = [_sign(part) for part in summary.split() if part not in ('-', '+') and _sign(part)]
         if len(signs) == 1:
-            found.update(amount=signs[0] * abs(first) if first > 0 else first)
+            found.update(amount=signs[0] * first if first > 0 else first, side='expense' if signs[0] < 0 else 'income',
+                         red=signs[0] < 0 and first < 0)
         else:
             found.update(unsigned=first > 0)
     return found
 
 
 def settle(row, previous):
-    """收支方向未定的交易按上一笔余额定方向；两个方向都接不上时保持未定。"""
+    """收支方向未定的交易按上一笔余额定方向；两个方向都接不上时保持未定。
+    支出印成负数的（red）也走这里：多数是支出本身带负号，余额反而增加的是红字冲正。"""
     if row.get('unsigned') and previous is not None:
         for amount in (row['amount'], -row['amount']):
             if previous + amount == row['balance']:
@@ -315,7 +317,7 @@ def _transaction(cells, line, mapping):
     # 5–7 位纯数字又没有时间的（如截边后的“短信费”行），只在按表头读得出金额和余额时才算交易。
     weak = stamp[0].isdigit() and len(stamp[0]) < 8 and not stamp[1]
     row = dict(date=stamp[0], time=stamp[1], others={}, extra=[])
-    values, sign = {}, 0
+    values, sign, side, red = {}, 0, None, False
     if _aligned(cells, line, mapping):
         for index, cell in enumerate(cells):
             field = mapping.get(index)
@@ -337,15 +339,24 @@ def _transaction(cells, line, mapping):
         if fallback is None:
             return None
         values = dict(amount=fallback['amount'], balance=fallback['balance'])
-        row.update(_raw=fallback['raw'], unsigned=fallback.get('unsigned', False))
+        row.update(_raw=fallback['raw'], unsigned=fallback.get('unsigned', False), minus=fallback.get('minus', False))
+        side, red = fallback.get('side'), fallback.get('red', False)
         row.setdefault('summary', fallback['summary'])
     if values.get('amount') is not None:
         amount = values['amount']
-        if by_columns(mapping) and '_raw' not in row and amount > 0:      # 金额自带负号的，以负号为准
-            amount = sign * amount if sign else amount
-            row['unsigned'] = not sign
+        if by_columns(mapping) and '_raw' not in row:
+            if amount > 0:      # 金额自带负号的，以负号为准
+                amount = sign * amount if sign else amount
+                row['unsigned'] = not sign
+            side = {-1: 'expense', 1: 'income'}.get(sign)
+            red = side == 'expense' and values['amount'] < 0
     else:
-        amount = (values.get('income') or 0) - abs(values.get('expense') or 0)
+        income, expense = values.get('income') or 0, values.get('expense') or 0
+        amount = income - abs(expense)
+        side, red = 'expense' if expense else 'income', expense < 0
+    row['side'] = side
+    if red:
+        row.update(red=True, unsigned=True)
     row.update(amount=Decimal(amount), balance=values['balance'])
     if '|' not in line and _aligned(cells, line, mapping):
         # 一字段一行的页，附言会接在本行末尾；反之行尾几列也可能落到下一行（见 _continue_plain）。
@@ -467,6 +478,22 @@ def _complete_dates(rows):
             row['note'] = f'日期不完整（原为 {raw}）'
 
 
+def _guess_red(row, rows):
+    """没有上一笔余额可比的负数支出：别处支出都印正数的按冲正，都印负数的按支出，只此一笔时存疑。"""
+    expenses = [r for r in rows if r.get('side') == 'expense' and r['amount']]
+    if any(not r.get('red') for r in expenses):
+        row.update(amount=abs(row['amount']), unsigned=False)
+    elif len(expenses) > 1:
+        row['unsigned'] = False
+
+
+def _side(row):
+    """本笔列在收入还是支出：有列或借贷标志的照原位置（冲正因此为负数），否则看正负号。"""
+    if row.get('side'):
+        return row['side']
+    return 'income' if row['amount'] > 0 and not row.get('minus') else 'expense'
+
+
 def _finish(rows, others, extra_label, issues):
     _complete_dates(rows)
     kept, dropped, breaks = [], 0, []
@@ -480,8 +507,14 @@ def _finish(rows, others, extra_label, issues):
             continue
         if previous is not None and kept[-1]['page'] + 1 >= row['page']:
             settle(row, previous['balance'])
+        if row.get('unsigned') and row.get('red'):
+            _guess_red(row, rows)
+        note = None
         if row.get('unsigned'):
-            row['note'] = '；'.join(filter(None, (row.get('note'), '收入、支出未能区分，暂计为收入')))
+            note = '支出为负数，可能是冲正，暂按支出计' if row.get('red') else '收入、支出未能区分，暂计为收入'
+        elif row['amount'] and (_side(row) == 'income') != (row['amount'] > 0):
+            note = '红字冲正'
+        row['note'] = '；'.join(filter(None, (row.get('note'), note)))
         row['_key'] = (row['date'], row['time'], row['amount'], row['balance'])
         if previous is None or kept[-1]['page'] + 1 < row['page']:
             row['check'] = '' if previous is None else '与上一笔之间有缺页，余额未核对'
@@ -502,16 +535,16 @@ def _finish(rows, others, extra_label, issues):
         columns.append(extra_label)
     columns += others + [LABELS['check']]
     out = []
-    income = [r['amount'] for r in kept if r['amount'] > 0]
-    expense = [-r['amount'] for r in kept if r['amount'] < 0]
+    income = [r['amount'] for r in kept if r['amount'] and _side(r) == 'income']
+    expense = [-r['amount'] for r in kept if r['amount'] and _side(r) == 'expense']
     pending = list(issues)
     for row in kept:
         # 缺交易的页没有自己的行，提示写在其后第一笔上；末尾的页由 summary.issues 提示。
         notes = [f'第 {i["page"]} 页{i["message"]}' for i in pending if i['page'] <= row['page']]
         pending = [i for i in pending if i['page'] > row['page']]
-        amount = row['amount']
+        amount, side = row['amount'], _side(row) if row['amount'] else ''
         values = [row['page'], row['date'], row['time'], row.get('summary', ''),
-                  f'{amount:.2f}' if amount > 0 else '', f'{-amount:.2f}' if amount < 0 else '',
+                  f'{amount:.2f}' if side == 'income' else '', f'{-amount:.2f}' if side == 'expense' else '',
                   f'{row["balance"]:.2f}']
         if has_counterparty:
             values.append(row.get('counterparty', ''))

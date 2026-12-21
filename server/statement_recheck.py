@@ -65,10 +65,9 @@ def scan(text, inherited=None):
                 extra = dict(sides=sides, unsigned=row.get('unsigned', False))
             else:
                 sides = {f: index[f] for f in ('income', 'expense') if index.get(f, len(cells)) < len(cells)}
-                side = 'expense' if row['amount'] < 0 and 'expense' in sides else next(
-                    (f for f in sides if ledger._money(cells[sides[f]])), next(iter(sides)))
+                side = row['side'] if row['side'] in sides else next(iter(sides))
                 amount_raw, balance_raw = cells[sides[side]], cells[index['balance']]
-                extra = dict(sides=sides)
+                extra = dict(sides=sides, unsigned=row.get('unsigned', False))
             if rows and extra.get('unsigned'):
                 ledger.settle(row, rows[-1]['balance'])
                 extra.update(unsigned=row['unsigned'])
@@ -99,7 +98,15 @@ def follows(previous, row):
         bool(row.get('unsigned')) and previous - row['amount'] == row['balance']
 
 
+def _printed(row):
+    """收入格、支出格或标志、金额格上印的内容，“-50.00”与“50.00”视为不同。"""
+    return {side: ledger._sign(row['cells'][column]) if side == 'direction' else ledger._money(row['cells'][column]) or 0
+            for side, column in row['sides'].items()}
+
+
 def same_amount(a, b):
+    if 'sides' in a and 'sides' in b:
+        return _printed(a) == _printed(b)
     return a['amount'] == b['amount'] or \
         bool(a.get('unsigned') or b.get('unsigned')) and abs(a['amount']) == abs(b['amount'])
 
@@ -275,7 +282,7 @@ def _apply(text, regions, rows, changes):
             for column, new in sorted(change[4], reverse=True):
                 if column >= len(spans) or _compact(unescape(text[slice(*spans[column])])) != _compact(row['cells'][column]):
                     return None
-                text, regions = _splice(text, regions, *spans[column], new.replace('<', '&lt;') or ' ')
+                text, regions = _splice(text, regions, *spans[column], new.replace('<', '&lt;'))
         elif change[0] == 'value':
             field, new = change[2], change[3]
             old = row[field + '_raw']

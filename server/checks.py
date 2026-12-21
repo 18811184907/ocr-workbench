@@ -69,6 +69,7 @@ def transactions(text, state=None):
             if row:
                 ledger.settle(row, before)
                 before = row['balance']
+                state['side'] = {'income': '收入', 'expense': '支出'}.get(row.get('side'))
                 yield (re.sub(r'\D', '', row['date']), re.sub(r'\D', '', row['time']) or None,
                        row['amount'], row['balance'])
             continue
@@ -95,6 +96,7 @@ def transactions(text, state=None):
         if len(amounts) == 2:
             amount, balance = (Decimal(m.group().replace(',', '')) for m in amounts)
             before = balance
+            state['side'] = None
             yield day, clock, amount, balance
 
 
@@ -121,7 +123,7 @@ def statement(text, previous, warn, state=None):
             warn('check_balance', f'{when} 余额不连续，上笔余额 {previous}，本笔金额 {amount}，本次余额 {balance}，应为 {previous + amount}')
         previous = last = balance
         if amount:
-            pair = totals['收入' if amount > 0 else '支出']
+            pair = totals[state.get('side') or ('收入' if amount > 0 else '支出')]     # 冲正记在原来的一栏，抵减合计
             pair[0] += 1
             pair[1] += amount
         else:
