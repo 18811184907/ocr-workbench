@@ -272,3 +272,10 @@ test('轮询间隔：有进度回到起始，没变化逐步放慢到上限',()=
  a.notEqual(c.progressKey({id:1,pages_done:1}),c.progressKey({id:1,pages_done:2}));
  a.equal(c.progressKey(null),'');
 });
+
+test('ledger CSV quotes separators and guards formula-like text but not numbers',()=>{
+ const csv=c.ledgerCSV({columns:['日期','支出','摘要','附言'],rows:[
+  ['2024-05-01','-12.50','=SUM(A1)','a,"b"'],
+  [1,'','@x','+86 138']]});
+ a.equal(csv,'日期,支出,摘要,附言\r\n2024-05-01,-12.50,\'=SUM(A1),"a,""b"""\r\n1,,\'@x,\'+86 138\r\n');
+});

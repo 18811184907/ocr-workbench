@@ -1,0 +1,348 @@
+"""契约修订 32：银行流水跨页合并。
+
+把各页识别正文里的交易明细合成一张表：表头按含义归到统一列（日期、时间、摘要、收入、支出、余额、
+对方信息），续页没有表头时沿用上一页；没有日期的续行（附言、对方账号户名）并入上一笔；单列带符号的
+交易金额拆成收入、支出；逐笔核对余额是否连续。只读，不改正文。
+"""
+import re
+from decimal import Decimal, InvalidOperation
+
+from . import checks
+
+DATE = re.compile(r'(\d{4})[-/.年]?(\d{1,2})[-/.月]?(\d{1,2})日?')
+CLOCK = re.compile(r'(\d{1,2}):?(\d{2}):?(\d{2})?')
+# 纯数字日期允许 5–7 位：扫描件左边缘常截去年份开头（2026-12-17 实测 20230125 识别为 230125），
+# 合并时再按前后完整日期补全。
+STAMP = re.compile(r'(?P<date>\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?|\d{5,8})'
+                   r'(?:[\sT]*(?P<clock>\d{1,2}:\d{2}(?::\d{2})?|\d{6}))?(?=\s|$)')
+NUMBER = re.compile(r'[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?')
+# 按先后匹配，先命中的含义优先；“对方”类放在金额前，避免“对方账号”之类被误归。
+FIELDS = (
+    ('balance', ('余额',)),
+    ('counterparty', ('对方', '交易对手', '收款人', '付款人')),
+    ('income', ('收入', '贷方', '存入', '转入')),
+    ('expense', ('支出', '借方', '支取', '转出')),
+    ('amount', ('交易金额', '发生额', '金额')),
+    ('date', ('日期',)),
+    ('time', ('时间',)),
+    ('summary', ('摘要', '用途', '附言', '备注', '交易类型')),
+)
+LABELS = dict(page='页码', date='交易日期', time='交易时间', summary='摘要', income='收入', expense='支出',
+              balance='余额', counterparty='对方信息', check='核对说明')
+EXTRA_LABEL = '附言及对方信息'
+
+
+def _cells(line):
+    line = line.strip()
+    if '|' in line:
+        return [cell.strip() for cell in line.strip('|').split('|')]
+    return line.split()
+
+
+def _field(cell):
+    text = re.sub(r'[\s*]', '', cell)
+    if not text or len(text) > 16 or re.search(r'笔数|合计|\d', text):
+        return None
+    for field, words in FIELDS:
+        if any(word in text for word in words):
+            return field
+    return None
+
+
+def _header(cells):
+    """表头行 → {列序: 含义或原列名}；不像表头时返回 None。"""
+    fields = [_field(cell) for cell in cells]
+    known = {f for f in fields if f}
+    if 'date' not in known or not known & {'balance', 'amount', 'income', 'expense'} or len(known) < 3:
+        return None
+    mapping, used = {}, set()
+    for index, (cell, field) in enumerate(zip(cells, fields)):
+        name = re.sub(r'\s+', '', cell)
+        if field and field not in used:
+            mapping[index] = field
+            used.add(field)
+        elif name:
+            mapping[index] = name
+    return mapping
+
+
+def _money(cell):
+    text = re.sub(r'[\s¥￥元]', '', cell or '').replace('－', '-').replace('＋', '+')
+    if not text or text in ('-', '—', '--'):
+        return None
+    if not NUMBER.fullmatch(text):
+        return None
+    try:
+        return Decimal(text.replace(',', ''))
+    except InvalidOperation:
+        return None
+
+
+def _stamp(text):
+    """单元格开头的日期（和时间）→ (YYYY-MM-DD 或原样, HH:MM:SS 或 '')；不是日期返回 None。"""
+    match = STAMP.match((text or '').strip())
+    if not match:
+        return None
+    raw = match.group('date')
+    parts = DATE.fullmatch(raw)
+    day = raw
+    if parts and len(raw) >= 8:
+        y, m, d = (int(v) for v in parts.groups())
+        if 1 <= m <= 12 and 1 <= d <= 31:
+            day = f'{y:04d}-{m:02d}-{d:02d}'
+    clock = ''
+    if match.group('clock'):
+        c = CLOCK.fullmatch(match.group('clock'))
+        if c:
+            h, mi, s = c.group(1), c.group(2), c.group(3) or '00'
+            clock = f'{int(h):02d}:{mi}:{s}'
+    return day, clock
+
+
+def _plain(cells, line):
+    """无表头或列数对不上时的兜底：按出现顺序取前两个金额为交易金额、余额。"""
+    amounts = list(checks.MONEY.finditer(line))
+    if len(amounts) < 2:
+        return None
+    first, second = (Decimal(m.group().replace(',', '')) for m in amounts[:2])
+    rest = checks.MONEY.sub('', line)
+    rest = STAMP.sub('', rest, count=1)
+    summary = ' '.join(part for part in re.split(r'[|\s]+', rest) if part)
+    return dict(amount=first, balance=second, summary=summary)
+
+
+def _align(cells, line, mapping):
+    """纯文本行按空白拆开后，“日期 时间”会成两格；表头没有单独的时间列时合回一格，使各格与表头对齐。"""
+    if ('|' not in line and len(cells) > 1 and re.fullmatch(r'\d{5,8}', cells[0]) and
+            re.fullmatch(r'\d{6}', cells[1]) and (mapping or {}).get(1) != 'time'):
+        return [cells[0] + ' ' + cells[1]] + cells[2:]
+    return cells
+
+
+def _aligned(cells, line, mapping):
+    """各格能否按表头列读。纯文本丢了空格子就会错列，须金额类和余额所在格都是两位小数金额才可信。"""
+    if not mapping:
+        return False
+    if '|' in line:
+        return abs(len(cells) - max(mapping) - 1) <= 1
+    index = {field: i for i, field in mapping.items()}
+    needed = [index.get('amount'), index.get('balance')]
+    return all(i is not None and i < len(cells) and checks.MONEY.fullmatch(cells[i]) for i in needed)
+
+
+def _transaction(cells, line, mapping):
+    """一行交易 → dict；不是交易行返回 None。"""
+    date_col = next((i for i, f in (mapping or {}).items() if f == 'date'), None)
+    start = date_col if date_col is not None and date_col < len(cells) and cells[date_col] else 0
+    stamp = _stamp(cells[start]) if cells else None
+    # 日期和时间分在两格（纯文本按空白拆开，或表格两列）时合起来读。
+    if (stamp is None or not stamp[1]) and start + 1 < len(cells) and re.fullmatch(r'\d{6}', cells[start + 1]) and \
+            (mapping is None or mapping.get(start + 1) == 'time'):
+        stamp = _stamp(cells[start] + ' ' + cells[start + 1]) or stamp
+    if stamp is None:
+        return None
+    # 5–7 位纯数字又没有时间的（如截边后的“短信费”行），只在按表头读得出金额和余额时才算交易。
+    weak = stamp[0].isdigit() and len(stamp[0]) < 8 and not stamp[1]
+    row = dict(date=stamp[0], time=stamp[1], others={}, extra=[])
+    values = {}
+    if _aligned(cells, line, mapping):
+        for index, cell in enumerate(cells):
+            field = mapping.get(index)
+            if field is None or not cell or index == start:
+                continue
+            if field == 'time':
+                clock = _stamp('2000-01-01 ' + cell)
+                row['time'] = row['time'] or (clock[1] if clock else cell)
+            elif field in ('amount', 'income', 'expense', 'balance'):
+                values[field] = _money(cell)
+            elif field in ('summary', 'counterparty'):
+                row[field] = cell
+            else:
+                row['others'][field] = cell
+    if values.get('balance') is None or all(values.get(k) is None for k in ('amount', 'income', 'expense')):
+        fallback = None if weak else _plain(cells, line)
+        if fallback is None:
+            return None
+        values = dict(amount=fallback['amount'], balance=fallback['balance'])
+        row.setdefault('summary', fallback['summary'])
+    if values.get('amount') is not None:
+        amount = values['amount']
+    else:
+        amount = (values.get('income') or 0) - abs(values.get('expense') or 0)
+    row.update(amount=Decimal(amount), balance=values['balance'])
+    if '|' not in line and _aligned(cells, line, mapping):
+        # 一字段一行的页，附言会接在本行末尾；反之行尾几列也可能落到下一行（见 _continue_plain）。
+        row['_missing'] = [mapping.get(i) for i in range(len(cells), max(mapping) + 1)]
+        if cells[max(mapping) + 1:]:
+            row['extra'].append(' '.join(cells[max(mapping) + 1:]))
+    return row
+
+
+def _continue_plain(row, cells):
+    """交易行之后紧跟的纯文本行：先补齐本笔缺的末尾几列，其余作附言。"""
+    names, row['_missing'] = row.get('_missing') or [], []
+    for name, cell in zip(names, cells):
+        if name in ('summary', 'counterparty'):
+            row[name] = cell
+        elif name:
+            row['others'][name] = cell
+    if cells[len(names):]:
+        row['extra'].append(' '.join(cells[len(names):]))
+
+
+def _expected_count(text):
+    """页眉“本页支出笔数、收入笔数”之和；两项不全时返回 None。"""
+    found = {side: value for side, field, value in checks.TOTAL.findall(text) if field == '笔数'}
+    if len(found) < 2:
+        return None
+    return sum(int(Decimal(value.replace(',', ''))) for value in found.values())
+
+
+def merge(pages):
+    """pages 按页码升序，每项含 page_no、text、status。返回 dict(columns, rows, summary)。"""
+    rows, mapping, extra_label = [], None, None
+    previous_no = None
+    seen_others, issues = [], []
+    for page in pages:
+        no, text = page['page_no'], checks.visible(page.get('text') or '')
+        if previous_no is not None and no != previous_no + 1:
+            mapping = None
+        previous_no = no
+        last = None
+        after_header, first = False, len(rows)
+        for line in checks._rows(text):
+            if not line.strip() or re.fullmatch(r'[\s|:\-]+', line):
+                continue
+            cells = _cells(line)
+            header = _header(cells)
+            if header:
+                mapping, after_header = header, True
+                continue
+            cells = _align(cells, line, mapping)
+            row = _transaction(cells, line, mapping)
+            if row:
+                after_header = False
+                row['page'] = no
+                rows.append(row)
+                last, plain_next = row, '|' not in line
+                continue
+            filled = [cell for cell in cells if cell]
+            if after_header and filled and '|' in line:
+                # 表头下紧跟的无日期行是第二行表头（如“对方账号户名/附言”），给续行命名。
+                extra_label = extra_label or ' '.join(filled)
+                after_header = False
+            elif last is not None and filled and '|' in line:
+                last['extra'].append(' '.join(filled))
+            elif last is not None and filled and plain_next:
+                _continue_plain(last, filled)      # 只接一行，避免把页脚、印章文字并进来
+                last = None
+            else:
+                last = None
+        for row in rows[first:]:
+            for name in row['others']:
+                if name not in seen_others:
+                    seen_others.append(name)
+        issue = _page_issue(no, page.get('status'), rows[first:], _expected_count(text))
+        if issue:
+            issues.append(issue)
+        if page.get('status') != 'done':
+            mapping = None
+    return _finish(rows, seen_others, extra_label or EXTRA_LABEL, issues)
+
+
+def _page_issue(no, status, rows, expected):
+    """没取出交易、笔数与页眉不符或识别未完成的页 → dict(page, count, expected, message)。"""
+    count, moved = len(rows), sum(1 for row in rows if row['amount'])
+    if expected is not None and not moved <= expected <= count:     # 金额为 0 的行，银行可能不计笔数
+        message = f'取出 {count} 笔，页眉为 {expected} 笔'
+    elif not count and expected != 0:
+        message = '没有取出交易'
+    elif status != 'done':
+        message = '识别未完成或不完整'
+    else:
+        return None
+    return dict(page=no, count=count, expected=expected, message=message)
+
+
+def _complete_dates(rows):
+    """5–7 位的残缺日期按最近一笔完整日期的年份开头补全；补全后须是合法日期且不早于前一笔。"""
+    full = [i for i, r in enumerate(rows) if re.fullmatch(r'\d{4}-\d{2}-\d{2}', r['date'])]
+    for i, row in enumerate(rows):
+        raw = row['date']
+        if not (raw.isdigit() and len(raw) < 8):
+            continue
+        before = [j for j in full if j < i]
+        after = [j for j in full if j > i]
+        ref = rows[before[-1]]['date'] if before else rows[after[0]]['date'] if after else None
+        if not ref:
+            continue
+        compact = ref.replace('-', '')
+        for candidate in (compact[:8 - len(raw)] + raw, str(int(compact[:4]) + 1)[:8 - len(raw)] + raw):
+            parts = DATE.fullmatch(candidate)
+            if not parts:
+                continue
+            y, m, d = (int(v) for v in parts.groups())
+            day = f'{y:04d}-{m:02d}-{d:02d}'
+            if 1 <= m <= 12 and 1 <= d <= 31 and (not before or day >= rows[before[-1]]['date']):
+                row['date'], row['note'] = day, f'日期按前后补全（原为 {raw}）'
+                break
+        else:
+            row['note'] = f'日期不完整（原为 {raw}）'
+
+
+def _finish(rows, others, extra_label, issues):
+    _complete_dates(rows)
+    kept, dropped, breaks = [], 0, []
+    previous = None
+    for row in rows:
+        key = (row['date'], row['time'], row['amount'], row['balance'])
+        if kept and kept[-1]['page'] != row['page'] and key == kept[-1]['_key']:
+            dropped += 1          # 跨页重复（上页末行在本页开头又出现）
+            continue
+        row['_key'] = key
+        if previous is None or kept[-1]['page'] + 1 < row['page']:
+            row['check'] = '' if previous is None else '与上一笔之间有缺页，余额未核对'
+        elif previous['balance'] + row['amount'] == row['balance']:
+            row['check'] = '余额连续'
+        else:
+            row['check'] = f'余额不连续，应为 {previous["balance"] + row["amount"]:.2f}'
+            breaks.append(dict(page=row['page'], date=row['date'], time=row['time'],
+                               expected=str(previous['balance'] + row['amount']), balance=str(row['balance'])))
+        previous = row
+        kept.append(row)
+    has_counterparty = any(row.get('counterparty') for row in kept)
+    has_extra = any(row['extra'] for row in kept)
+    columns = [LABELS[k] for k in ('page', 'date', 'time', 'summary', 'income', 'expense', 'balance')]
+    if has_counterparty:
+        columns.append(LABELS['counterparty'])
+    if has_extra:
+        columns.append(extra_label)
+    columns += others + [LABELS['check']]
+    out = []
+    income = [r['amount'] for r in kept if r['amount'] > 0]
+    expense = [-r['amount'] for r in kept if r['amount'] < 0]
+    pending = list(issues)
+    for row in kept:
+        # 缺交易的页没有自己的行，提示写在其后第一笔上；末尾的页由 summary.issues 提示。
+        notes = [f'第 {i["page"]} 页{i["message"]}' for i in pending if i['page'] <= row['page']]
+        pending = [i for i in pending if i['page'] > row['page']]
+        amount = row['amount']
+        values = [row['page'], row['date'], row['time'], row.get('summary', ''),
+                  f'{amount:.2f}' if amount > 0 else '', f'{-amount:.2f}' if amount < 0 else '',
+                  f'{row["balance"]:.2f}']
+        if has_counterparty:
+            values.append(row.get('counterparty', ''))
+        if has_extra:
+            values.append(' '.join(row['extra']))
+        note = '；'.join(part for part in (row['check'], row.get('note'), *notes) if part)
+        values += [row['others'].get(name, '') for name in others] + [note]
+        out.append(values)
+    summary = dict(count=len(kept), pages=len({r['page'] for r in kept}), duplicates=dropped,
+                   income_count=len(income), income_total=f'{sum(income, Decimal(0)):.2f}',
+                   expense_count=len(expense), expense_total=f'{sum(expense, Decimal(0)):.2f}',
+                   breaks=breaks, issues=issues)
+    if kept:
+        first, final = kept[0], kept[-1]
+        summary.update(start=first['date'], end=final['date'],
+                       opening=f'{first["balance"] - first["amount"]:.2f}', closing=f'{final["balance"]:.2f}')
+    return dict(columns=columns, rows=out, summary=summary)

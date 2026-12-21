@@ -33,7 +33,7 @@ from .runtime_settings import RuntimeSettings
 
 
 ROUTES = {
-    'GET': (r'health', r'auth/me', r'batches/current', r'documents', r'documents/\d+', r'pages/\d+/image',
+    'GET': (r'health', r'auth/me', r'batches/current', r'documents', r'documents/\d+', r'documents/\d+/ledger', r'pages/\d+/image',
             r'admin/users', r'admin/audit', r'admin/audit/export', r'admin/settings', r'admin/stats', r'admin/models',
             r'categories', r'admin/categories', r'admin/api-clients', r'v1/categories', r'v1/jobs', r'v1/jobs/\d+'),
     'POST': (r'auth/login', r'auth/logout', r'auth/password', r'batches/\d+/close', r'documents',
@@ -294,6 +294,8 @@ class Application:
                 action = parts[2]
                 if method == 'POST' and action == 'classification':
                     return dict(ok=True, document=self.classifier.answer(doc['id'], data, user, ip))
+                if method == 'GET' and action == 'ledger':
+                    return dict(ok=True, ledger=docs.ledger(doc))
                 if method == 'PUT' and action == 'favorite':
                     favorite = data.get('favorite')
                     if type(favorite) is not bool:
@@ -330,7 +332,7 @@ class Application:
                     docs.event('review_confirm', doc, user, ip)
                     return dict(ok=True, document=docs.summary(docs.get(doc['id'], user), user, True))
                 if method == 'POST' and action == 'export':
-                    if data.get('format') not in ('txt', 'md', 'json', 'fields', 'tables') or type(data.get('masked')) is not bool:
+                    if data.get('format') not in ('txt', 'md', 'json', 'fields', 'tables', 'ledger') or type(data.get('masked')) is not bool:
                         fail()
                     self.db.execute('UPDATE documents SET export_count=export_count+1 WHERE id=?', (doc['id'],))
                     docs.event('export', doc, user, ip, detail={'format': data['format'], 'masked': data['masked']})

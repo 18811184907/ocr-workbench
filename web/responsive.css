@@ -450,6 +450,7 @@ html {
 .ti-code:before { content: "\ea77"; }
 .ti-copy:before { content: "\ea7a"; }
 .ti-download:before { content: "\ea96"; }
+.ti-table-export:before { content: "\eef8"; }
 .ti-file-text:before { content: "\eaa2"; }
 .ti-refresh:before { content: "\eb13"; }
 

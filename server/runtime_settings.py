@@ -44,7 +44,7 @@ SPECS = {
                                    *CLASSIFY_LIMITS['loop_fallback_model_id']),
     'statement_check': spec('model', '银行流水自动核验余额与笔数', 'boolean'),
     'financial_check': spec('model', '财务报表自动核验勾稽关系', 'boolean'),
-    'recheck_model_id': spec('model', '财务报表勾稽不符时局部复核模型 ID（-1 不启用）', 'integer',
+    'recheck_model_id': spec('model', '财务报表勾稽不符或银行流水余额断开时局部复核模型 ID（-1 不启用）', 'integer',
                              *CLASSIFY_LIMITS['recheck_model_id']),
     'table_retry_limit': spec('model', '表格缺失时增强图重识别次数（0 不重试）', 'integer',
                               *CLASSIFY_LIMITS['table_retry_limit']),

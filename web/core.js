@@ -419,6 +419,18 @@
       ' 页 · ' + (statusNames[p.status] || '未知状态') + '\n' + plainTables(p.text || '')).join('\n\n');
   }
 
+  // 契约修订 32：合并流水 → CSV（UTF-8 BOM 由调用方加）。文本格以 = + - @ 等开头时前置单引号，防公式注入；
+  // 纯数字（金额、日期）不加。
+  function ledgerCSV(ledger) {
+    const cell = value => {
+      let text = value === null || value === undefined ? '' : String(value);
+      if(/^[=+\-@\t\r\n]/.test(text.trimStart()) && !/^-?\d+(\.\d+)?$/.test(text))
+        text = "'" + text;
+      return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+    };
+    return [ledger.columns || [], ...(ledger.rows || [])].map(row => row.map(cell).join(',')).join('\r\n') + '\r\n';
+  }
+
   function resultJSON(doc, exportedAt) {
     return JSON.stringify({
       filename: doc.name,
@@ -1265,6 +1277,7 @@
     scaleToFit,
     combinedText,
     resultJSON,
+    ledgerCSV,
     resultBlocks,
     blockCopyText,
     resultFragment,

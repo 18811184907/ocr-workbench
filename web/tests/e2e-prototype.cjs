@@ -273,6 +273,42 @@ async function crosscheckFlow(b,p){
   await p.edit(original);
   await wait(async()=>!await b.visible('#page-hint'),'warnings cleared after edit');
 }
+// 契约修订 32：类别改为银行流水后出现流水下载；笔数与页眉不符时确认框提示，确认后得到 CSV。
+async function ledgerFlow(b,p,temp){
+  const name='pending-proto.png',before=await p.detail(name),original=before.pages[0].text;
+  const setCategory=async value=>{
+    await b.click('#category-badge');await wait(()=>b.visible('#category-dialog'),'category dialog');
+    await b.evaluate(`(()=>{const s=document.querySelector('#category-select');if(![...s.options].some(o=>o.value===${JSON.stringify(value)}))s.add(new Option(${JSON.stringify(value)},${JSON.stringify(value)}));s.value=${JSON.stringify(value)};document.querySelector('#category-recognize').checked=false;})()`);
+    await b.click('#apply-category');await wait(async()=>(await p.detail(name)).category===value,'category saved');
+  };
+  assert.equal(await b.visible('#export-ledger'),false,'ledger hidden for other categories');
+  // 走查环境没有预置类别；当前登录的是经办人，另开一个管理员会话临时建一个，用完删掉。
+  const origin=await b.evaluate('location.origin'),headers={'Content-Type':'application/json','X-OCR-Request':'1'};
+  const admin=async(route,method,body)=>{
+    const response=await fetch(origin+'/api'+route,{method,headers,body:body&&JSON.stringify(body)});
+    assert.equal(response.status,200,method+' '+route);
+    if(response.headers.get('set-cookie'))headers.Cookie=response.headers.get('set-cookie').split(';')[0];
+    return response.json();
+  };
+  await admin('/auth/login','POST',{username:'protoadmin',password:'AdminFinal1234'});
+  const bank=(await admin('/admin/categories','POST',{name:'银行流水',code:'bank_statement',description:'走查用'})).category;
+  await setCategory(bank.name);
+  await wait(()=>b.visible('#export-ledger'),'ledger button for statements');
+  await p.edit('本页支出笔数：2\n本页收入笔数：1\n\n| 日期时间 | 摘要 | 交易金额 | 本次余额 |\n| --- | --- | --- | --- |\n'+
+    '| 20240501 101500 | 转入 | 100.00 | 600.00 |\n| 20240502 090000 | =消费 | -50.00 | 550.00 |');
+  await b.click('#export-ledger');
+  await wait(async()=>/共 2 笔/.test(await b.text('dialog[open]')),'ledger summary');
+  assert.match(await b.text('dialog[open]'),/1 页可能漏笔：第 1 页取出 2 笔，页眉为 3 笔/);
+  await p.shot('ledger-confirm',1536,900);
+  await b.clickText('dialog[open] button','确认继续');
+  const folder=path.join(temp,'downloads'),file=await wait(()=>fs.readdirSync(folder).find(f=>f.endsWith('.csv')),'CSV download');
+  const csv=fs.readFileSync(path.join(folder,file),'utf8');
+  assert.ok(csv.startsWith('\ufeff页码,交易日期,交易时间,摘要,收入,支出,余额,核对说明\r\n'));
+  assert.match(csv,/1,2024-05-02,09:00:00,'=消费,,50\.00,550\.00,余额连续/);
+  await p.edit(original);
+  await setCategory(before.category);
+  await admin('/admin/categories/'+bank.id,'DELETE');
+}
 async function main(){
   const session=await start(),{browser:b,page:p,temp}=session;
   try{
@@ -332,7 +368,7 @@ async function main(){
     await resultViewFlow(b,p,temp);
     await sourceLocateFlow(b,p,temp);
     await pendingFlow(b,p,temp);
-    await crosscheckFlow(b,p);
+    await crosscheckFlow(b,p);await ledgerFlow(b,p,temp);
     await p.route('home');
     for(const [w,h] of [[1536,900],[1366,768]])await p.shot('home',w,h);
     // 首页展示启用的材料类别（修订 24），原示例卡片已去掉。

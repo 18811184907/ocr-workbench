@@ -36,7 +36,7 @@ async function mobileFlow(b,p){
           }
           assert.ok(await b.evaluate(`(()=>{const r=document.querySelector('#confirm-review').getBoundingClientRect();
             return r.width>0&&r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight})()`),'review button in viewport');
-          assert.ok(await b.evaluate(`Array.from(document.querySelectorAll('.result-tools button')).every(e=>{
+          assert.ok(await b.evaluate(`Array.from(document.querySelectorAll('.result-tools button')).filter(e=>!e.hidden).every(e=>{
             const r=e.getBoundingClientRect();return r.width>=40&&r.height>=40})`),'tool touch targets');
         }
         if(view==='history'){

@@ -355,6 +355,11 @@
         return send('/documents/' + id(documentId) + '/review', 'POST', data);
       },
 
+      // 契约修订 32：银行流水跨页合并的交易明细。
+      getLedger: function(documentId) {
+        return get('/documents/' + id(documentId) + '/ledger');
+      },
+
       registerExport: function(documentId, data) {
         return send('/documents/' + id(documentId) + '/export', 'POST', data);
       },

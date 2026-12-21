@@ -3,7 +3,7 @@ import json
 import difflib
 import re
 
-from . import audit, checks
+from . import audit, checks, ledger
 from .db import now
 from .ocr_client import ServiceError
 
@@ -103,6 +103,13 @@ def page_warnings(finish_reason, text=None):
     return [dict(code=code, message=PAGE_WARNINGS[code]) for code in codes if code in PAGE_WARNINGS]
 
 
+def category_code(db, doc):
+    strategy = load_strategy(doc)
+    if strategy is None:
+        strategy = db.one('SELECT code FROM categories WHERE name=?', (doc['category'],)) or {}
+    return strategy.get('code')
+
+
 def check_options(db, config, doc):
     strategy = load_strategy(doc)
     if strategy is None:
@@ -159,12 +166,20 @@ class Documents:
                       split_error=doc.get('split_error'),
                       **layout_state(self.db, doc),
                       image_purged=any(p['image_purged_at'] for p in pages),
+                      ledger=category_code(self.db, doc) == 'bank_statement',
                       editable=doc['user_id'] == user['id'] and not doc['deleted_at'])
         if detail:
             warnings = document_checks(self.db, self.worker.config, doc, pages)
             result.update(fields=json.loads(doc['fields_json']), checklist=json.loads(doc['checklist_json']),
                           pages=[self.project_page(p, w) for p, w in zip(pages, warnings)])
         return result
+
+    def ledger(self, doc):
+        """契约修订 32：银行流水跨页合并（只读，按当前正文计算）。"""
+        if category_code(self.db, doc) != 'bank_statement':
+            fail('NOT_SUPPORTED', '只有银行流水类材料可以合并交易明细', 409)
+        pages = self.db.query('SELECT page_no,text,status FROM pages WHERE document_id=? ORDER BY page_no', (doc['id'],))
+        return ledger.merge(pages)
 
     def page_detail(self, page):
         doc = self.db.one('SELECT category,strategy FROM documents WHERE id=?', (page['document_id'],))

@@ -8,7 +8,7 @@ from collections import OrderedDict, deque
 from contextlib import nullcontext
 from concurrent.futures import ThreadPoolExecutor
 
-from . import audit, bands, checks, image_trim, pdf_render, qr_codes, recheck
+from . import audit, bands, checks, image_trim, pdf_render, qr_codes, recheck, statement_recheck
 from .db import now, OperationalError, is_busy
 from .ocr_client import ServiceError, recognize
 from .tidy import tidy, join_strips
@@ -151,6 +151,16 @@ class ModelSlots:
 
 def model_key(config):
     return getattr(config, 'active_model_id', None), getattr(config, 'model_concurrency', None)
+
+
+def _recheck_change(change):
+    """局部复核改动的简述：财报为“项目期末 旧→新”，流水为“日期 金额|余额 旧→新”或“补行 日期”。"""
+    if 'item' in change:
+        return '{}{} {}→{}'.format(change['item'], ('期末', '期初')[change['col']], change['before'], change['after'])
+    if change['field'] == 'insert':
+        return '补漏行 ' + change['after'].split(' | ')[0]
+    return '{} {} {}→{}'.format(change['row'], {'amount': '金额', 'balance': '余额'}[change['field']],
+                                change['before'], change['after'])
 
 
 class QueueWorker:
@@ -494,7 +504,7 @@ class QueueWorker:
             # 否则通用提示词会让流水等两行一笔的表格被逐字段换行输出。
             extra_prompt = (strategy.get('prompt') or suggested_prompt(strategy.get('code'))
                             if strategy else None)
-            financial = check_options(self.db, self.config, page)[1] if hasattr(self.config, 'snapshot') else False
+            bank, financial = check_options(self.db, self.config, page) if hasattr(self.config, 'snapshot') else (False, False)
             model_id, model_limit = model_key(config)
             if not self.model_slots.acquire(model_id, model_limit):
                 with self.model_lock:
@@ -561,13 +571,13 @@ class QueueWorker:
                         new_label = extra.model_label + '（原模型重复循环，已改用备用模型）'
                     else:
                         logging.warning('loop_fallback_incomplete page_id=%s', page_id)
-            if financial and status in ('done', 'truncated') and not config.mock:
-                checked = self._recheck(page_id, held, raw, angle, text, regions)
+            if (financial or bank) and status in ('done', 'truncated') and not config.mock:
+                checked = self._recheck(page_id, held, raw, angle, text, regions,
+                                        recheck if financial else statement_recheck)
                 if checked:
                     text, regions, review = checked
                     if review['result'] == 'corrected':
-                        changes = '；'.join('{}{} {}→{}'.format(c['item'], ('期末', '期初')[c['col']],
-                                                               c['before'], c['after']) for c in review['applied'][:3])
+                        changes = '；'.join(_recheck_change(c) for c in review['applied'][:3])
                         new_label = (new_label or label) + '（局部复核修正：' + changes + (
                             ' 等' if len(review['applied']) > 3 else '') + '）'
             if status in ('done', 'truncated'):
@@ -736,10 +746,12 @@ class QueueWorker:
         logging.info('band_retry page_id=%s %s', page_id, json.dumps(trail, ensure_ascii=False))
         return chosen, trail
 
-    def _recheck(self, page_id, held, raw, angle, text, regions):
-        """契约修订 30：勾稽不符时用复核模型局部重读。未启用、无不符或模型不可用时返回 None。"""
+    def _recheck(self, page_id, held, raw, angle, text, regions, module=recheck):
+        """契约修订 30、33：勾稽不符或流水余额断开时用复核模型局部重读。未启用、无不符或模型不可用时返回 None。"""
         target = getattr(self.config, 'recheck_model_id', -1)
-        if type(target) is not int or target < 0 or not recheck.targets(text)[0]:
+        needed = (recheck.targets(text)[0] if module is recheck else
+                  statement_recheck.breaks(statement_recheck.parse(text)))
+        if type(target) is not int or target < 0 or not needed:
             return None
         try:
             with self.db.lock:
@@ -761,7 +773,7 @@ class QueueWorker:
                         request_id=str(page_id))
             return self._recognize(data, len(image), self.slots, admitted=True, config=config, raw=True)[0]
         try:
-            text, regions, review = recheck.run(text, regions, raw, angle, call)
+            text, regions, review = module.run(text, regions, raw, angle, call)
         except Exception as exc:
             logging.warning('recheck_failed page_id=%s error=%s', page_id, type(exc).__name__)
             return None
