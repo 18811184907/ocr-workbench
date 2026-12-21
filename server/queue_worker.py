@@ -5,10 +5,10 @@ import time
 import logging
 import json
 from collections import OrderedDict, deque
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from concurrent.futures import ThreadPoolExecutor
 
-from . import audit, bands, checks, image_trim, pdf_render, qr_codes, recheck, statement_recheck
+from . import audit, bands, checks, image_trim, pdf_render, qr_codes, recheck, statement_boundary, statement_recheck
 from .db import now, OperationalError, is_busy
 from .ocr_client import ServiceError, recognize
 from .tidy import tidy, join_strips
@@ -181,6 +181,8 @@ class QueueWorker:
         self.model_waiting = {}
         self.model_lock = threading.Lock()
         self.next_model_check = 0.0
+        # 版面分析测得的转正角度，供跨页复核取其他页原图时使用；只在内存，重启后按未转正处理。
+        self.angles = OrderedDict()
         self.region_users = set()
         self.recovering = set()
         self.lock_failures = {}
@@ -545,6 +547,8 @@ class QueueWorker:
                     data['image'] = qr_codes.data_url(raw, mime)
                 text, finish, usage = self._fallback_recognize(dict(data), len(raw), config, page_id)
             angle = usage.get('angle') if isinstance(usage, dict) else None
+            if bank:
+                self._remember_angle(page_id, angle)
             text, finish, status, regions = self._page_result(text, finish, usage, config, frame)
             if getattr(config, 'protocol', '') == 'paddlex_layout' and not config.mock:
                 (text, finish, status, regions), trail = self._table_retry(
@@ -589,15 +593,36 @@ class QueueWorker:
             error = exc
         except Exception:
             error = ServiceError('INTERNAL', '识别处理失败', 500)
-        with self.db.lock:
+
+        def conclude():
             if self.closed.is_set():
                 # A timed-out shutdown leaves recognizing rows for next-start recovery.
                 return
             self.finish(page_id, page, attempt, started, error, text if not error else None,
                         finish if not error else None, status if not error else None,
                         regions if not error else None, new_label, compare_text, compare_label, trail, review,
-                        band_trail)
+                        band_trail, across)
             self._release_deferred(page['api_client_id'])
+
+        across = None
+        if bank and not config.mock and self._recheck_enabled():
+            with self.db.lock:
+                last = not self.closed.is_set() and self._last_page(page_id, page['document_id'])
+                if not last:
+                    conclude()
+            if not last:
+                return
+            # 契约修订 34：本页是材料最后识别完的一页，写入前先核对各相邻页的余额衔接。
+            begun = time.monotonic()
+            own = dict(status='failed') if error else dict(status=status, text=text, regions=regions)
+            across, own = self._cross_recheck(page_id, attempt, page['document_id'], own, held)
+            if not error:
+                text, regions = own['text'], own['regions']
+                if own.get('note'):
+                    new_label = (new_label or label) + own['note']
+            started += time.monotonic() - begun      # 复核其他页的时间不计入本页耗时
+        with self.db.lock:
+            conclude()
 
     @staticmethod
     def _page_result(text, finish, usage, config, frame):
@@ -746,26 +771,27 @@ class QueueWorker:
         logging.info('band_retry page_id=%s %s', page_id, json.dumps(trail, ensure_ascii=False))
         return chosen, trail
 
-    def _recheck(self, page_id, held, raw, angle, text, regions, module=recheck):
-        """契约修订 30、33：勾稽不符或流水余额断开时用复核模型局部重读。未启用、无不符或模型不可用时返回 None。"""
+    @contextmanager
+    def _recheck_model(self, page_id, held):
+        """占用复核模型名额期间给出 (call, 模型标签)；未启用或模型不可用时给出 None。"""
         target = getattr(self.config, 'recheck_model_id', -1)
-        needed = (recheck.targets(text)[0] if module is recheck else
-                  statement_recheck.breaks(statement_recheck.parse(text)))
-        if type(target) is not int or target < 0 or not needed:
-            return None
+        config = None
         try:
             with self.db.lock:
                 profile = ModelProfiles(self.config).get(target)
-                if profile['protocol'] == 'paddlex_layout':
-                    return None
-                config = self.config.snapshot(profile)
-            if held:
-                self._release_model(held.pop())
-            if not self.model_slots.acquire(target, config.model_concurrency, timeout=config.queue_wait_seconds):
-                raise ServiceError('BUSY', '模型繁忙', 429)
+                if profile['protocol'] != 'paddlex_layout':
+                    config = self.config.snapshot(profile)
+            if config is not None:
+                if held:
+                    self._release_model(held.pop())
+                if not self.model_slots.acquire(target, config.model_concurrency, timeout=config.queue_wait_seconds):
+                    raise ServiceError('BUSY', '模型繁忙', 429)
         except Exception as exc:
             logging.warning('recheck_unavailable page_id=%s error=%s', page_id, type(exc).__name__)
-            return None
+            config = None
+        if config is None:
+            yield None
+            return
 
         def call(question, image, max_tokens):
             config.prompt, config.max_tokens = question, max_tokens
@@ -773,15 +799,125 @@ class QueueWorker:
                         request_id=str(page_id))
             return self._recognize(data, len(image), self.slots, admitted=True, config=config, raw=True)[0]
         try:
-            text, regions, review = module.run(text, regions, raw, angle, call)
-        except Exception as exc:
-            logging.warning('recheck_failed page_id=%s error=%s', page_id, type(exc).__name__)
-            return None
+            yield call, config.model_label
         finally:
             self._release_model(target)
-        review['model'] = config.model_label
+
+    def _recheck(self, page_id, held, raw, angle, text, regions, module=recheck):
+        """契约修订 30、33：勾稽不符或流水余额断开时用复核模型局部重读。未启用、无不符或模型不可用时返回 None。"""
+        needed = (recheck.targets(text)[0] if module is recheck else
+                  statement_recheck.breaks(statement_recheck.parse(text)))
+        if not self._recheck_enabled() or not needed:
+            return None
+        with self._recheck_model(page_id, held) as model:
+            if model is None:
+                return None
+            try:
+                text, regions, review = module.run(text, regions, raw, angle, model[0])
+            except Exception as exc:
+                logging.warning('recheck_failed page_id=%s error=%s', page_id, type(exc).__name__)
+                return None
+            review['model'] = model[1]
         logging.info('recheck page_id=%s %s', page_id, json.dumps(review, ensure_ascii=False))
         return text, regions, review
+
+    def _recheck_enabled(self):
+        target = getattr(self.config, 'recheck_model_id', -1)
+        return type(target) is int and target >= 0
+
+    def _remember_angle(self, page_id, angle):
+        with self.activity:
+            self.angles.pop(page_id, None)
+            if angle:
+                self.angles[page_id] = angle
+                if len(self.angles) > 5000:
+                    self.angles.popitem(last=False)
+
+    def _last_page(self, page_id, document_id):
+        return not self.db.one("SELECT COUNT(*) n FROM pages WHERE document_id=? AND id<>? "
+                               "AND status IN ('waiting','queued','recognizing')", (document_id, page_id))['n']
+
+    def _cross_recheck(self, page_id, attempt, document_id, own, held):
+        """契约修订 34：核对材料各相邻页的余额衔接，断开处重读。own 为尚未写入的本页结果；
+        其他页直接写库（期间被改动过的不写）。返回 (记录列表或 None, 本页结果)。任何出错都不影响本页。"""
+        records = []
+        try:
+            items = self.db.query('SELECT p.id,p.page_no,p.status,p.text,p.model_text,p.regions,p.version,p.image_path,'
+                                  'p.image_mime,p.model_label,d.name FROM pages p JOIN documents d ON d.id=p.document_id '
+                                  'WHERE p.document_id=? ORDER BY p.page_no', (document_id,))
+            items = [dict(item) for item in items]
+            for item in items:
+                item['edited'] = item['text'] is not None and item['text'] != item['model_text']
+                item['regions'] = json.loads(item['regions']) if item['regions'] else None
+                item['angle'] = self.angles.get(item['id'])
+                item['load'] = lambda item=item: self._page_image(item)
+                if item['id'] == page_id:
+                    item['status'] = own['status']
+                    if not item['edited']:
+                        item.update(text=own.get('text'), regions=own.get('regions'))
+            statement_boundary.scan(items)
+            broken = statement_boundary.targets(items)
+            if not broken:
+                return None, own
+            with self._recheck_model(page_id, held) as model:
+                if model is None:
+                    return None, own
+                for i in broken[:statement_boundary.MAX_BOUNDARIES]:
+                    state = self.db.one('SELECT status,attempts FROM pages WHERE id=?', (page_id,))
+                    if self.stopping.is_set() or state['status'] != 'recognizing' or state['attempts'] != attempt:
+                        break      # 服务关闭、材料取消或本页已重新识别
+                    pair = items[i:i + 2]
+                    try:
+                        results, record = statement_boundary.run(*pair, model[0])
+                    except Exception as exc:
+                        logging.warning('boundary_recheck_failed page_id=%s error=%s', page_id, type(exc).__name__)
+                        break
+                    record.update(model=model[1], breaks=len(broken))
+                    if results and not self._save_boundary(page_id, attempt, pair, results, record, own):
+                        record.update(result='conflict', reason='复核期间页面已被修改，未写回', applied=[])
+                    elif results:
+                        statement_boundary.scan(items)
+                    records.append(record)
+                    logging.info('boundary_recheck page_id=%s %s', page_id, json.dumps(record, ensure_ascii=False))
+        except Exception as exc:
+            logging.warning('boundary_recheck_failed page_id=%s error=%s', page_id, type(exc).__name__)
+        return records or None, own
+
+    def _page_image(self, item):
+        """与识别时相同的页图（图片材料去白边），不遮二维码。"""
+        return qr_codes.prepare(self.storage.read(item['image_path']), item['image_mime'],
+                                trim=not str(item['name']).lower().endswith('.pdf'), mask=False)[0]
+
+    def _save_boundary(self, page_id, attempt, pair, results, record, own):
+        """两页一起写回：任一页已被人工修改、重新识别或取消时都不写，返回 False。"""
+        changed = []
+        for item, (text, regions) in zip(pair, results):
+            if text != item['text']:
+                changes = [c for c in record['applied'] if c['page'] == item['page_no']]
+                note = '（跨页复核修正：' + '；'.join(_recheck_change(c) for c in changes[:3]) + (
+                    ' 等' if len(changes) > 3 else '') + '）'
+                changed.append((item, text, regions, note))
+        with self.db.transaction():
+            current = self.db.one('SELECT status,attempts,version FROM pages WHERE id=?', (page_id,))
+            if self.closed.is_set() or current['status'] != 'recognizing' or current['attempts'] != attempt:
+                return False
+            for item in pair:
+                row = self.db.one('SELECT version,status FROM pages WHERE id=?', (item['id'],))
+                if row['version'] != item['version'] or item['id'] != page_id and row['status'] != item['status']:
+                    return False
+            for item, text, regions, note in changed:
+                if item['id'] != page_id:
+                    self.db.execute('UPDATE pages SET model_text=?,text=?,regions=?,model_label=?,version=version+1,'
+                                    'updated_at=? WHERE id=?',
+                                    (text, text, json.dumps(regions, ensure_ascii=False) if regions else None,
+                                     (item['model_label'] or '') + note, now(), item['id']))
+        for item, text, regions, note in changed:
+            item.update(text=text, regions=regions)
+            if item['id'] == page_id:
+                own.update(text=text, regions=regions, note=own.get('note', '') + note)
+            else:
+                item.update(version=item['version'] + 1, model_label=(item['model_label'] or '') + note)
+        return True
 
     def _extra_page(self, target, current, held, data, size, frame, prompt=None):
         if type(target) is not int or target < 0 or target == model_key(current)[0]:
@@ -849,7 +985,7 @@ class QueueWorker:
         return text, 'layout_fallback' if finish == 'stop' else finish, usage
 
     def finish(self, page_id, page, attempt, started, error, text, finish, status, regions=None,
-               new_label=None, compare_text=None, compare_label=None, trail=None, review=None, band_trail=None):
+               new_label=None, compare_text=None, compare_label=None, trail=None, review=None, band_trail=None, across=None):
         with self.db.transaction():
             current = self.db.one('SELECT * FROM pages WHERE id=?', (page_id,))
             if current['status'] != 'recognizing' or current['attempts'] != attempt:
@@ -873,7 +1009,8 @@ class QueueWorker:
             owner = self.db.one('SELECT * FROM users WHERE id=?', (page['user_id'],))
             audit.write(self.db, 'recognize_failed' if error else 'recognize_done', owner,
                         batch_id=page['batch_id'], document_id=page['document_id'], page_no=current['page_no'],
-                        detail={'code': error.code} if error else
+                        detail=dict({'code': error.code}, **({'boundary_recheck': across} if across else {})) if error else
                         dict({'status': status}, **({'table_retry': trail} if trail else {}),
                              **({'recheck': review} if review else {}),
-                             **({'band_retry': band_trail} if band_trail else {})))
+                             **({'band_retry': band_trail} if band_trail else {}),
+                             **({'boundary_recheck': across} if across else {})))

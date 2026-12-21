@@ -21,9 +21,14 @@ ROWS_PROMPT = ('图中是银行流水表格的一段。请按下列列名，用 
                '{header}。忽略交易行下方的附言、对方户名等续行；金额照原样抄写，保留正负号；看不清的格留空。只输出表格。')
 
 
-def parse(text):
-    """本页交易行 → [dict(date_cell, key, amount, balance, amount_raw, balance_raw, header, cells)]，按出现顺序。"""
-    rows, mapping, header = [], None, None
+def parse(text, inherited=None):
+    return scan(text, inherited)[0]
+
+
+def scan(text, inherited=None):
+    """返回 (本页交易行, 页末有效的表头)；inherited 为续页沿用的表头。交易行 → [dict(date_cell, key, amount, balance, amount_raw, balance_raw, header, cells)]，按出现顺序。"""
+    rows = []
+    mapping, header = inherited or (None, None)
     for line in checks._rows(checks.visible(text)):
         if not line.strip() or re.fullmatch(r'[\s|:\-]+', line):
             continue
@@ -43,7 +48,7 @@ def parse(text):
                          second=cells[index.get('date', 0) + 1] if index.get('date', 0) + 1 < len(cells) else '',
                          key=_key(row), amount=row['amount'], balance=row['balance'],
                          amount_raw=cells[index['amount']], balance_raw=cells[index['balance']]))
-    return rows
+    return rows, (mapping, header) if mapping else None
 
 
 def _key(row):
@@ -107,21 +112,24 @@ def reread_rows(reply, header):
 
 
 def _row_span(text, row, nth):
-    """row 在原文中的 (起, 止)：第 nth 次出现的日期格到该行结束（换行或 </tr>）。"""
-    start = -1
+    """row 在原文中的 (起, 止)：日期格到该行结束。页眉的起止日期也可能与日期格相同，只数行内有本笔余额的，取第 nth 个。"""
     pattern = re.compile(r'(?<![\d])' + re.escape(row['date_cell']) + r'(?![\d])')
-    for count, match in enumerate(pattern.finditer(text)):
-        if count == nth:
-            start = match.start()
-            break
-    if start < 0:
-        return None
+    spans = [(m.start(), _row_end(text, m.start())) for m in pattern.finditer(text)]
+    # 一字段一行的页，日期所在行没有余额，仍按日期格找。
+    spans = [span for span in spans if row['balance_raw'] in text[slice(*span)]] or spans
+    return spans[nth] if nth < len(spans) else None
+
+
+def _row_end(text, start):
     ends = [p for p in (text.find('\n', start), text.lower().find('</tr>', start)) if p >= 0]
-    return start, min(ends) if ends else len(text)
+    return min(ends) if ends else len(text)
 
 
 def _nth(rows, index):
-    return sum(1 for r in rows[:index] if r['date_cell'] == rows[index]['date_cell'])
+    """同一日期格、行内又含本笔余额原文的前面几行（余额相同，或金额恰等于本笔余额）。"""
+    row = rows[index]
+    return sum(1 for r in rows[:index] if r['date_cell'] == row['date_cell'] and
+               any(row['balance_raw'] in cell for cell in r['cells']))
 
 
 def _splice(text, regions, start, end, new):
@@ -141,17 +149,41 @@ def _splice(text, regions, start, end, new):
     return text[:start] + new + text[end:], regions
 
 
+def _html_row(cells):
+    return '<tr>' + ''.join('<td>{}</td>'.format(c.replace('<', '&lt;')) for c in cells) + '</tr>'
+
+
+def _after_row(text, start, end):
+    """交易行及其后附言行（合计行之前）的结束位置；不是表格行返回 None。"""
+    if text[end:end + 5].lower() == '</tr>':
+        at, following = end + 5, re.compile(r'\s*<tr\b.*?</tr>', re.I | re.S)
+    elif text[text.rfind('\n', 0, start) + 1:end].count('|') > 1:
+        at, following = min(end + 1, len(text)), re.compile(r'[^\n|]*\|[^\n]*\|[^\n]*(?:\n|$)')
+    else:
+        return None
+    while True:
+        match = following.match(text, at)
+        if not match or re.search(r'合计|总计|小计|笔数|承前|过次', match.group()):
+            return at
+        at = match.end()
+
+
 def _apply(text, regions, rows, changes):
-    """changes：('value', 行号, 'amount'|'balance', 新原文) 或 ('insert', 行号, 单元格列表)（插在该行之前）。
-    按原文位置从后往前改；任一处找不到返回 None。"""
+    """changes：('value', 行号, 'amount'|'balance', 新原文) 或 ('insert', 行号, 单元格列表)（插在该行之前），
+    或 ('append', 行号, 单元格列表)（插在该行及其附言行之后，只支持表格）。
+    按原文位置从后往前改，同一行先改值再插行；同处插多行时保持给出的顺序。任一处找不到返回 None。"""
     located = []
-    for change in changes:
+    for order, change in enumerate(changes):
         index = change[1]
         span = _row_span(text, rows[index], _nth(rows, index))
         if span is None:
             return None
-        located.append((span, change))
-    for (start, end), change in sorted(located, key=lambda item: -item[0][0]):
+        # 末尾补行每次都落在已补的行之后，按给出的顺序补；行前插行位置不变，须倒着插。
+        rank = order if change[0] == 'append' else -order
+        located.append((-span[0], ('value', 'append', 'insert').index(change[0]), rank, change))
+    for start, _, _, change in sorted(located, key=lambda item: item[:3]):
+        start = -start
+        end = _row_end(text, start)      # 同一行前一处改动可能已改变行长
         row = rows[change[1]]
         if change[0] == 'value':
             field, new = change[2], change[3]
@@ -162,13 +194,19 @@ def _apply(text, regions, rows, changes):
             other = row['balance_raw' if field == 'amount' else 'amount_raw']
             pick = hits[-1] if field == 'balance' and other == old and len(hits) > 1 else hits[0]
             text, regions = _splice(text, regions, start + pick.start(), start + pick.end(), new)
+        elif change[0] == 'append':
+            at = _after_row(text, start, end)
+            if at is None:
+                return None
+            new = _html_row(change[2]) if text[:at].lower().endswith('</tr>') else \
+                ('' if text[:at].endswith('\n') else '\n') + '| ' + ' | '.join(change[2]) + ' |\n'
+            text, regions = _splice(text, regions, at, at, new)
         else:
             cells = change[2]
             lower = text.lower()
             tr = lower.rfind('<tr', 0, start)
             if tr >= 0 and lower.find('</tr>', tr) >= start:
-                new = '<tr>' + ''.join('<td>{}</td>'.format(c.replace('<', '&lt;')) for c in cells) + '</tr>'
-                text, regions = _splice(text, regions, tr, tr, new)
+                text, regions = _splice(text, regions, tr, tr, _html_row(cells))
             else:
                 line_start = text.rfind('\n', 0, start) + 1
                 new = ('| ' + ' | '.join(cells) + ' |\n') if text[line_start:start].lstrip().startswith('|') or \
