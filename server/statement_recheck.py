@@ -22,11 +22,13 @@ ROWS_PROMPT = ('图中是银行流水表格的一段。请按下列列名，用 
                '{header}。{split}忽略交易行下方的附言、对方户名等续行；金额照原样抄写，保留正负号；看不清的格留空。只输出表格。')
 
 SPLIT_NOTE = '收入、支出（贷方、借方）分列的，金额写在原来所在的列，另一列留空，不要移位。'
+DIRECTION_NOTE = '表示收支方向的列（如借贷标志）照原样抄写，不要遗漏。'
 
 
 def rows_prompt(header):
-    split = ledger.is_split(ledger._header(header))
-    return ROWS_PROMPT.format(header=' | '.join(header), split=SPLIT_NOTE if split else '')
+    mapping = ledger._header(header)
+    note = SPLIT_NOTE if ledger.is_split(mapping) else DIRECTION_NOTE if ledger.by_columns(mapping) else ''
+    return ROWS_PROMPT.format(header=' | '.join(header), split=note)
 
 
 def parse(text, inherited=None):
@@ -37,7 +39,7 @@ def scan(text, inherited=None):
     """返回 (本页交易行, 页末有效的表头)；inherited 为续页沿用的表头。交易行 → [dict(date_cell, key, amount, balance, amount_raw, balance_raw, header, cells)]，按出现顺序。"""
     rows = []
     mapping, header = inherited or (None, None)
-    for line in checks._rows(checks.visible(text)):
+    for line in ledger.lines(ledger.prepare(text)):
         if not line.strip() or re.fullmatch(r'[\s|:\-]+', line):
             continue
         cells = ledger._cells(line)
@@ -51,10 +53,16 @@ def scan(text, inherited=None):
             continue
         index = {field: i for i, field in mapping.items()}
         extra = {}
-        if ledger.is_split(mapping) and 'balance' in index:
+        if ledger.by_columns(mapping) and 'balance' in index:
             if '_raw' in row:      # 错列或丢了空格子，只有金额原文，没有可靠的列
                 amount_raw, balance_raw = row['_raw']
                 extra = dict(unsigned=row['unsigned'])
+            elif not ledger.is_split(mapping):
+                sides = {f: index[f] for f in ('direction', 'amount')}
+                if max(index['balance'], *sides.values()) >= len(cells):
+                    continue
+                amount_raw, balance_raw = cells[index['amount']], cells[index['balance']]
+                extra = dict(sides=sides, unsigned=row.get('unsigned', False))
             else:
                 sides = {f: index[f] for f in ('income', 'expense') if index.get(f, len(cells)) < len(cells)}
                 side = 'expense' if row['amount'] < 0 and 'expense' in sides else next(
@@ -104,7 +112,7 @@ def score(text, inherited=None):
 
 
 def value_change(rows, index, field, new):
-    """按重抄行 new 改 rows[index] 的金额或余额。收支分列的金额连同所在列一起改（误列到另一栏也能纠正）。"""
+    """按重抄行 new 改 rows[index] 的金额或余额。收支分列的金额连同所在列、有借贷标志的连同标志一起改。"""
     raw = new[field + '_raw']
     if field == 'balance' or 'sides' not in rows[index]:
         return ('value', index, field, raw) if raw else None
@@ -391,6 +399,8 @@ def _describe(rows, change):
         names = {row['sides'][side]: name for side, name in (('income', '收入'), ('expense', '支出')) if side in row['sides']}
 
         def show(cells):
+            if 'direction' in row['sides']:
+                return ' '.join(filter(None, (cells[row['sides'][side]] for side in ('direction', 'amount'))))
             return ' '.join(names[c] + ' ' + cells[c] for c in sorted(names) if ledger._money(cells[c])) or '空'
         return dict(row=row['date_cell'], field='amount', before=show(before), after=show(dict(change[4])))
     if change[0] == 'value':

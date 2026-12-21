@@ -30,6 +30,12 @@ FIELDS = (
 LABELS = dict(page='页码', date='交易日期', time='交易时间', summary='摘要', income='收入', expense='支出',
               balance='余额', counterparty='对方信息', check='核对说明')
 EXTRA_LABEL = '附言及对方信息'
+# “借贷标志”一类的列：金额不带符号，由这一列说明收支方向。
+DIRECTION = re.compile(r'(?:交易)?(?:(?:借/?贷|贷/?借|收/?支|收/?付|存/?取|借或贷)(?:标志|标识|标记|方向|别|类型|符号)?|方向)'
+                       r'|D/?C|C/?D|DR/?CR|CR/?DR', re.I)
+SIDES = {'借': 'expense', '贷': 'income', '支': 'expense', '收': 'income'}
+OUT = ('借', '借方', '支', '支出', '付', '付出', '取', '支取', '出', '转出', 'D', 'DR', '-')
+IN = ('贷', '贷方', '收', '收入', '存', '存入', '入', '进', '转入', 'C', 'CR', '+')
 
 
 def _cells(line):
@@ -46,6 +52,10 @@ def _field(cell):
     text = re.sub(r'[\s*]', '', cell)
     if not text or len(text) > 16 or re.search(r'笔数|合计|\d', text):
         return None
+    if DIRECTION.fullmatch(re.sub(r'[（(].*?[)）]', '', text)):
+        return 'direction'
+    if '余额' in text and '方向' in text:
+        return None      # “余额方向”既不是余额也不是本笔的收支方向
     if not any(word in text for word in FIELDS[0][1] + FIELDS[1][1]) and \
             all(any(word in text for word in words) for _, words in FIELDS[2:4]):
         return 'amount'      # “收入/支出金额”合在一列，按带符号的交易金额读
@@ -58,6 +68,10 @@ def _field(cell):
 def _header(cells):
     """表头行 → {列序: 含义或原列名}；不像表头时返回 None。"""
     fields = [_field(cell) for cell in cells]
+    combined = [i for i, f in enumerate(fields) if f == 'amount' and '额' not in cells[i]]
+    if combined and fields.count('amount') > len(combined):
+        for i in combined:      # “收入/支出”之外另有金额列时，它是方向列
+            fields[i] = 'direction'
     known = {f for f in fields if f}
     if 'date' not in known or not known & {'balance', 'amount', 'income', 'expense'} or len(known) < 3:
         return None
@@ -76,6 +90,101 @@ def is_split(mapping):
     """收入、支出（贷方、借方）分列，没有带符号的交易金额列。"""
     fields = set((mapping or {}).values())
     return bool(fields & {'income', 'expense'}) and 'amount' not in fields
+
+
+def by_columns(mapping):
+    """收支方向靠列位置（收支分列）或方向列（借贷标志）判断的流水，不能只取行内前两个金额。"""
+    fields = set((mapping or {}).values())
+    return is_split(mapping) or {'amount', 'direction'} <= fields
+
+
+def _sign(cell):
+    text = re.sub(r'\s', '', cell or '').upper()
+    return -1 if text in OUT else 1 if text in IN else 0
+
+
+SPAN = re.compile(r'\b(col|row)span\s*=\s*["\']?(\d{1,2})', re.I)
+TR = re.compile(r'<tr\b[^>]*>(.*?)</tr>', re.I | re.S)
+TD = re.compile(r'<t[dh]\b([^>]*)>(.*?)</t[dh]>', re.I | re.S)
+
+
+def _expand_spans(table):
+    """表头各行（第一笔交易之前）的合并单元格补成空格子，使上下两行表头、表头与数据行列数对齐。"""
+    source, out, position, below = table.group(), [], 0, {}
+    for row in TR.finditer(source):
+        cells = TD.findall(row.group(1))
+        if any(_stamp(checks.visible(body)) for _, body in cells[:3]):
+            break
+        line, column = [], 0
+        for attributes, body in cells:
+            while below.get(column):
+                below[column] -= 1
+                line.append('')
+                column += 1
+            spans = {kind.lower(): max(1, int(size)) for kind, size in SPAN.findall(attributes)}
+            for offset in range(spans.get('col', 1)):
+                line.append('' if offset else body)
+                below[column] = spans.get('row', 1) - 1
+                column += 1
+        while below.get(column):
+            below[column] -= 1
+            line.append('')
+            column += 1
+        out += [source[position:row.start()], '<tr>', *('<td>' + body + '</td>' for body in line), '</tr>']
+        position = row.end()
+    return ''.join(out) + source[position:]
+
+
+def prepare(text):
+    """识别正文 → 供逐行读取的可见文本，HTML 表头的合并单元格已补齐。"""
+    if SPAN.search(text):
+        text = re.sub(r'<table\b.*?</table>', _expand_spans, text, flags=re.I | re.S)
+    return checks.visible(text)
+
+
+def _join_header(upper, lower):
+    """“发生额”下一行再分借方、贷方的两行表头 → 合成一行的各列名；不是这种表头返回 None。"""
+    group = next((i for i, cell in enumerate(upper) if _field(cell) == 'amount'), None)
+    sides = [SIDES.get(re.sub(r'\s', '', cell)) or _field(cell) for cell in lower]
+    if group is None or not {'income', 'expense'} <= set(sides):
+        return None
+    lower = [cell + '方' if cell in ('借', '贷') else {'收': '收入', '支': '支出'}.get(cell, cell) for cell in lower]
+    if len(upper) == len(lower) and sides[group] in ('income', 'expense'):
+        names, parent = [], ''
+        for top, bottom, side in zip(upper, lower, sides):
+            parent = top or parent
+            names.append(bottom if side in ('income', 'expense') else (parent if bottom and not top else top) + bottom)
+        return names
+    names = [cell for cell in lower if cell]
+    if len(names) != 2:
+        return None
+    # 下一行没有和上一行对齐：直接用两个列名替换“发生额”（其后留有空格子的一并占用）。
+    after = group + (2 if upper[group + 1:group + 2] == [''] else 1)
+    return upper[:group] + names + upper[after:]
+
+
+def lines(text):
+    """prepare 过的文本逐行给出（纯文本一字段一行的已拼回），两行表头合成一行。"""
+    held = []      # 可能是上半截的表头行，及其后的分隔行
+    for line in checks._rows(text):
+        if held and (not line.strip() or re.fullmatch(r'[\s|:\-]+', line)):
+            held.append(line)
+            continue
+        cells = _cells(line)
+        if held:
+            names = _join_header(_cells(held[0]), cells)
+            if names:
+                yield '| ' + ' | '.join(names) + ' |' if '|' in line else ' '.join(names)
+                held = []
+                continue
+            yield from held
+            held = []
+        mapping = _header(cells)
+        if mapping and 'amount' in mapping.values() and 'direction' not in mapping.values():
+            held = [line]
+        else:
+            yield line
+    yield from held
 
 
 def _money(cell):
@@ -135,6 +244,12 @@ def _plain(line, mapping):
             if order[0] == 'balance':
                 found.update(amount=second, balance=first, raw=found['raw'][::-1])
             found.update(amount=abs(found['amount']), unsigned=bool(found['amount']))
+    elif by_columns(mapping):
+        signs = [_sign(part) for part in summary.split() if part not in ('-', '+') and _sign(part)]
+        if len(signs) == 1:
+            found.update(amount=signs[0] * abs(first) if first > 0 else first)
+        else:
+            found.update(unsigned=first > 0)
     return found
 
 
@@ -167,8 +282,11 @@ def _aligned(cells, line, mapping):
             size -= 1
         if abs(size - width) > 1:
             return False
-        if not is_split(mapping):
+        if not by_columns(mapping):
             return True
+        if not is_split(mapping):
+            return size >= width or all(index.get(f, width) < len(cells) and checks.MONEY.fullmatch(cells[index[f]])
+                                        for f in ('amount', 'balance'))
         # 收支分列最怕错列：收入、支出不能同时有数；少一格时余额格须是两位小数金额。
         sides = [_money(cells[i]) for f, i in index.items() if f in ('income', 'expense') and i < len(cells)]
         balance = index.get('balance', width)
@@ -197,7 +315,7 @@ def _transaction(cells, line, mapping):
     # 5–7 位纯数字又没有时间的（如截边后的“短信费”行），只在按表头读得出金额和余额时才算交易。
     weak = stamp[0].isdigit() and len(stamp[0]) < 8 and not stamp[1]
     row = dict(date=stamp[0], time=stamp[1], others={}, extra=[])
-    values = {}
+    values, sign = {}, 0
     if _aligned(cells, line, mapping):
         for index, cell in enumerate(cells):
             field = mapping.get(index)
@@ -210,6 +328,8 @@ def _transaction(cells, line, mapping):
                 values[field] = _money(cell)
             elif field in ('summary', 'counterparty'):
                 row[field] = cell
+            elif field == 'direction':
+                sign = _sign(cell)
             else:
                 row['others'][field] = cell
     if values.get('balance') is None or all(values.get(k) is None for k in ('amount', 'income', 'expense')):
@@ -221,6 +341,9 @@ def _transaction(cells, line, mapping):
         row.setdefault('summary', fallback['summary'])
     if values.get('amount') is not None:
         amount = values['amount']
+        if by_columns(mapping) and '_raw' not in row and amount > 0:      # 金额自带负号的，以负号为准
+            amount = sign * amount if sign else amount
+            row['unsigned'] = not sign
     else:
         amount = (values.get('income') or 0) - abs(values.get('expense') or 0)
     row.update(amount=Decimal(amount), balance=values['balance'])
@@ -258,13 +381,13 @@ def merge(pages):
     previous_no = None
     seen_others, issues = [], []
     for page in pages:
-        no, text = page['page_no'], checks.visible(page.get('text') or '')
+        no, text = page['page_no'], prepare(page.get('text') or '')
         if previous_no is not None and no != previous_no + 1:
             mapping = None
         previous_no = no
         last = None
         after_header, first = False, len(rows)
-        for line in checks._rows(text):
+        for line in lines(text):
             if not line.strip() or re.fullmatch(r'[\s|:\-]+', line):
                 continue
             cells = _cells(line)

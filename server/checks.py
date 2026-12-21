@@ -55,16 +55,16 @@ def transactions(text, state=None):
     from . import ledger      # ledger 依赖本模块，只能在用时导入
     state = {} if state is None else state
     mapping, before, columns = state.get('mapping'), state.get('previous'), None
-    for line in _rows(text):
+    for line in ledger.lines(text):
         raw_cells = ledger._cells(line)
         found = ledger._header(raw_cells)
         if found:
             mapping = state['mapping'] = found
-            if ledger.is_split(found):
+            if ledger.by_columns(found):
                 columns = None
                 continue
         date_like = re.match(r'\s*\|?\s*\d{4}[-/.年]', line)
-        if not found and mapping and (ledger.is_split(mapping) or date_like):
+        if not found and mapping and (ledger.by_columns(mapping) or date_like):
             row = ledger._transaction(ledger._align(raw_cells, line, mapping), line, mapping)
             if row:
                 ledger.settle(row, before)
@@ -469,6 +469,7 @@ def duplicate_warning(text, warn):
 
 
 def evaluate(pages, bank, financial=False):
+    from . import ledger      # ledger 依赖本模块，只能在用时导入
     results = []
     items = {}
     previous = last_no = None
@@ -492,7 +493,7 @@ def evaluate(pages, bank, financial=False):
                 previous, state = None, {}
             with localcontext() as ctx:
                 ctx.prec = max(28, len(text) + 2)
-                previous = statement(text, previous, warn, state)
+                previous = statement(ledger.prepare(page.get('text') or ''), previous, warn, state)
             if page.get('status') != 'done':
                 previous, state = None, {}
             last_no = no
