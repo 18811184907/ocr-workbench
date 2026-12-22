@@ -6,7 +6,7 @@
     <title>勘文·OCR</title>
     <link rel="stylesheet" href="style.css?v=20261217a">
     <link rel="stylesheet" href="workspace.css?v=20261217a">
-    <link rel="stylesheet" href="responsive.css?v=20261217c">
+    <link rel="stylesheet" href="responsive.css?v=20261221c">
     <link rel="stylesheet" href="management.css?v=20261206a">
   </head>
   <body>
@@ -247,8 +247,17 @@
                   </button>
                   <button id="recognize" title="重新识别" aria-label="重新识别"><i class="ti ti-refresh" aria-hidden="true"></i></button>
                   <button id="copy-text" title="复制结果" aria-label="复制结果"><i class="ti ti-copy" aria-hidden="true"></i></button>
-                  <button id="export-txt" title="下载结果" aria-label="下载结果"><i class="ti ti-download" aria-hidden="true"></i></button>
-                  <button id="export-ledger" title="下载合并的流水明细（CSV）" aria-label="下载合并的流水明细" hidden><i class="ti ti-table-export" aria-hidden="true"></i></button>
+                  <button id="export-toggle" title="下载结果" aria-label="下载结果"
+                    aria-haspopup="menu" aria-expanded="false" aria-controls="export-menu">
+                    <i class="ti ti-download" aria-hidden="true"></i>
+                  </button>
+                </div>
+                <div id="export-menu" class="dropdown" role="menu" aria-label="选择下载的文件类型" hidden>
+                  <p class="menu-label" aria-hidden="true">下载为</p>
+                  <button id="export-xlsx" role="menuitem"><span>Excel 表格</span><small>.xlsx</small></button>
+                  <button id="export-txt" role="menuitem"><span>纯文本</span><small>.txt</small></button>
+                  <button id="export-json" role="menuitem"><span>JSON 数据</span><small>.json</small></button>
+                  <button id="export-ledger" role="menuitem"><span>流水明细</span><small>.csv</small></button>
                 </div>
               </div>
               <div id="display-options" hidden>
@@ -351,7 +360,7 @@
     <script src="vendor/marked/marked.umd.js"></script>
     <script src="vendor/dompurify/purify.min.js"></script>
     <script src="core.js?v=20261217a"></script>
-    <script src="api.js?v=20261217a"></script>
+    <script src="api.js?v=20261221c"></script>
     <script src="media.js?v=20261210a"></script>
     <script src="ui.js?v=20261216a"></script>
     <script src="samples.js?v=20261120a"></script>
@@ -363,8 +372,8 @@
     <script src="management-api-clients.js?v=20261204a"></script>
     <script src="management-admin.js?v=20261204e"></script>
     <script src="management.js?v=20261206a"></script>
-    <script src="workspace.js?v=20261220a"></script>
+    <script src="workspace.js?v=20261221c"></script>
     <script src="upload.js?v=20261217a"></script>
-    <script src="app.js?v=20261217a"></script>
+    <script src="app.js?v=20261221c"></script>
   </body>
 </html>

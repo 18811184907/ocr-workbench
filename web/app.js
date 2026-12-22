@@ -155,6 +155,10 @@
     // 按钮内是图标元素，点中图标时 target 不是按钮本身，须用 contains 判断。
     if(!$('display-options').contains(e.target) && !$('display-toggle').contains(e.target))
       $('display-options').hidden = true;
+    if(!$('export-menu').contains(e.target) && !$('export-toggle').contains(e.target)) {
+      $('export-menu').hidden = true;
+      $('export-toggle').setAttribute('aria-expanded', 'false');
+    }
   });
   window.addEventListener('beforeunload', event => {
     if(work.dirty() || uploads.busy()) {

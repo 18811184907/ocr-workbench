@@ -3,7 +3,7 @@ import json
 import difflib
 import re
 
-from . import audit, checks, ledger
+from . import audit, checks, excel_export, ledger
 from .db import now
 from .ocr_client import ServiceError
 
@@ -180,6 +180,18 @@ class Documents:
             fail('NOT_SUPPORTED', '只有银行流水类材料可以合并交易明细', 409)
         pages = self.db.query('SELECT page_no,text,status FROM pages WHERE document_id=? ORDER BY page_no', (doc['id'],))
         return ledger.merge(pages)
+
+    def workbook(self, document_id, user):
+        """契约修订 38：按当前正文生成 Excel。权限同查看材料。"""
+        with self.db.lock:
+            doc = self.get(document_id, user)
+            pages = self.db.query('SELECT page_no,text,compare_text,status,finish_reason FROM pages '
+                                  'WHERE document_id=? ORDER BY page_no', (doc['id'],))
+            options = check_options(self.db, self.worker.config, doc)
+            bank = category_code(self.db, doc) == 'bank_statement'
+        warnings = [page_warnings(page['finish_reason'], page['text']) + found
+                    for page, found in zip(pages, checks.evaluate(pages, *options))]
+        return excel_export.build(doc, pages, warnings, bank, now()[:19].replace('T', ' '))
 
     def page_detail(self, page):
         doc = self.db.one('SELECT category,strategy FROM documents WHERE id=?', (page['document_id'],))

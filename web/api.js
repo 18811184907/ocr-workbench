@@ -360,6 +360,13 @@
         return get('/documents/' + id(documentId) + '/ledger');
       },
 
+      // 契约修订 38：按当前正文生成的 Excel 文件。
+      getWorkbook: function(documentId) {
+        return request('/documents/' + id(documentId) + '/workbook', {
+          binary: true
+        });
+      },
+
       registerExport: function(documentId, data) {
         return send('/documents/' + id(documentId) + '/export', 'POST', data);
       },

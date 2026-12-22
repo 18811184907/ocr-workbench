@@ -30,10 +30,11 @@ from .maintenance import operation_guard
 from .storage import Storage
 from .pdf_jobs import PdfSplitter
 from .runtime_settings import RuntimeSettings
+from .workbook import MIME as WORKBOOK_MIME
 
 
 ROUTES = {
-    'GET': (r'health', r'auth/me', r'batches/current', r'documents', r'documents/\d+', r'documents/\d+/ledger', r'pages/\d+/image',
+    'GET': (r'health', r'auth/me', r'batches/current', r'documents', r'documents/\d+', r'documents/\d+/(ledger|workbook)', r'pages/\d+/image',
             r'admin/users', r'admin/audit', r'admin/audit/export', r'admin/settings', r'admin/stats', r'admin/models',
             r'categories', r'admin/categories', r'admin/api-clients', r'v1/categories', r'v1/jobs', r'v1/jobs/\d+'),
     'POST': (r'auth/login', r'auth/logout', r'auth/password', r'batches/\d+/close', r'documents',
@@ -145,6 +146,10 @@ class Application:
                     raise ServiceError('BUSY', '系统维护中，请稍后重试', 429, True)
                 result = self.upload_staged(parts, raw, mime, user, ip)
             return result, None, user
+        if (method == 'GET' and len(parts) == 3 and parts[0] == 'documents' and parts[2] == 'workbook'
+                and parts[1].isdigit()):
+            # 大材料生成 Excel 要几秒，只在取数时持有数据库锁。
+            return (200, self.documents.workbook(parts[1], user), WORKBOOK_MIME), None, user
         with self.db.transaction():
             if parts[:1] == ['admin']:
                 return self.admin.dispatch(method, parts[1:], data, query, user, ip), None, user
@@ -332,7 +337,7 @@ class Application:
                     docs.event('review_confirm', doc, user, ip)
                     return dict(ok=True, document=docs.summary(docs.get(doc['id'], user), user, True))
                 if method == 'POST' and action == 'export':
-                    if data.get('format') not in ('txt', 'md', 'json', 'fields', 'tables', 'ledger') or type(data.get('masked')) is not bool:
+                    if data.get('format') not in ('txt', 'md', 'json', 'fields', 'tables', 'ledger', 'xlsx') or type(data.get('masked')) is not bool:
                         fail()
                     self.db.execute('UPDATE documents SET export_count=export_count+1 WHERE id=?', (doc['id'],))
                     docs.event('export', doc, user, ip, detail={'format': data['format'], 'masked': data['masked']})

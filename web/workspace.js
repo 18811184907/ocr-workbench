@@ -1052,6 +1052,7 @@
       $('category-badge').setAttribute('title', editable ? '点击修改类别' : '');
       $('category-edit-hint').hidden = !editable;
       renderClassification();
+      $('export-xlsx').hidden = !!doc.sample;
       $('export-ledger').hidden = !doc.ledger || !!doc.sample;
       $('current-meta').textContent = doc.pages.length + ' 页 · ' +
         (doc.sample ? '示例，不保存' : ui.time(doc.created_at)) + (options.user()
@@ -1401,7 +1402,7 @@
       ui.toast(current.sample ? '示例核对完成，不保存' : '已确认整份核对');
     }
 
-    async function exportResult() {
+    async function exportResult(json) {
       await flush();
       await refreshAfterEdit(current);
       const flagged = current.pages.filter(page =>
@@ -1409,7 +1410,7 @@
       if(flagged.length && !await ui.confirm('第 ' + flagged.join('、') +
         ' 页有核验提示，请对照原件核实。是否继续导出？', '确认导出'))
         return;
-      const json = mode === 'json', text = json ? core.resultJSON(current) : core
+      const text = json ? core.resultJSON(current) : core
         .combinedText(current);
       ui.download(new Blob([json ? text : '\ufeff' + text], {
         type: json ? 'application/json' : 'text/plain;charset=utf-8'
@@ -1421,15 +1422,8 @@
         });
       ui.toast('已导出' + (json ? ' JSON' : ' TXT'));
     }
-    // 契约修订 32：银行流水各页交易合成一张表下载；余额不连续时先提示。
-    async function exportLedger() {
-      await flush();
-      await refreshAfterEdit(current);
-      const doc = current, ledger = (await api.getLedger(doc.id)).ledger, s = ledger.summary;
-      if(!s.count) {
-        ui.toast('没有识别出交易明细');
-        return;
-      }
+    // 流水合并结果的确认说明：笔数、收支合计，以及余额不连续和可能漏笔的页。
+    function ledgerSummary(s) {
       const lines = ['共 ' + s.count + ' 笔（' + s.pages + ' 页），收入 ' + s.income_count + ' 笔 ' + s.income_total +
         '，支出 ' + s.expense_count + ' 笔 ' + s.expense_total + '。'];
       if(s.breaks.length)
@@ -1438,7 +1432,35 @@
       if(s.issues.length)
         lines.push('有 ' + s.issues.length + ' 页可能漏笔：' + s.issues.slice(0, 5).map(i => '第 ' + i.page + ' 页' +
           i.message).join('；') + (s.issues.length > 5 ? ' 等' : '') + '。合计可能不完整，请对照原件核实。');
-      if(!await ui.confirm(lines.join('') + '是否下载？', '下载流水明细'))
+      return lines.join('');
+    }
+
+    // 契约修订 38：流水导出合并明细，其他材料每个表格一张工作表。
+    async function exportWorkbook() {
+      await flush();
+      await refreshAfterEdit(current);
+      const doc = current, summary = doc.ledger ? (await api.getLedger(doc.id)).ledger.summary : null;
+      const flagged = doc.pages.filter(page =>
+        (page.warnings || []).some(w => w.code.startsWith('check_'))).map(page => page.page_no);
+      const message = summary && summary.count ? ledgerSummary(summary) : flagged.length ? '第 ' + flagged.join('、') +
+        ' 页有核验提示，请对照原件核实。' : '';
+      if(message && !await ui.confirm(message + '是否下载？', '下载 Excel'))
+        return;
+      ui.download(await api.getWorkbook(doc.id), doc.name.replace(/\.[^.]+$/, '') + '_识别结果.xlsx');
+      await api.registerExport(doc.id, {format: 'xlsx', masked: false});
+      ui.toast('已下载 Excel');
+    }
+
+    // 契约修订 32：银行流水各页交易合成一张表下载；余额不连续时先提示。
+    async function exportLedger() {
+      await flush();
+      await refreshAfterEdit(current);
+      const doc = current, ledger = (await api.getLedger(doc.id)).ledger;
+      if(!ledger.summary.count) {
+        ui.toast('没有识别出交易明细');
+        return;
+      }
+      if(!await ui.confirm(ledgerSummary(ledger.summary) + '是否下载？', '下载流水明细'))
         return;
       ui.download(new Blob(['\ufeff' + core.ledgerCSV(ledger)], {type: 'text/csv;charset=utf-8'}),
         doc.name.replace(/\.[^.]+$/, '') + '_流水明细.csv');
@@ -1629,8 +1651,25 @@
     $('apply-recognize').onclick = ui.guard(applyRecognize);
     $('retry').onclick = ui.guard(() => recognize('abnormal'));
     $('confirm-review').onclick = ui.guard(confirmReview);
-    $('export-txt').onclick = ui.guard(exportResult);
-    $('export-ledger').onclick = ui.guard(exportLedger);
+    const exportMenu = open => {
+      $('export-menu').hidden = !open;
+      $('export-toggle').setAttribute('aria-expanded', String(open));
+    };
+    $('export-toggle').onclick = () => exportMenu($('export-menu').hidden);
+    $('export-menu').onkeydown = $('export-toggle').onkeydown = event => {
+      if(event.key !== 'Escape' || $('export-menu').hidden)
+        return;
+      exportMenu(false);
+      $('export-toggle').focus();
+    };
+    const exportAs = handler => ui.guard(async () => {
+      exportMenu(false);
+      await handler();
+    });
+    $('export-xlsx').onclick = exportAs(exportWorkbook);
+    $('export-txt').onclick = exportAs(() => exportResult(false));
+    $('export-json').onclick = exportAs(() => exportResult(true));
+    $('export-ledger').onclick = exportAs(exportLedger);
     $('copy-text').onclick = ui.guard(async () => {
       await flush();
       await ui.copy(mode === 'json' ? core.resultJSON(current) : core.combinedText(current));
