@@ -255,12 +255,6 @@ a:focus-visible {
   border-radius: 12px;
 }
 
-.home-hint {
-  font-size: 10px;
-  color: #9ba4ba;
-  margin: 12px 0 6px;
-}
-
 .samples {
   max-width: 1060px;
   margin: 18px auto 0;

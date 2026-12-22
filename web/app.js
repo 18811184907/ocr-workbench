@@ -43,8 +43,6 @@
     $('upload-model-label').textContent = settings.model_label || '未配置模型';
     $('upload-limits').textContent = '单文件 ≤ ' + (settings.limits.max_file_bytes / 1048576) +
       ' MB，PDF ≤ ' + settings.limits.max_pages + ' 页';
-    $('retention-hint').textContent = '文件上传至行内服务器识别，原件保留 ' + settings.image_retention_days +
-      ' 天';
   }
 
   function onAuthenticated(user, settings) {
