@@ -111,12 +111,13 @@ def category_code(db, doc):
 
 
 def check_options(db, config, doc):
+    """→ (流水核验, 财务报表核验, 表格合计核对)，次序同 checks.evaluate。"""
     strategy = load_strategy(doc)
     if strategy is None:
         strategy = db.one('SELECT code FROM categories WHERE name=?', (doc['category'],)) or {}
     bank = strategy.get('code') == 'bank_statement' and getattr(config, 'statement_check', True)
-    financial = strategy.get('code') == 'financial_statement' and getattr(config, 'financial_check', True)
-    return bank, financial
+    enabled = getattr(config, 'financial_check', True)
+    return bank, strategy.get('code') == 'financial_statement' and enabled, strategy.get('code') != 'bank_statement' and enabled
 
 
 # 契约修订 41：一次合并导出的总页数上限，防止文件过大、生成过久。
@@ -242,12 +243,14 @@ class Documents:
 
     def page_detail(self, page):
         doc = self.db.one('SELECT category,strategy FROM documents WHERE id=?', (page['document_id'],))
-        bank, financial = check_options(self.db, self.worker.config, doc)
-        if financial:
+        bank, financial, totals = check_options(self.db, self.worker.config, doc)
+        # 合计提示记在合计所在页，本页没有合计行就不必取全部页。
+        totals = totals and bool(re.search(r'[合总]\s*计', page['text'] or ''))
+        if financial or totals:
             pages = self.db.query('SELECT page_no,text,status FROM pages WHERE document_id=? AND page_no<>?',
                                   (page['document_id'], page['page_no']))
             pages = sorted([*pages, page], key=lambda p: p['page_no'])
-            groups = checks.evaluate(pages, bank, financial)
+            groups = checks.evaluate(pages, bank, financial, totals)
             return self.project_page(page, groups[pages.index(page)])
         previous = self.db.one('SELECT page_no,text,status FROM pages WHERE document_id=? AND page_no=?',
                                (page['document_id'], page['page_no'] - 1))

@@ -33,7 +33,12 @@ def _same_line(left, right):
     if left == right:
         return True
     return (min(len(left), len(right)) >= 8 and NUMERAL.findall(left) == NUMERAL.findall(right)
-            and SequenceMatcher(None, left, right, autojunk=False).ratio() >= .9)
+            and _alike(left, right, .9))
+
+
+def _alike(left, right, least):
+    matcher = SequenceMatcher(None, left, right, autojunk=False)
+    return matcher.real_quick_ratio() >= least and matcher.quick_ratio() >= least and matcher.ratio() >= least
 
 
 def _between(lines):
@@ -68,7 +73,7 @@ def _same_row(left, right):
     left, right = [_squash(c) for c in left], [_squash(c) for c in right]
     return left == right or (any(left) and [bool(c) for c in left] == [bool(c) for c in right]
                              and [NUMERAL.findall(c) for c in left] == [NUMERAL.findall(c) for c in right]
-                             and SequenceMatcher(None, '|'.join(left), '|'.join(right), autojunk=False).ratio() >= .92)
+                             and _alike('|'.join(left), '|'.join(right), .92))
 
 
 def _repeated_head(upper, lower):
@@ -130,13 +135,14 @@ def join(pages):
     """pages 每项 no（页码）、complete（已完整识别）、tables、outside。
 
     table 含 rows、merges、title、head（表头行数）、at（表前有几行表外文字）。→ 每个表 {page, number, count, table, sources}；
-    sources 为各行所在页码，接上的表 number、count 按起始页计；reprinted 为去掉的重印数据行数。"""
+    sources 为各行所在页码，接上的表 number、count 按起始页计；reprinted 为去掉的重印数据行数；
+    partial 表示可能是上一页某个表的后半截，但没能接上。"""
     lines = [_between(p['outside'])[0] for p in pages]
     result, latest = [], None
     for index, page in enumerate(pages):
         opened = None
         for number, table in enumerate(page['tables'], 1):
-            before = pages[index - 1] if index else None
+            before, partial = pages[index - 1] if index else None, False
             if number == 1 and latest and before['no'] + 1 == page['no'] and before['complete'] and page['complete']:
                 target = latest['table']
                 size = _joins(target, table, before['outside'][before['tables'][-1]['at']:], page['outside'][:table['at']],
@@ -151,7 +157,11 @@ def join(pages):
                     latest['sources'] += [page['no']] * (len(table['rows']) - size)
                     opened = latest
                     continue
-            opened = dict(page=page['no'], reprinted=0, number=number, count=len(page['tables']), sources=[page['no']] * len(table['rows']),
+            if number == 1 and _furniture(_between(page['outside'][:table['at']])[0], lines[index - 1] if index else [], lines):
+                # 前面没有自己的标题：上一页以表格结束，或上一页缺失、没识别完整时，这里可能不是表的开头。
+                partial = not (index and before['no'] + 1 == page['no'] and before['complete']) and page['no'] > 1 or bool(
+                    latest and _furniture(_between(before['outside'][before['tables'][-1]['at']:])[0], lines[index], lines))
+            opened = dict(page=page['no'], reprinted=0, partial=partial, number=number, count=len(page['tables']), sources=[page['no']] * len(table['rows']),
                           table=dict(table, rows=list(table['rows']), merges=list(table['merges'])))
             result.append(opened)
         latest = opened

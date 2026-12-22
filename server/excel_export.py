@@ -158,10 +158,12 @@ def tables(text):
 
 
 def _head_rows(table):
-    """表头行数：第一行加被其纵向合并盖住的行，遇到有数字的行为止；第一行就有数字（键值表、无表头续表）时为 0。"""
+    """表头行数：第一行加被其纵向合并盖住的行，遇到有数字的行为止；第一行就有数字（键值表、无表头续表）时为 0。
+    有纵向合并的多行表头里可以有日期（如“2024.12.31”下分账面余额、跌价准备）。"""
     rows = table['rows']
     limit = min(len(rows), max([1] + [r1 + 1 for r0, _, r1, _ in table['merges'] if r0 == 0]))
-    return next((r for r in range(limit) if any(isinstance(typed(cell).value, (Decimal, datetime.date)) for cell in rows[r])),
+    kinds = (Decimal,) if limit > 1 else (Decimal, datetime.date)
+    return next((r for r in range(limit) if any(isinstance(typed(cell).value, kinds) for cell in rows[r])),
                 limit)
 
 
@@ -254,17 +256,22 @@ def _ledger_sheets(merged):
     return [('流水明细', dict(rows=rows, head=1, filter=True))], [[Cell(name), cell] for name, cell in info]
 
 
-def _page_tables(pages, warnings):
-    """→ ([表格], [(页码, 表格以外的一行文字)])。跨页的同一个表已接成一个，见 continued.join；
-    每个表另有 last（末页）、span（页码文字）、name（工作表名）、messages（页码 → 核验提示）。"""
-    parts, outside, messages = [], [], {}
-    for page, notes in zip(pages, warnings):
+def joined_tables(pages):
+    """→ ([表格], [(页码, 表格以外的一行文字)])。跨页的同一个表已接成一个，见 continued.join。"""
+    parts, outside = [], []
+    for page in pages:
         part, others = tables(page['text'] or '')
         outside += [(page['page_no'], line) for line in others]
-        messages[page['page_no']] = [w['message'] for w in notes if w['code'].startswith('check_')]
         parts.append(dict(no=page['page_no'], complete=page['status'] == 'done', outside=others,
                           tables=[dict(table, head=_head_rows(table)) for table in part]))
-    found = continued.join(parts)
+    return continued.join(parts), outside
+
+
+def _page_tables(pages, warnings):
+    """同 joined_tables，每个表另有 last（末页）、span（页码文字）、name（工作表名）、messages（页码 → 核验提示）。"""
+    found, outside = joined_tables(pages)
+    messages = {page['page_no']: [w['message'] for w in notes if w['code'].startswith('check_')]
+                for page, notes in zip(pages, warnings)}
     for item in found:
         item['last'] = max(item['sources'][-1:] + [item['page']])
         item['span'] = str(item['page']) + ('-{}'.format(item['last']) if item['last'] != item['page'] else '')

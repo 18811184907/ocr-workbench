@@ -522,7 +522,7 @@ class QueueWorker:
             # 否则通用提示词会让流水等两行一笔的表格被逐字段换行输出。
             extra_prompt = (strategy.get('prompt') or suggested_prompt(strategy.get('code'))
                             if strategy else None)
-            bank, financial = check_options(self.db, self.config, page) if hasattr(self.config, 'snapshot') else (False, False)
+            bank, financial = check_options(self.db, self.config, page)[:2] if hasattr(self.config, 'snapshot') else (False, False)
             model_id, model_limit = model_key(config)
             if not self.model_slots.acquire(model_id, model_limit):
                 with self.model_lock:

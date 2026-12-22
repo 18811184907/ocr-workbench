@@ -524,8 +524,9 @@ def table_issues(text, financial=False):
     return result
 
 
-def evaluate(pages, bank, financial=False):
-    from . import ledger      # ledger 依赖本模块，只能在用时导入
+def evaluate(pages, bank, financial=False, totals=False):
+    """totals：核对各表“合计”行（契约修订 48）。"""
+    from . import footing, ledger      # 二者依赖本模块，只能在用时导入
     results = []
     items, labels = {}, []
     previous = last_no = None
@@ -572,4 +573,8 @@ def evaluate(pages, bank, financial=False):
     if financial:
         financial_warnings(items, results, labels)
         cross_warnings(items, results, labels)
+    if totals:
+        index = {page['page_no']: i for i, page in enumerate(pages)}
+        for no, message in footing.warnings(pages):
+            results[index[no]].append(dict(code='check_footing', message=message))
     return results
