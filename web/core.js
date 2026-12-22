@@ -628,7 +628,23 @@
   }
 
   // 契约修订 41：合并导出前的提醒；没有需要提醒的内容时返回空串。
-  function mergeNotice(documents) {
+  // 契约修订 45：流水账户信息的一行说明，没读到的项不写。
+  function accountText(account) {
+    const item = account || {}, parts = [];
+    if(item.name)
+      parts.push('户名 ' + item.name);
+    if(item.number)
+      parts.push('账号 ' + item.number);
+    if(item.bank || item.issuer)
+      parts.push(item.bank || item.issuer);
+    if(item.currency)
+      parts.push(item.currency);
+    if(item.start && item.end)
+      parts.push(item.start + ' 至 ' + item.end);
+    return parts.join(' · ');
+  }
+
+  function mergeNotice(documents, accounts) {
     const names = items => items.slice(0, 3).map(item => '“' + item.name + '”').join('、') + (items.length > 3 ? ' 等' : '');
     const pick = test => documents.filter(test), parts = [];
     const pending = pick(item => !item.reviewed), noted = pick(item => item.notes), partial = pick(item => item.incomplete),
@@ -642,6 +658,10 @@
     if(repeated.length)
       parts.push('有 ' + repeated.reduce((sum, item) => sum + item.repeats, 0) +
         ' 笔交易疑似在不同材料中重复，已在表中标出，没有删除，直接求和会重复计算。');
+    const noticed = (accounts || []).filter(item => item.notes.length);
+    if(noticed.length)
+      parts.push(noticed.slice(0, 3).map(item => (item.number ? '尾号 ' + item.number.slice(-4) + ' 的账户' : '未读到账号的流水') + '：' +
+        item.notes.slice(0, 2).join('；') + (item.notes.length > 2 ? ' 等 ' + item.notes.length + ' 处' : '') + '。').join(''));
     return parts.join('');
   }
 
@@ -1300,6 +1320,7 @@
     blockCopyText,
     resultFragment,
     validateSettings,
+    accountText,
     mergeNotice,
     settingUnit,
     settingRangeText,

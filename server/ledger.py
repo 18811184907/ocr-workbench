@@ -7,7 +7,7 @@
 import re
 from decimal import Decimal, InvalidOperation
 
-from . import checks
+from . import account, checks
 
 DATE = re.compile(r'(\d{4})[-/.年]?(\d{1,2})[-/.月]?(\d{1,2})日?')
 CLOCK = re.compile(r'(\d{1,2}):?(\d{2}):?(\d{2})?')
@@ -387,7 +387,7 @@ def _expected_count(text):
 
 
 def merge(pages):
-    """pages 按页码升序，每项含 page_no、text、status。返回 dict(columns, rows, summary)。"""
+    """pages 按页码升序，每项含 page_no、text、status。返回 dict(columns, rows, summary, account)。"""
     rows, mapping, extra_label = [], None, None
     previous_no = None
     seen_others, issues = [], []
@@ -435,7 +435,20 @@ def merge(pages):
             issues.append(issue)
         if page.get('status') != 'done':
             mapping = None
-    return _finish(rows, seen_others, extra_label or EXTRA_LABEL, issues)
+    result = _finish(rows, seen_others, extra_label or EXTRA_LABEL, issues)
+    result['account'] = account.extract(pages)
+    _check_period(rows, result['account'])
+    return result
+
+
+def _check_period(rows, owner):
+    """交易日期落在账单起止日期之外的，提示核对（多为日期或起止日期识别有误）。"""
+    if not owner['start']:
+        return
+    outside = [r for r in rows if re.fullmatch(r'\d{4}-\d{2}-\d{2}', r['date']) and not owner['start'] <= r['date'] <= owner['end']]
+    if outside:
+        owner['notes'].append(dict(page=outside[0]['page'], message='有 {} 笔交易的日期不在起止日期（{} 至 {}）内，第一笔为 {}'.format(
+            len(outside), owner['start'], owner['end'], outside[0]['date'])))
 
 
 def _page_issue(no, status, rows, expected):

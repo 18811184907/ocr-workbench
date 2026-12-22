@@ -157,15 +157,15 @@ class Merged(unittest.TestCase):
             ('甲.pdf', True, STATEMENT.format(' 流水号 |', '---|') + '| 20240501 | 转入 | 100.00 |  | 600.00 | 0012 |\n'),
             ('乙.pdf', True, head + '| 20240501 | 转入 | 100.00 |  | 600.00 |\n| 20240502 | 消费 |  | 50.00 | 550.00 |\n'),
             ('表.pdf', False, '标题\n| 项目 | 金额 |\n|---|---|\n| 合计 | 1.00 |\n'))
-        self.assertEqual([n for n in book if n[0] != '_'], ['材料清单', '流水汇总', '3.表 第1页', '表格外文字'])
+        self.assertEqual([n for n in book if n[0] != '_'], ['材料清单', '账户汇总', '流水汇总', '3.表 第1页', '表格外文字'])
         sheet = book['流水汇总']
-        titles = [sheet[c + '1'][1] for c in 'ABCDEFGHIJK']
-        self.assertEqual(titles, ['来源文件', '页码', '交易日期', '交易时间', '摘要', '收入', '支出', '余额', '流水号', '核对说明', '重复提示'])
-        self.assertEqual((sheet['A2'][1], sheet['I2'][:2], sheet['A3'][1]), ('甲.pdf', ('s', '0012'), '乙.pdf'))
-        self.assertEqual(sheet['F3'][:3], ('n', '100.00', '#,##0.00'))
+        titles = [sheet[c + '1'][1] for c in 'ABCDEFGHIJKLM']
+        self.assertEqual(titles, ['来源文件', '户名', '账号', '页码', '交易日期', '交易时间', '摘要', '收入', '支出', '余额', '流水号', '核对说明', '重复提示'])
+        self.assertEqual((sheet['A2'][1], sheet['K2'][:2], sheet['A3'][1]), ('甲.pdf', ('s', '0012'), '乙.pdf'))
+        self.assertEqual(sheet['H3'][:3], ('n', '100.00', '#,##0.00'))
         # 重复的只标后一份，前一份和不重复的不标；一笔都不删。
-        self.assertEqual((sheet['K3'][1], sheet['A3'][3] > 0), ('疑似与“甲.pdf”第 1 页重复', True))
-        self.assertEqual(('K2' in sheet, 'K4' in sheet, sheet['A2'][3], sheet['A4'][1]), (False, False, 0, '乙.pdf'))
+        self.assertEqual((sheet['M3'][1], sheet['A3'][3] > 0), ('疑似与“甲.pdf”第 1 页重复', True))
+        self.assertEqual(('M2' in sheet, 'M4' in sheet, sheet['A2'][3], sheet['A4'][1]), (False, False, 0, '乙.pdf'))
         materials = book['材料清单']
         self.assertEqual([materials[c + '3'][1] for c in 'ABEHIP'], ['2', '乙.pdf', '未核对', '流水汇总', '2', '1'])
         self.assertEqual(materials['H4'][1], '3.表 第1页')
@@ -179,6 +179,45 @@ class Merged(unittest.TestCase):
         self.assertEqual([len(i['repeats']) for i in items], [0, 0, 0, 1])
         notes = [v[1] for k, v in book['流水汇总'].items()]
         self.assertFalse([n for n in notes if '余额不连续' in n])      # 不同材料之间不接余额
+
+    def test_accounts_are_grouped_and_checked_for_gaps(self):
+        def text(number, period, day, balance, name='甲公司'):
+            return '账号：{}  户名：{}\n起止日期：{}\n'.format(number, name, period) + STATEMENT.format('', '') + \
+                '| {} | 转入 | 100.00 |  | {} |\n'.format(day, balance)
+        items, book = merged(
+            ('三月.pdf', True, text('6222000011112222', '20240301-20240331', '20240305', '900.00')),
+            ('一月.pdf', True, text('6222000011112222', '20240101-20240131', '20240105', '600.00')),
+            ('二月.pdf', True, text('622200******2222', '20240201-20240229', '20240205', '700.00', '乙公司')),
+            ('另一户.pdf', True, text('6222000099998888', '20240101-20240131', '20240105', '100.00')),
+            ('无账号.pdf', True, STATEMENT.format('', '') + '| 20240105 | 转入 | 7.00 |  | 7.00 |\n'))
+        accounts = ex.merge_summary(items)['accounts']
+        self.assertEqual([(a['number'], a['documents']) for a in accounts],
+                         [('6222000011112222', [2, 3, 1]), ('6222000099998888', [4]), ('', [5])])
+        notes = accounts[0]['notes']
+        self.assertEqual(len(notes), 2)
+        self.assertIn('户名为“乙公司”', notes[0])
+        self.assertIn('“二月.pdf”期末（2024-02-29）余额 700.00，“三月.pdf”期初（2024-03-01）余额 800.00', notes[1])
+        sheet = book['账户汇总']
+        self.assertEqual([sheet[c + '2'][1] for c in 'ABEFIJLM'],
+                         ['甲公司', '6222000011112222', '3', '一月.pdf、二月.pdf、三月.pdf', '500.00', '300.00', '900.00', '3'])
+        self.assertEqual((sheet['B2'][0], sheet['B4'][1], sheet['N2'][3] > 0), ('s', '未识别', True))
+
+    def test_repeated_upload_is_counted_once_per_account(self):
+        text = '账号：6222000011112222\n' + STATEMENT.format('', '') + '| 20240105 | 转入 | 100.00 |  | 600.00 |\n'
+        _, book = merged(('甲.pdf', True, text), ('乙.pdf', True, text))
+        sheet = book['账户汇总']
+        self.assertEqual((sheet['J2'][1], sheet['M2'][1], sheet['N2'][1]), ('100.00', '1', '“甲.pdf”与“乙.pdf”日期有重叠'))
+
+    def test_repeats_in_another_account_still_count(self):
+        row = STATEMENT.format('', '') + '| 20240105 | 转入 | 100.00 |  | 600.00 |\n'
+        _, book = merged(('甲.pdf', True, row), ('乙.pdf', True, '账号：6222000011112222\n' + row))
+        sheet = book['账户汇总']
+        self.assertEqual((sheet['J3'][1], sheet['M3'][1], 'N3' in sheet), ('100.00', '1', False))
+
+    def test_account_totals_must_reconcile(self):
+        row = '账号：6222000011112222\n' + STATEMENT.format('', '') + '| 20240105 | 转入 | 100.00 |  | 600.00 |\n| 20240106 | 转入 | {} |  | 650.00 |\n'
+        items, _ = merged(('甲.pdf', True, row.format('50.00')), ('乙.pdf', True, row.format('55.00')))
+        self.assertIn('不等于期末余额', ex.merge_summary(items)['accounts'][0]['notes'][-1])
 
     def test_same_and_long_names_stay_distinct(self):
         table = '| 项目 | 金额 |\n|---|---|\n| 合计 | 1.00 |\n'

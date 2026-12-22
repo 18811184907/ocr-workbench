@@ -10,7 +10,7 @@ import re
 from decimal import Decimal
 from html import unescape
 
-from . import checks, ledger
+from . import account, checks, ledger
 from .workbook import Cell, sheet_name, write
 
 NUMBER = re.compile(r'(?P<open>[(（])?(?P<sign>[+-])?(?P<currency>[¥￥$])?(?P<body>\d{1,3}(?:,\d{3})+|0|[1-9]\d*)'
@@ -23,6 +23,7 @@ TABLE = re.compile(r'<table\b[^>]*>(.*?)</table>', re.I | re.S)
 SEPARATOR = re.compile(r'\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*')
 STATUS = {'done': '已识别', 'truncated': '可能不完整', 'empty': '空白页', 'failed': '识别失败', 'cancelled': '已取消'}
 DATE_FORMAT = 'yyyy-mm-dd'
+OWNER = (('name', '户名'), ('number', '账号'), ('bank', '开户行'), ('issuer', '出具银行'), ('currency', '币种'))
 
 
 def typed(text, label=''):
@@ -233,6 +234,10 @@ def _ledger_sheets(merged):
             ('支出笔数', Cell(summary['expense_count'])), ('支出合计', money('expense_total')), ('期末余额', money('closing')),
             ('余额不连续', Cell(len(summary['breaks']), tone='error' if summary['breaks'] else None)),
             ('可能漏笔的页', Cell(len(summary['issues']), tone='warn' if summary['issues'] else None))]
+    owner = merged['account']
+    known = [(name, Cell(owner[key])) for key, name in OWNER if owner[key]]
+    known += [(name, typed(owner[key], '日期')) for key, name in (('start', '账单起始日期'), ('end', '账单截止日期')) if owner[key]]
+    info = known + info
     if summary['duplicates']:
         info.append(('跨页重复已去除', Cell(summary['duplicates'])))
     return [('流水明细', dict(rows=rows, head=1, filter=True))], [[Cell(name), cell] for name, cell in info]
@@ -251,7 +256,7 @@ def _page_tables(pages, warnings):
 
 def _notes(merged, pages, warnings):
     """→ 按页码排序的 [(页码, 提示)]；merged 为流水合并结果，没有时为 None。"""
-    notes = [(i['page'], i['message']) for i in merged['summary']['issues']] if merged else []
+    notes = [(i['page'], i['message']) for i in merged['summary']['issues'] + merged['account']['notes']] if merged else []
     notes += [(page['page_no'], re.sub(r'^第 \d+ 页：', '', w['message']))
               for page, found in zip(pages, warnings) for w in found if w.get('message')]
     return sorted(notes, key=lambda note: note[0])
@@ -326,8 +331,94 @@ def _mark_repeats(item, seen):
         seen.setdefault(key, []).append(value)
 
 
+def _accounts(items):
+    """流水按账号（币种都有的，币种也须相同）归组，组内按日期排序 → [dict(items, notes)]；没读到账号的各自一组。"""
+    groups = []
+    for item in items:
+        if not item['merged']:
+            continue
+        own = item['merged']['account']
+        group = next((g for g in groups if account.same_number(g['number'], own['number']) and
+                      (not g['currency'] or not own['currency'] or g['currency'] == own['currency'])), None)
+        if group is None:
+            groups.append(dict(name=own['name'], number=own['number'], bank=own['bank'] or own['issuer'], currency=own['currency'],
+                               items=[item], notes=[]))
+            continue
+        group['items'].append(item)
+        if own['name'] and group['name'] and own['name'] != group['name']:
+            group['notes'].append('“{}”的户名为“{}”，与同账号的其他材料不同'.format(item['label'], own['name']))
+        if '*' in group['number']:
+            group['number'] = own['number']
+        for key, value in (('name', own['name']), ('bank', own['bank'] or own['issuer']), ('currency', own['currency'])):
+            group[key] = group[key] or value
+    for group in groups:
+        group['items'].sort(key=lambda item: _span(item))
+        gaps = _gaps(group['items'])
+        group.update(_totals(group['items']))
+        balanced = group['opening'] + group['income'] - group['expense'] == group['closing']
+        group['notes'] += gaps + ([] if balanced or any('接不上' in note for note in gaps) else
+                                  ['期初余额加收入减支出不等于期末余额，可能有漏笔、错识或未去除的重复'])
+    return groups
+
+
+def _totals(items):
+    """一个账户的期初、收支合计、期末和笔数。只扣除本账户内各份之间重复的交易。"""
+    seen, total, count = {}, {'income': Decimal(0), 'expense': Decimal(0)}, 0
+    for item in items:
+        own = dict(item, repeats={})
+        _mark_repeats(own, seen)
+        where = {key: item['merged']['columns'].index(ledger.LABELS[key]) for key in total}
+        kept = [row for index, row in enumerate(item['merged']['rows']) if index not in own['repeats']]
+        count += len(kept)
+        for key, column in where.items():
+            total[key] += sum((Decimal(row[column]) for row in kept if row[column]), Decimal(0))
+    last = max(items, key=lambda item: _span(item)[1])
+    return dict(total, count=count, opening=Decimal(items[0]['merged']['summary']['opening']),
+                closing=Decimal(last['merged']['summary']['closing']))
+
+
+def _span(item):
+    """材料覆盖的日期：取账单起止日期与首末笔交易日期中较宽的。"""
+    own, summary = item['merged']['account'], item['merged']['summary']
+    days = [day for day in (own['start'], own['end'], summary['start'], summary['end']) if re.fullmatch(r'\d{4}-\d{2}-\d{2}', day)]
+    return (min(days), max(days)) if days else (summary['start'], summary['end'])      # 没能补全的残缺日期不参与比较
+
+
+def _gaps(items):
+    """同一账户前后两份流水接不上的地方。日期有重叠的不比余额，由重复提示处理。"""
+    notes, before = [], items[0]
+    for item in items[1:]:
+        (_, end), (start, stop) = _span(before), _span(item)
+        opening, closing = item['merged']['summary']['opening'], before['merged']['summary']['closing']
+        if start <= end:
+            notes.append('“{}”与“{}”日期有重叠'.format(before['label'], item['label']))
+        elif Decimal(opening) != Decimal(closing):
+            notes.append('“{}”期末（{}）余额 {}，“{}”期初（{}）余额 {}，接不上，中间可能缺流水'.format(
+                before['label'], end, closing, item['label'], start, opening))
+        if stop >= end:
+            before = item
+    return notes
+
+
+def _account_sheet(groups):
+    rows = [_head('户名', '账号', '银行', '币种', '材料份数', '来源文件', '起始日期', '截止日期', '期初余额', '收入合计', '支出合计', '期末余额',
+                  '交易笔数', '衔接提示')]
+    for group in groups:
+        first, last = group['items'][0], max(group['items'], key=lambda item: _span(item)[1])
+        money = lambda key: Cell(group[key], '#,##0.00')
+        notes = group['notes'] + ([] if group['number'] else ['没有读到账号，未与其他材料归在一起'])
+        rows.append([Cell(group['name'] or '未识别'), Cell(group['number'] or '未识别'), Cell(group['bank']), Cell(group['currency']),
+                     Cell(len(group['items'])), Cell('、'.join(item['label'] for item in group['items'])),
+                     typed(_span(first)[0], '日期'), typed(_span(last)[1], '日期'), money('opening'),
+                     money('income'), money('expense'), money('closing'), Cell(group['count']),
+                     Cell('；'.join(notes), tone='warn' if notes else None)])
+    return dict(rows=rows, head=1)
+
+
 def merge_summary(items):
-    return dict(documents=[dict(id=item['doc']['id'], name=item['label'], reviewed=item['doc']['review_status'] == 'reviewed',
+    accounts = [dict(name=group['name'], number=group['number'], currency=group['currency'],
+                     documents=[item['doc']['id'] for item in group['items']], notes=group['notes']) for group in _accounts(items)]
+    return dict(accounts=accounts, documents=[dict(id=item['doc']['id'], name=item['label'], reviewed=item['doc']['review_status'] == 'reviewed',
                                 notes=len(item['notes']), incomplete=bool(item['incomplete']),
                                 transactions=item['merged']['summary']['count'] if item['merged'] else 0,
                                 repeats=len(item['repeats'])) for item in items])
@@ -349,12 +440,13 @@ def _all_transactions(items):
         keyed.append(keys)
         columns += [key for key in keys if key not in columns and key != (last, 1)]
     columns.append((last, 1))
-    rows = [_head('来源文件', *(name for name, _ in columns), '重复提示')]
+    rows = [_head('来源文件', '户名', '账号', *(name for name, _ in columns), '重复提示')]
     for item, keys in zip(items, keyed):
         for index, cells in enumerate(_ledger_rows(item['merged'])):
             tone, repeat = cells[0].tone, item['repeats'].get(index)
             found = dict(zip(keys, cells))
-            row = [Cell(item['label'])] + [found.get(key) or Cell('') for key in columns] + [Cell(repeat or '')]
+            owner = item['merged']['account']
+            row = [Cell(item['label']), Cell(owner['name']), Cell(owner['number'])] + [found.get(key) or Cell('') for key in columns] + [Cell(repeat or '')]
             for cell in row:
                 cell.tone = tone or ('warn' if repeat else None)
             rows.append(row)
@@ -378,12 +470,13 @@ def _material_row(item, target):
 
 
 def build_merged(items, exported_at):
-    """items 由 collect 得到。返回 xlsx 字节：材料清单、流水汇总、其他材料的表格、表格外文字、核验提示。"""
+    """items 由 collect 得到。返回 xlsx 字节：材料清单、账户汇总、流水汇总、其他材料的表格、表格外文字、核验提示。"""
     used, sheets, targets, index, outside = set(), [], {}, [], []
-    material_name, ledger_name, outside_name, note_name, index_name = (
-        sheet_name(name, used) for name in ('材料清单', '流水汇总', '表格外文字', '核验提示', '表格目录'))
+    material_name, account_name, ledger_name, outside_name, note_name, index_name = (
+        sheet_name(name, used) for name in ('材料清单', '账户汇总', '流水汇总', '表格外文字', '核验提示', '表格目录'))
     statements = [item for item in items if item['merged']]
     if statements:
+        sheets.append((account_name, _account_sheet(_accounts(statements))))
         sheets.append((ledger_name, _all_transactions(statements)))
         targets.update((item['order'], ledger_name) for item in statements)
     table_sheets = []

@@ -3,7 +3,7 @@ import json
 import difflib
 import re
 
-from . import audit, checks, excel_export, ledger
+from . import account, audit, checks, excel_export, ledger
 from .db import now
 from .ocr_client import ServiceError
 
@@ -174,6 +174,8 @@ class Documents:
                       editable=doc['user_id'] == user['id'] and not doc['deleted_at'])
         if detail:
             warnings = document_checks(self.db, self.worker.config, doc, pages)
+            if result['ledger']:
+                result['account'] = account.extract(pages)
             result.update(fields=json.loads(doc['fields_json']), checklist=json.loads(doc['checklist_json']),
                           pages=[self.project_page(p, w) for p, w in zip(pages, warnings)])
         return result

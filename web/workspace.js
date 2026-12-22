@@ -1177,6 +1177,11 @@
         (doc.sample ? '示例，不保存' : ui.time(doc.created_at)) + (options.user()
           .role === 'admin' && !doc
             .editable ? ' · 经办：' + (doc.display_name || doc.username || '—') : '');
+      const owner = core.accountText(doc.account), doubts = (doc.account && doc.account.notes || []).map(n => n.message);
+      $('account-info').hidden = !owner && !doubts.length;
+      $('account-info').textContent = owner + (doubts.length ? (owner ? ' · ' : '') + '账户信息有 ' + doubts.length + ' 处不一致' : '');
+      $('account-info').className = 'account-info' + (doubts.length ? ' warn' : '');
+      $('account-info').title = [owner, ...doubts].filter(Boolean).join('\n');
       const state = core.recognitionStatus(doc.pages);
       $('doc-status').hidden = !!classificationPending(doc);
       $('doc-status').textContent = core.recognitionName(state);
@@ -1292,6 +1297,8 @@
       if(!editor.dirty(doc)) {
         applyRemote(doc, remote);
         refreshChecks.delete(doc);
+        if(current === doc)
+          renderMeta();
       }
     }
 
@@ -1548,8 +1555,9 @@
       savedToast(saved, json ? ' JSON' : '纯文本');
     }
     // 流水合并结果的确认说明：笔数、收支合计，以及余额不连续和可能漏笔的页。
-    function ledgerSummary(s) {
-      const lines = ['共 ' + s.count + ' 笔（' + s.pages + ' 页），收入 ' + s.income_count + ' 笔 ' + s.income_total +
+    function ledgerSummary(s, account) {
+      const owner = core.accountText(account);
+      const lines = [(owner ? owner + '。' : '') + '共 ' + s.count + ' 笔（' + s.pages + ' 页），收入 ' + s.income_count + ' 笔 ' + s.income_total +
         '，支出 ' + s.expense_count + ' 笔 ' + s.expense_total + '。'];
       if(s.breaks.length)
         lines.push('有 ' + s.breaks.length + ' 处余额不连续（' + s.breaks.slice(0, 5).map(b => '第 ' + b.page + ' 页 ' +
@@ -1557,6 +1565,8 @@
       if(s.issues.length)
         lines.push('有 ' + s.issues.length + ' 页可能漏笔：' + s.issues.slice(0, 5).map(i => '第 ' + i.page + ' 页' +
           i.message).join('；') + (s.issues.length > 5 ? ' 等' : '') + '。合计可能不完整，请对照原件核实。');
+      if(account && account.notes.length)
+        lines.push('账户信息：' + account.notes.slice(0, 3).map(n => n.message).join('；') + (account.notes.length > 3 ? ' 等' : '') + '。');
       return lines.join('');
     }
 
@@ -1564,10 +1574,10 @@
     async function exportWorkbook() {
       await flush();
       await refreshAfterEdit(current);
-      const doc = current, summary = doc.ledger ? (await api.getLedger(doc.id)).ledger.summary : null;
+      const doc = current, ledger = doc.ledger ? (await api.getLedger(doc.id)).ledger : null, summary = ledger && ledger.summary;
       const flagged = doc.pages.filter(page =>
         (page.warnings || []).some(w => w.code.startsWith('check_'))).map(page => page.page_no);
-      const message = summary && summary.count ? ledgerSummary(summary) : flagged.length ? '第 ' + flagged.join('、') +
+      const message = summary && summary.count ? ledgerSummary(summary, ledger.account) : flagged.length ? '第 ' + flagged.join('、') +
         ' 页有核验提示，请对照原件核实。' : '';
       if(message && !await ui.confirm(message + '是否下载？', '下载 Excel'))
         return;
@@ -1587,7 +1597,7 @@
         ui.toast('没有识别出交易明细');
         return;
       }
-      if(!await ui.confirm(ledgerSummary(ledger.summary) + '是否下载？', '下载流水明细'))
+      if(!await ui.confirm(ledgerSummary(ledger.summary, ledger.account) + '是否下载？', '下载流水明细'))
         return;
       const saved = await ui.save(new Blob(['\ufeff' + core.ledgerCSV(ledger)], {type: 'text/csv;charset=utf-8'}),
         doc.name.replace(/\.[^.]+$/, '') + '_流水明细.csv');
@@ -1712,6 +1722,8 @@
       renderText();
       if(mode === 'edit')
         $('text-editor').focus();
+      else if(current)
+        await refreshAfterEdit(current);
     });
     $('original-toggle').onclick = ui.guard(async () => {
       await flush();
@@ -1723,10 +1735,12 @@
         await flush();
         mode = b.dataset.mode;
         renderText();
+        if(current)
+          await refreshAfterEdit(current);
       });
     $('text-editor').oninput = e => {
       if(current && current.editable && !e.target.readOnly) {
-        if(!current.sample && pageIndex < current.pages.length - 1)
+        if(!current.sample && (current.ledger || pageIndex < current.pages.length - 1))
           refreshChecks.add(current);
         editor.change(current, p(), e.target.value);
         renderMeta();

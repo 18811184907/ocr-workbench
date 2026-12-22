@@ -352,6 +352,20 @@
   color: #7578bd;
 }
 
+/* 流水账户信息：一行放不下时截断，悬停看全文 */
+.file-meta .account-info {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: #3f4868;
+}
+
+.file-meta .account-info.warn {
+  color: #ba8744;
+}
+
 .status.warn {
   background: #fff4e5;
   color: #ba8744;

@@ -273,6 +273,15 @@ test('轮询间隔：有进度回到起始，没变化逐步放慢到上限',()=
  a.equal(c.progressKey(null),'');
 });
 
+test('account line skips missing items and merge notice lists account gaps',()=>{
+ a.equal(c.accountText({name:'张三',number:'622200001111',bank:'',issuer:'样例银行',currency:'',start:'2024-01-01',end:'2024-03-31'}),
+  '户名 张三 · 账号 622200001111 · 样例银行 · 2024-01-01 至 2024-03-31');
+ a.equal(c.accountText(null),'');
+ a.equal(c.mergeNotice([],[{number:'622200001111',notes:['甲','乙','丙']},{number:'',notes:['丁']},{number:'1',notes:[]}]),
+  '尾号 1111 的账户：甲；乙 等 3 处。未读到账号的流水：丁。');
+ a.equal(c.mergeNotice([]),'');
+});
+
 test('ledger CSV quotes separators and guards formula-like text but not numbers',()=>{
  const csv=c.ledgerCSV({columns:['日期','支出','摘要','附言'],rows:[
   ['2024-05-01','-12.50','=SUM(A1)','a,"b"'],

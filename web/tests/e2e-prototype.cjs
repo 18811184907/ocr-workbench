@@ -376,7 +376,7 @@ async function ledgerFlow(b,p,temp){
   const bank=(await admin('/admin/categories','POST',{name:'银行流水',code:'bank_statement',description:'走查用'})).category;
   await setCategory(bank.name);
   await wait(async()=>(await offered())==='xlsx,ledger,txt,json','ledger type for statements');
-  await p.edit('本页支出笔数：2\n本页收入笔数：1\n\n| 日期时间 | 摘要 | 交易金额 | 本次余额 |\n| --- | --- | --- | --- |\n'+
+  await p.edit('账号：6222000011112222333  户名：测试科技有限公司\n起止日期：20240501-20240531\n本页支出笔数：2\n本页收入笔数：1\n\n| 日期时间 | 摘要 | 交易金额 | 本次余额 |\n| --- | --- | --- | --- |\n'+
     '| 20240501 101500 | 转入 | 100.00 | 600.00 |\n| 20240502 090000 | =消费 | -50.00 | 550.00 |');
   const downloads=path.join(temp,'downloads');
   await b.click('#export-toggle');await wait(()=>b.visible('#export-menu'),'export menu');
@@ -384,12 +384,14 @@ async function ledgerFlow(b,p,temp){
   await b.click('#current-name');await wait(async()=>!(await b.visible('#export-menu')),'outside click closes export menu');
   await download(b,'xlsx');
   await wait(async()=>/共 2 笔/.test(await b.text('dialog[open]')),'workbook summary');
+  await wait(async()=>/户名 测试科技有限公司 · 账号 6222000011112222333/.test(await b.text('#account-info')),'account line');
   await b.clickText('dialog[open] button','确认继续');
   const book=await wait(()=>fs.readdirSync(downloads).find(f=>f.endsWith('_识别结果.xlsx')),'XLSX download');
   assert.equal(fs.readFileSync(path.join(downloads,book)).subarray(0,2).toString(),'PK');
   await wait(async()=>!(await b.visible('dialog[open]')),'workbook dialog closed');
   await download(b,'ledger');
   await wait(async()=>/共 2 笔/.test(await b.text('dialog[open]')),'ledger summary');
+  assert.match(await b.text('dialog[open]'),/账号 6222000011112222333 · 2024-05-01 至 2024-05-31。共 2 笔/);
   assert.match(await b.text('dialog[open]'),/1 页可能漏笔：第 1 页取出 2 笔，页眉为 3 笔/);
   await p.shot('ledger-confirm',1536,900);
   await b.clickText('dialog[open] button','确认继续');
