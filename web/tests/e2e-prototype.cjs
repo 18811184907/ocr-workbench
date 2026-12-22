@@ -155,9 +155,10 @@ async function listActionsFlow(b,p,temp,mainName){
 const footStates=`Array.from(document.querySelectorAll('#original-stage .source-page-state'),e=>e.hidden?'':e.className+'|'+e.textContent)`;
 // 契约修订 42：用真实鼠标事件拖动列表与原件之间的分隔线。
 async function sidebarResize(b,p){
-  const width=()=>b.evaluate('Math.round(parseFloat(getComputedStyle(document.querySelector(".document-sidebar")).width))');
+  let handle='#sidebar-resizer',pane='.document-sidebar';
+  const width=()=>b.evaluate(`Math.round(parseFloat(getComputedStyle(document.querySelector('${pane}')).width))`);
   const mouse=(type,x,y,clickCount=1)=>b.send('Input.dispatchMouseEvent',{type,x,y,button:'left',buttons:type==='mouseReleased'?0:1,clickCount});
-  const spot=()=>b.evaluate(`(()=>{const r=document.querySelector('#sidebar-resizer').getBoundingClientRect();return [r.left+r.width/2,r.top+300]})()`);
+  const spot=()=>b.evaluate(`(()=>{const r=document.querySelector('${handle}').getBoundingClientRect();return [r.left+r.width/2,r.top+300]})()`);
   const drag=async dx=>{const [x,y]=await spot();await mouse('mousePressed',x,y);await mouse('mouseMoved',x+dx/2,y);await mouse('mouseMoved',x+dx,y);await mouse('mouseReleased',x+dx,y);};
   assert.equal(await width(),218);
   await drag(150);assert.equal(await width(),368,'follows the pointer');
@@ -166,9 +167,25 @@ async function sidebarResize(b,p){
   assert.ok(await b.evaluate('document.documentElement.scrollWidth<=innerWidth'),'no page overflow');
   await drag(-900);assert.equal(await width(),180,'minimum');
   await drag(1300);assert.equal(await width(),768,'at most half');
-  const [x,y]=await spot();
-  for(const n of [1,2]){await mouse('mousePressed',x,y,n);await mouse('mouseReleased',x,y,n);}
+  const again=async()=>{const [x,y]=await spot();for(const n of [1,2]){await mouse('mousePressed',x,y,n);await mouse('mouseReleased',x,y,n);}};
+  await again();
   assert.equal(await width(),218,'double click restores');assert.equal(await b.evaluate('localStorage.getItem("ocr-side-width")'),null);
+  // 契约修订 43：原件与文本之间，按比例记忆。
+  handle='#pane-resizer';pane='.original-column';
+  const total=await b.evaluate('document.querySelector(".compare").clientWidth'),half=await width();
+  assert.ok(Math.abs(half-total/2)<=1,'starts even');
+  await drag(100);assert.ok(Math.abs(await width()-half-100)<=1,'pane follows the pointer');
+  await p.shot('pane-wide',1536,900);
+  assert.ok(await b.evaluate(`(()=>{const e=document.querySelector('.result-head');return e.scrollWidth<=e.clientWidth})()`),'result toolbar fits');
+  const ratio=await width()/total;
+  handle='#sidebar-resizer';await drag(200);
+  assert.ok(Math.abs(await width()/await b.evaluate('document.querySelector(".compare").clientWidth')-ratio)<.005,'keeps the ratio');
+  await again();handle='#pane-resizer';
+  await drag(-1100);assert.equal(await width(),320,'original minimum');
+  await drag(1100);assert.equal(await width(),total-440,'text minimum');
+  assert.ok(await b.evaluate(`(()=>{const e=document.querySelector('.result-head');return e.scrollWidth<=e.clientWidth})()`),'toolbar fits at minimum '+await b.evaluate('document.querySelector(".result-head").scrollWidth'));
+  await p.shot('pane-text-min',1536,900);
+  await again();assert.equal(await width(),half);assert.equal(await b.evaluate('localStorage.getItem("ocr-pane-ratio")'),null);
 }
 // 契约修订 41：在工作台列表勾选两份，用真实点击和 Shift 连选。
 async function listMerge(b,p){

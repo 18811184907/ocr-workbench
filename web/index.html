@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
     <title>勘文·OCR</title>
     <link rel="stylesheet" href="style.css?v=20261217a">
-    <link rel="stylesheet" href="workspace.css?v=20261221j">
+    <link rel="stylesheet" href="workspace.css?v=20261221l">
     <link rel="stylesheet" href="responsive.css?v=20261221f">
     <link rel="stylesheet" href="management.css?v=20261221h">
   </head>
@@ -176,7 +176,7 @@
           <button id="upload-work" class="small-primary">＋ 上传材料</button>
         </div>
       </aside>
-      <div id="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="调整材料列表宽度" tabindex="0"
+      <div id="sidebar-resizer" class="pane-resizer" role="separator" aria-orientation="vertical" aria-label="调整材料列表宽度" tabindex="0"
         title="左右拖动调整列表宽度，双击恢复默认"></div>
       <section class="work-main">
         <div id="work-empty" class="empty-work">上传材料或打开示例，开始核对文档。</div>
@@ -232,6 +232,8 @@
                 <span class="control-divider" aria-hidden="true"></span>
                 <button id="rotate-source" title="旋转原件" aria-label="旋转原件" hidden><i class="ti ti-rotate-clockwise" aria-hidden="true"></i></button>
               </div>
+              <div id="pane-resizer" class="pane-resizer" role="separator" aria-orientation="vertical" aria-label="调整原件与文本宽度"
+                tabindex="0" title="左右拖动调整原件与文本的宽度，双击恢复各一半"></div>
             </section>
             <section class="text-column">
               <div class="column-title result-head">
@@ -387,7 +389,7 @@
     <script src="management-admin.js?v=20261221g"></script>
     <script src="merge.js?v=20261221j"></script>
     <script src="management.js?v=20261221j"></script>
-    <script src="workspace.js?v=20261221j"></script>
+    <script src="workspace.js?v=20261221k"></script>
     <script src="upload.js?v=20261217a"></script>
     <script src="app.js?v=20261221h"></script>
   </body>

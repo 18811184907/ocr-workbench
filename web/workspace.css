@@ -15,8 +15,8 @@
   background: #fdfdff;
 }
 
-/* 契约修订 42：材料列表与原件之间可拖动的分隔线。热区偏向右侧，不挡列表滚动条。 */
-#sidebar-resizer {
+/* 契约修订 42、43：可拖动的分隔线。热区偏向右侧，不挡左边一栏的滚动条。 */
+.pane-resizer {
   position: relative;
   z-index: 4;
   flex: none;
@@ -27,7 +27,7 @@
   outline: 0;
 }
 
-#sidebar-resizer::after {
+.pane-resizer::after {
   content: "";
   position: absolute;
   top: 0;
@@ -36,14 +36,24 @@
   width: 3px;
 }
 
-#sidebar-resizer:hover::after,
-#sidebar-resizer:focus-visible::after,
-#sidebar-resizer.is-dragging::after {
+.pane-resizer:hover::after,
+.pane-resizer:focus-visible::after,
+.pane-resizer.is-dragging::after {
   background: #535cf5;
 }
 
+/* 原件与文本之间：放在原件栏内，贴右边线。 */
+.original-column>.pane-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -7px;
+  margin: 0;
+}
+
 @media (max-width: 760px) {
-  #sidebar-resizer {
+  .pane-resizer,
+  .original-column>.pane-resizer {
     display: none;
   }
 }
@@ -164,14 +174,55 @@
 
 /* 契约修订 41：勾选框放在类型图标下方的空位，不占列表宽度。 */
 .doc-pick {
+  -webkit-appearance: none;
+  appearance: none;
   position: absolute;
-  left: 17px;
-  top: 42px;
-  width: 16px;
-  height: 16px;
+  left: 19px;
+  top: 43px;
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
   margin: 0;
-  accent-color: #535cf5;
+  border: 1px solid #a9afc6;
+  border-radius: 3px;
+  background: #fff;
   cursor: pointer;
+}
+
+/* 框小，点击范围仍比框大一圈 */
+.doc-pick::before {
+  content: "";
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  bottom: -7px;
+  left: -7px;
+}
+
+.doc-pick:hover,
+.doc-pick:checked {
+  border-color: #535cf5;
+}
+
+.doc-pick:checked {
+  background: #535cf5;
+}
+
+.doc-pick:checked::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 0;
+  width: 3px;
+  height: 6px;
+  border: solid #fff;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+
+.doc-pick:focus-visible {
+  outline: 2px solid #535cf5;
+  outline-offset: 2px;
 }
 
 .doc-pick:disabled {
@@ -346,7 +397,7 @@
 
 .compare {
   display: grid;
-  grid-template-columns: minmax(0,1fr) minmax(0,1fr);
+  grid-template-columns: clamp(min(320px, 50%), var(--pane-width, 50%), calc(100% - min(440px, 50%))) minmax(0,1fr);
   flex: 1;
   min-height: 0;
 }
