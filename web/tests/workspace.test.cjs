@@ -7,7 +7,7 @@ function harness(doc,overrides,environment){
  const api={getDocument:async()=>{calls.push('get');return {document:doc};},listDocuments:async()=>{calls.push('list');return {items:[],total:0};},registerExport:async()=>calls.push('export')};
  Object.assign(api,overrides);
  let clock=Date.now();
- const context={window:{},document:{addEventListener(){},querySelectorAll:()=>[],activeElement:null,createElementNS:(ns,tag)=>el(tag)},OCRCore:require('../core.js'),OCREditor:require('../editor.js'),OCRSamples:[{name:'示例.pdf',title:'样张',category:'合同',pages:['全文']}],OCRUI:{$,el,button,guard:f=>f,time:()=>'',toast(){},download(){},copy:async()=>{},confirm:async()=>false},Blob,Map,Set,setTimeout,clearTimeout,setInterval(){},
+ const context={window:{},document:{addEventListener(){},querySelectorAll:()=>[],activeElement:null,createElementNS:(ns,tag)=>el(tag)},OCRCore:require('../core.js'),OCREditor:require('../editor.js'),OCRSamples:[{name:'示例.pdf',title:'样张',category:'合同',pages:['全文']}],OCRUI:{$,el,button,guard:f=>f,time:()=>'',toast(){},download(){},save:async()=>'downloaded',copy:async()=>{},confirm:async()=>false},Blob,Map,Set,setTimeout,clearTimeout,setInterval(){},
   // 轮询有时间门槛；测试直接调定时器回调，时钟每次读取前进一分钟，保证每次调用都会真的查询。
   Date:class extends Date{static now(){return clock+=60000;}}};
  context.marked=require('../vendor/marked/marked.umd.js');

@@ -44,7 +44,7 @@ class Run(unittest.TestCase):
         call, calls = fake_model(ROWS)
         new, moved, record = recheck.run(text, regions, b'raw', None, call)
         self.assertEqual(record['result'], 'corrected')
-        self.assertEqual(record['applied'], [dict(item='资产总计', col=0, before='99.00', after='100.00')])
+        self.assertEqual(record['applied'], [dict(item='资产总计', col=0, period='期末', before='99.00', after='100.00')])
         self.assertIn('资产总计 100.00 90.00', new)
         self.assertEqual(checks.financial_score(new)['failed'], 0)
         self.assertEqual(moved[1]['start'], start + 7)

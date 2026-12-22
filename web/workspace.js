@@ -1402,6 +1402,10 @@
       ui.toast(current.sample ? '示例核对完成，不保存' : '已确认整份核对');
     }
 
+    function savedToast(saved, label) {
+      ui.toast(saved === 'saved' ? '已保存' + label : '已下载' + label + '，在浏览器的下载文件夹中');
+    }
+
     async function exportResult(json) {
       await flush();
       await refreshAfterEdit(current);
@@ -1412,15 +1416,17 @@
         return;
       const text = json ? core.resultJSON(current) : core
         .combinedText(current);
-      ui.download(new Blob([json ? text : '\ufeff' + text], {
+      const doc = current, saved = await ui.save(new Blob([json ? text : '\ufeff' + text], {
         type: json ? 'application/json' : 'text/plain;charset=utf-8'
-      }), current.name.replace(/\.[^.]+$/, '') + (json ? '_识别结果.json' : '_全文.txt'));
-      if(!current.sample)
-        await api.registerExport(current.id, {
+      }), doc.name.replace(/\.[^.]+$/, '') + (json ? '_识别结果.json' : '_全文.txt'));
+      if(!saved)
+        return;
+      if(!doc.sample)
+        await api.registerExport(doc.id, {
           format: json ? 'json' : 'txt',
           masked: false
         });
-      ui.toast('已导出' + (json ? ' JSON' : ' TXT'));
+      savedToast(saved, json ? ' JSON' : '纯文本');
     }
     // 流水合并结果的确认说明：笔数、收支合计，以及余额不连续和可能漏笔的页。
     function ledgerSummary(s) {
@@ -1446,9 +1452,11 @@
         ' 页有核验提示，请对照原件核实。' : '';
       if(message && !await ui.confirm(message + '是否下载？', '下载 Excel'))
         return;
-      ui.download(await api.getWorkbook(doc.id), doc.name.replace(/\.[^.]+$/, '') + '_识别结果.xlsx');
+      const saved = await ui.save(await api.getWorkbook(doc.id), doc.name.replace(/\.[^.]+$/, '') + '_识别结果.xlsx');
+      if(!saved)
+        return;
       await api.registerExport(doc.id, {format: 'xlsx', masked: false});
-      ui.toast('已下载 Excel');
+      savedToast(saved, ' Excel');
     }
 
     // 契约修订 32：银行流水各页交易合成一张表下载；余额不连续时先提示。
@@ -1462,10 +1470,12 @@
       }
       if(!await ui.confirm(ledgerSummary(ledger.summary) + '是否下载？', '下载流水明细'))
         return;
-      ui.download(new Blob(['\ufeff' + core.ledgerCSV(ledger)], {type: 'text/csv;charset=utf-8'}),
+      const saved = await ui.save(new Blob(['\ufeff' + core.ledgerCSV(ledger)], {type: 'text/csv;charset=utf-8'}),
         doc.name.replace(/\.[^.]+$/, '') + '_流水明细.csv');
+      if(!saved)
+        return;
       await api.registerExport(doc.id, {format: 'ledger', masked: false});
-      ui.toast('已下载流水明细');
+      savedToast(saved, '流水明细');
     }
     async function toggleFavorite(doc) {
       const value = doc.sample ? !doc.favorite :

@@ -242,6 +242,34 @@ def financial_rows(text, headers=False):
             yield entry
 
 
+PERIOD_CELL = re.compile(r'期末|年末|期初|年初|本期|上期|本年|上年|本月|上月|累计')
+PERIODS = ('期末', '期初')
+
+
+def periods(text, default=PERIODS):
+    """报表前两列金额各是什么期间（契约修订 39）：取第一行含两个期间列名的表头，期末、期初类写法归一，
+    其余（如本月数、本年累计数）用原列名。没有这样的表头时沿用 default（续页取上一页的）。"""
+    for line in text.splitlines():
+        names = []
+        for cell, _, _ in _cells(line.strip()):
+            name = re.sub(r'[\s*]', '', cell)
+            if len(name) > 12 or not PERIOD_CELL.search(name):
+                continue
+            for word, label in (('期末', '期末'), ('年末', '期末'), ('期初', '期初'), ('年初', '年初')):
+                if word in name:
+                    name = label
+                    break
+            names.append(name)
+        if len(names) >= 2 and names[0] != names[1]:
+            return names[0], names[1]
+    return default
+
+
+def end_column(labels):
+    """期末金额在第几列：表头写明期初（年初、上期）在前时为 1，否则为 0。"""
+    return 1 if re.search('期初|年初|上期|上年', labels[0]) and not re.search('期初|年初|上期|上年', labels[1]) else 0
+
+
 def financial_items(text):
     """按项目分组，返回 (项目名, 金额列表)。"""
     for entry in financial_rows(text):
@@ -285,12 +313,12 @@ def financial_rules(items):
     return rules
 
 
-def financial_warnings(items, results):
+def financial_warnings(items, results, labels=None):
     for target, positive, negative in financial_rules(items):
         names = positive + negative + (target,)
         if not all(name in items for name in names):
             continue
-        for col, period in enumerate(('期末', '期初')):
+        for col in (0, 1):
             operands = [items[name].get(col) for name in names]
             if not all(operands):
                 continue
@@ -298,6 +326,7 @@ def financial_warnings(items, results):
             total = _rule_total(values, len(positive))
             if total == values[-1]:
                 continue
+            period = (labels[indices[-1]] if labels else PERIODS)[col]
             formula = '＋'.join(positive) + ''.join('－' + term for term in negative)
             pages = '、'.join(f'第 {n} 页' for n in sorted(set(numbers)))
             message = f'{pages}：{formula}{period} {total:,.2f} ≠ {target} {values[-1]:,.2f}'
@@ -390,7 +419,7 @@ def _footing_ok(details, col, total):
         return False, sum(values)
 
 
-def footing_warning(text, warn):
+def footing_warning(text, warn, labels=PERIODS):
     """单页明细加总（契约修订 31）：分段标题（或上一合计）与分段合计之间各明细之和应等于该合计。
     左右两栏并排的表按单元格位置分栏后逐栏核；找不到段首（如合计跨页）不核；“其中：”明细不计入。"""
     columns = {}
@@ -422,7 +451,7 @@ def footing_warning(text, warn):
                     after_sub = False
             if len(kept) < 2:
                 continue
-            for col, period in enumerate(('期末', '期初')):
+            for col, period in enumerate(labels):
                 total = entry['values'][col] if len(entry['values']) > col else None
                 if total is None or not any(len(d['values']) > col and d['values'][col] is not None for d in kept):
                     continue
@@ -443,9 +472,15 @@ def _one_digit_apart(a, b):
     return len(x) == len(y) and sum(p != q for p, q in zip(x, y)) == 1
 
 
-def cross_warnings(items, results):
+def cross_warnings(items, results, labels=None):
+    def closing(name):
+        for col, value in items.get(name, {}).items():
+            if col == end_column(labels[value[2]] if labels else PERIODS):
+                return value
+        return None
+
     for left, right, left_label, right_label in CROSS_PAIRS:
-        a, b = items.get(left, {}).get(0), items.get(right, {}).get(0)
+        a, b = closing(left), closing(right)
         if not a or not b or a[0] == b[0] or not _one_digit_apart(a[0], b[0]):
             continue
         pages = '、'.join(f'第 {n} 页' for n in sorted({a[1], b[1]}))
@@ -470,10 +505,29 @@ def duplicate_warning(text, warn):
                 break
 
 
+GAP_CELL = re.compile(r'<td\b[^>]*\bcolspan\s*=\s*"?0*(?:[2-9]|[1-9]\d+)\b[^>]*>\s*[-+¥￥]?[\d,.]*\s*</td>', re.I)
+
+
+def table_issues(text, financial=False):
+    """单页表格的异常信号（契约修订 39）：gaps 为横向合并却为空或只有一个数的单元格数（多为几格被并成一格、
+    金额丢失），issues 为单页勾稽、明细加总、重复项目的提示数，values 为页内不同的非零金额，amounts 为金额个数。"""
+    shown = visible(text or '')
+    found = MONEY.findall(shown)
+    result = dict(gaps=len(GAP_CELL.findall(text or '')), issues=0, amounts=len(found),
+                  values={v for v in found if re.search('[1-9]', v)})
+    if financial:
+        notes = []
+        duplicate_warning(shown, lambda *args: notes.append(args))
+        footing_warning(shown, lambda *args: notes.append(args))
+        score = financial_score(text)
+        result.update(issues=len(notes) + score['failed'], keys=score['keys'], executed=score['executed'])
+    return result
+
+
 def evaluate(pages, bank, financial=False):
     from . import ledger      # ledger 依赖本模块，只能在用时导入
     results = []
-    items = {}
+    items, labels = {}, []
     previous = last_no = None
     state = {}
     for page in pages:
@@ -499,9 +553,10 @@ def evaluate(pages, bank, financial=False):
             if page.get('status') != 'done':
                 previous, state = None, {}
             last_no = no
+        labels.append(periods(text, labels[-1] if labels else PERIODS) if financial else PERIODS)
         if financial:
             duplicate_warning(text, warn)
-            footing_warning(text, warn)
+            footing_warning(text, warn, labels[-1])
             found = set()
             for name, values in financial_items(text):
                 found.add(name)
@@ -515,6 +570,6 @@ def evaluate(pages, bank, financial=False):
         if page.get('compare_text') is not None and page.get('status') in ('done', 'truncated'):
             compare(text, page['compare_text'], warn)
     if financial:
-        financial_warnings(items, results)
-        cross_warnings(items, results)
+        financial_warnings(items, results, labels)
+        cross_warnings(items, results, labels)
     return results

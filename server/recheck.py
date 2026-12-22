@@ -15,7 +15,7 @@ from . import checks, pdf_render
 MAX_ITEMS = 6
 GROUND_PROMPT = ('在图中找出下列项目名称所在的表格行，返回 JSON 数组，每项形如 {{"item":项目名,"bbox_2d":[x1,y1,x2,y2]}}，'
                  'bbox 覆盖该行从项目名到最右侧金额的整行，坐标按 0–1000 相对图片宽高。项目：{items}。只输出 JSON。')
-ROW_PROMPT = ('在图中表格里找到项目“{item}”所在的那一行，只输出这一行：项目|行次|本期金额|上期金额。'
+ROW_PROMPT = ('在图中表格里找到项目“{item}”所在的那一行，只输出这一行：项目|行次|{first}|{second}。'
               '金额照原样抄写，空白写“-”。找不到输出“无”。')
 
 
@@ -105,6 +105,8 @@ def run(text, regions, raw, angle, call):
     page = pdf_render.upright_jpeg(raw, angle)
     if not names or page is None:
         return done('failed', '缺少图像处理组件或图片无法处理' if names else '没有需要复核的项目')
+    labels = checks.periods(checks.visible(text))
+    columns = dict(first='本期金额', second='上期金额') if labels == checks.PERIODS else dict(first=labels[0], second=labels[1])
     reply = call(GROUND_PROMPT.format(items='、'.join(names)), page[0], 1024)
     boxes = _boxes(reply, names)
     record['located'] = len(boxes)
@@ -117,7 +119,7 @@ def run(text, regions, raw, angle, call):
             record['reads'].append(dict(item=name, error='未定位'))
             continue
         image = pdf_render.band_jpeg(raw, angle, boxes[name])
-        parsed = parse_row(call(ROW_PROMPT.format(item=name), image, 256), name) if image else None
+        parsed = parse_row(call(ROW_PROMPT.format(item=name, **columns), image, 256), name) if image else None
         if parsed is None:
             record['reads'].append(dict(item=name, error='未读出'))
             continue
@@ -137,7 +139,7 @@ def run(text, regions, raw, angle, call):
                 continue
             after = checks.financial_score(applied[0])
             if after['failed'] == 0 and after['executed'] >= score['executed']:
-                record['applied'] = [dict(item=name, col=col, before=str(current[name]['values'][col]),
+                record['applied'] = [dict(item=name, col=col, period=labels[col], before=str(current[name]['values'][col]),
                                           after=str(value)) for name, col, value, _ in changes]
                 return done('corrected', '按复核重读修正 {} 处金额后本页勾稽全部相符'.format(size), *applied)
     return done('unresolved', '重读值无法使勾稽相符，保留原识别结果，请人工核对')

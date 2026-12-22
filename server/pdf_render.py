@@ -56,6 +56,26 @@ def font_module():
 # 原图稳定缺表，轻微改动像素（重新压缩、对比度增强、放大）即可完整识别。只生成发送给模型的副本，原件不动。
 ENHANCEMENTS = (('jpeg75', '重新压缩'), ('contrast', '对比度增强'), ('upscale', '放大 1.5 倍'))
 UPSCALE_MAX_EDGE = 4096
+# 契约修订 39：红章占页面的最小比例。实测红章页 0.3% 以上，黑白页为 0；彩色插图也会超过，须与表格异常同时出现才重读。
+RED_SHARE = .002
+
+
+def has_red(raw):
+    """页面是否有成片红色（印章）；缺少依赖或图片无法打开时为 False。"""
+    if not _load():
+        return False
+    import io
+    try:
+        with _state['image'].open(io.BytesIO(raw)) as source:
+            image = source.convert('RGB')
+        image.thumbnail((800, 800))
+        red, green, blue = image.split()
+        chops = chops_module()
+        mask = chops.subtract(red, chops.lighter(green, blue)).point(lambda v: 255 if v >= 40 else 0)
+        return mask.histogram()[255] >= RED_SHARE * image.width * image.height
+    except Exception as exc:
+        LOG.warning('red_check_failed error=%s', type(exc).__name__)
+        return False
 
 
 def enhance(raw, kind):
@@ -74,6 +94,9 @@ def enhance(raw, kind):
         elif kind == 'contrast':
             image = ImageOps.autocontrast(image.convert('L'), cutoff=1)
             image = image.filter(ImageFilter.UnsharpMask(2, 150, 3)).convert('RGB')
+        elif kind == 'stamp':
+            # 只取红色通道：红章接近白底，黑色字迹不变（契约修订 39）。
+            image = image.split()[0].convert('RGB')
         elif kind == 'upscale':
             scale = min(1.5, float(UPSCALE_MAX_EDGE) / max(image.size))
             if scale < 1.1:

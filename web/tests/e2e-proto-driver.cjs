@@ -64,7 +64,10 @@ async function start(){
     const edge=cp.spawn(binary,['--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check','--remote-debugging-port=9251','--remote-allow-origins=*','--user-data-dir='+path.join(temp,'profile'),'about:blank'],{windowsHide:true,stdio:'ignore'});children.push(edge);
     const target=await wait(async()=>{const r=await fetch('http://127.0.0.1:9251/json');return(await r.json()).find(t=>t.type==='page');},'CDP');const socket=new WebSocket(target.webSocketDebuggerUrl);await new Promise((resolve,reject)=>{socket.onopen=resolve;socket.onerror=reject;});browser=new Browser(socket);
     browser.handlers.set('Runtime.exceptionThrown',e=>browser.errors.push(e.exceptionDetails.text));browser.handlers.set('Runtime.consoleAPICalled',e=>{if(e.type==='error')browser.errors.push(e.args.map(a=>a.value||a.description).join(' '));});
-    await browser.send('Page.enable');await browser.send('Runtime.enable');await browser.send('DOM.enable');fs.mkdirSync(path.join(temp,'downloads'));await browser.send('Page.setDownloadBehavior',{behavior:'allow',downloadPath:path.join(temp,'downloads')});await browser.send('Emulation.setDeviceMetricsOverride',{width:1536,height:900,deviceScaleFactor:1,mobile:false});await browser.send('Page.navigate',{url});
+    await browser.send('Page.enable');await browser.send('Runtime.enable');await browser.send('DOM.enable');
+    // 系统“另存为”窗口无法自动操作：默认按不支持处理（普通下载），由走查中的替身单独验证。
+    await browser.send('Page.addScriptToEvaluateOnNewDocument',{source:'delete Window.prototype.showSaveFilePicker;delete window.showSaveFilePicker;'});
+    fs.mkdirSync(path.join(temp,'downloads'));await browser.send('Page.setDownloadBehavior',{behavior:'allow',downloadPath:path.join(temp,'downloads')});await browser.send('Emulation.setDeviceMetricsOverride',{width:1536,height:900,deviceScaleFactor:1,mobile:false});await browser.send('Page.navigate',{url});
     return{browser,page:new ProtoPage(browser),temp,url,close};
   }catch(e){await close();throw e;}
 }

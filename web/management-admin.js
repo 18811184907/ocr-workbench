@@ -364,16 +364,8 @@
         var blob = new Blob([formatAuditCSV(await raw.text())], {
           type: 'text/csv;charset=utf-8'
         });
-        var url = URL.createObjectURL(blob), link = el("a");
-        link.href = url;
-        link.download = "审计记录.csv";
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        setTimeout(function() {
-          URL.revokeObjectURL(url);
-        }, 1000);
-        status.textContent = "审计 CSV 已导出";
+        if(await window.OCRUI.save(blob, "审计记录.csv"))
+          status.textContent = "审计 CSV 已导出";
       });
     }, "btn admin-head-btn"));
     var auditBody = table(auditList.card, ["时间", "经办人", "动作", "对象", "IP", "详情"], "audit-table");

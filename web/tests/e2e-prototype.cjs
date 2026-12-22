@@ -279,6 +279,25 @@ async function download(b,type){
   await b.click('#export-toggle');await wait(()=>b.visible('#export-menu'),'export menu');
   await b.click('#export-'+type);await wait(async()=>!(await b.visible('#export-menu')),'export menu closed');
 }
+// 契约修订 40：另存为。替身记录调用与写入内容；取消和写入失败都不登记导出。
+async function savePicker(b,p,name){
+  const count=async()=>(await p.detail(name)).export_count,before=await count();
+  const fake=mode=>b.evaluate(`(()=>{window.__saved=null;let calls=0;window.showSaveFilePicker=async o=>{calls++;
+    window.__asked=o.suggestedName+' '+Object.values(o.types[0].accept)[0][0];
+    if('${mode}'==='cancel')throw new DOMException('x','AbortError');
+    if('${mode}'==='blocked'&&calls===1)throw new DOMException('x','SecurityError');
+    return {createWritable:async()=>{if('${mode}'==='locked')throw new DOMException('x','NoModificationAllowedError');
+      return {write:async v=>{window.__saved=await v.text()},close:async()=>{}}}}}})()`);
+  await fake('ok');await download(b,'txt');await wait(async()=>/已保存纯文本/.test(await b.text('#toast')),'saved to chosen place');
+  assert.match(await b.evaluate('window.__asked'),/_全文\.txt \.txt$/);assert.match(await b.evaluate('window.__saved'),/模拟模式/);
+  await wait(async()=>await count()===before+1,'saved export registered');
+  await fake('cancel');await download(b,'json');await new Promise(done=>setTimeout(done,500));assert.equal(await count(),before+1,'cancel is not registered');
+  await fake('locked');await download(b,'json');await wait(async()=>/没有保存成功/.test(await b.text('#toast')),'write failure shown');
+  await fake('blocked');await download(b,'json');await wait(()=>b.visible('dialog[open]'),'ask again');
+  await b.clickText('dialog[open] button','确认继续');await wait(async()=>await b.evaluate('!!window.__saved'),'saved after asking again');
+  await wait(async()=>await count()===before+2,'only successful saves registered');
+  await b.evaluate('delete window.showSaveFilePicker');
+}
 async function ledgerFlow(b,p,temp){
   const offered=()=>b.evaluate(`[...document.querySelectorAll('#export-menu button')].filter(e=>!e.hidden).map(e=>e.id.slice(7)).join()`);
   const name='pending-proto.png',before=await p.detail(name),original=before.pages[0].text;
@@ -299,7 +318,7 @@ async function ledgerFlow(b,p,temp){
   await admin('/auth/login','POST',{username:'protoadmin',password:'AdminFinal1234'});
   const bank=(await admin('/admin/categories','POST',{name:'银行流水',code:'bank_statement',description:'走查用'})).category;
   await setCategory(bank.name);
-  await wait(async()=>(await offered())==='xlsx,txt,json,ledger','ledger type for statements');
+  await wait(async()=>(await offered())==='xlsx,ledger,txt,json','ledger type for statements');
   await p.edit('本页支出笔数：2\n本页收入笔数：1\n\n| 日期时间 | 摘要 | 交易金额 | 本次余额 |\n| --- | --- | --- | --- |\n'+
     '| 20240501 101500 | 转入 | 100.00 | 600.00 |\n| 20240502 090000 | =消费 | -50.00 | 550.00 |');
   const downloads=path.join(temp,'downloads');
@@ -407,6 +426,7 @@ async function main(){
     await b.click('[data-mode="json"]');await download(b,'json');await wait(()=>fs.readdirSync(path.join(temp,'downloads')).some(f=>f.endsWith('.json')),'JSON download');
     const downloads=fs.readdirSync(path.join(temp,'downloads'));assert.match(fs.readFileSync(path.join(temp,'downloads',downloads.find(f=>f.endsWith('.txt'))),'utf8'),/模拟模式/);assert.doesNotThrow(()=>JSON.parse(fs.readFileSync(path.join(temp,'downloads',downloads.find(f=>f.endsWith('.json'))),'utf8')));
     await wait(async()=>(await p.detail(names[0])).export_count===2,'both export registrations');
+    await savePicker(b,p,names[0]);
     await b.click('#favorite-current');await wait(async()=>(await p.detail(names[0])).favorite,'favorite persisted');await b.click('#favorite-tab');await wait(async()=>/proto-main/.test(await b.text('#document-list')),'favorite list');
     await b.click('#find-doc');await b.fill('#doc-search','no-match');await wait(async()=>!/proto-main/.test(await b.text('#document-list')),'favorite search filters');await b.fill('#doc-search','');await b.click('#recent-tab');
     await b.click('#filter-doc');await wait(()=>b.visible('#list-filter'),'filter popover');await b.click('#list-filter [name="kind"][value="image"]');await b.evaluate('document.querySelector("#list-filter").requestSubmit()');

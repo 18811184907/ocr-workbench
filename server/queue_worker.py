@@ -153,10 +153,26 @@ def model_key(config):
     return getattr(config, 'active_model_id', None), getattr(config, 'model_concurrency', None)
 
 
+def keep_seals(first, second):
+    """淡化红章后印章文字读不出来：把原结果的印章段落（及定位）接到重读结果末尾（契约修订 39）。"""
+    text, finish, status, regions = second
+    if '（印章）' in text:
+        return second
+    regions = list(regions or [])
+    for region in first[3] or []:
+        seal = first[0][region['start']:region['end']]
+        if seal.startswith('（印章）'):
+            start = len(text) + 2
+            text += '\n\n' + seal
+            regions.append(dict(region, start=start, end=start + len(seal)))
+    return text, finish, status, regions or None
+
+
 def _recheck_change(change):
     """局部复核改动的简述：财报为“项目期末 旧→新”，流水为“日期 金额|余额 旧→新”或“补行 日期”。"""
     if 'item' in change:
-        return '{}{} {}→{}'.format(change['item'], ('期末', '期初')[change['col']], change['before'], change['after'])
+        period = change.get('period') or checks.PERIODS[change['col']]
+        return '{}{} {}→{}'.format(change['item'], period, change['before'], change['after'])
     if change['field'] == 'insert':
         return '补漏行 ' + change['after'].split(' | ')[0]
     return '{} {} {}→{}'.format(change['row'], {'amount': '金额', 'balance': '余额'}[change['field']],
@@ -522,7 +538,7 @@ class QueueWorker:
             attempt = page['attempts'] + 1
         started = time.monotonic()
         error = None
-        new_label = compare_text = compare_label = trail = review = band_trail = None
+        new_label = compare_text = compare_label = trail = review = band_trail = stamp_trail = None
         try:
             raw = self.storage.read(page['image_path'])
             backup = {} if fallback and (getattr(config, 'layout_fallback', False) or
@@ -555,6 +571,11 @@ class QueueWorker:
                     page_id, config, data, raw, frame, (text, finish, status, regions), financial)
                 if trail and trail['chosen'] != 'original':
                     new_label = label + '（原图表格识别不完整，已改用增强图：' + trail['chosen_label'] + '）'
+                refined = self._stamp_retry(page_id, config, data, raw, frame, (text, finish, status, regions), financial)
+                if refined:
+                    (text, finish, status, regions), stamp_trail = refined
+                    if stamp_trail['chosen'] == 'stamp':
+                        new_label = label + '（红章遮挡处识别有误，已改用淡化红章的图重读）'
             elif finish in bands.TRIGGERS and not config.mock:
                 banded = self._band_retry(page_id, config, data, raw, (text, finish, status, regions))
                 if banded:
@@ -601,7 +622,7 @@ class QueueWorker:
             self.finish(page_id, page, attempt, started, error, text if not error else None,
                         finish if not error else None, status if not error else None,
                         regions if not error else None, new_label, compare_text, compare_label, trail, review,
-                        band_trail, across)
+                        band_trail, across, stamp_trail)
             self._release_deferred(page['api_client_id'])
 
         across = None
@@ -712,6 +733,51 @@ class QueueWorker:
             reason = '均未完全通过，按结构、关键字段与勾稽结果择优'
         trail.update(attempts=entries, chosen=best['variant'], chosen_label=best['label'], reason=reason)
         logging.info('table_retry page_id=%s %s', page_id, json.dumps(trail, ensure_ascii=False))
+        return chosen, trail
+
+    def _stamp_retry(self, page_id, config, data, raw, frame, first, financial):
+        """契约修订 39：表格有异常且页面有红章时，用淡化红章的图重读一次（只发给模型，原件不动），确有改善才采用。
+        返回 (选中的页结果, 记录)；未触发返回 None。"""
+        limit = getattr(config, 'table_retry_limit', 3)
+        if first[2] != 'done' or type(limit) is not int or limit <= 0:
+            return None
+        before = checks.table_issues(first[0], financial)
+        # 没有金额的表格（票据、证照等）无从判断重读是否更好，不处理。
+        if not before['amounts'] or not (before['gaps'] or before['issues']) or not pdf_render.has_red(raw):
+            return None
+        image = pdf_render.enhance(raw, 'stamp')
+        if image is None:
+            return None
+        started = time.monotonic()
+
+        def brief(found):
+            return {key: value for key, value in found.items() if key != 'values'}
+
+        trail = dict(before=brief(before), chosen='original')
+        chosen = first
+        try:
+            reply = self._recognize(dict(data, image=qr_codes.data_url(image, 'image/jpeg')), len(image),
+                                    self.slots, admitted=True, config=config, raw=True)
+        except ServiceError as exc:
+            trail.update(error=exc.code, reason='重读出错，保留原结果')
+        else:
+            second = self._page_result(*reply, config, frame)
+            after = checks.table_issues(second[0], financial)
+            trail['after'] = brief(after)
+            better = (second[2] == 'done' and after['gaps'] <= before['gaps'] and after['issues'] <= before['issues'] and
+                      after['gaps'] + after['issues'] < before['gaps'] + before['issues'] and
+                      after['amounts'] >= before['amounts'] + (after['issues'] == before['issues']) and after.get('keys', 0) >= before.get('keys', 0))
+            # 红色字迹（如红字负数）会随红章一起变淡：原有金额不见了的，只有勾稽全部相符才采用。
+            missing = len(before['values'] - after['values'])
+            verified = after.get('executed', 0) > 0 and not after['gaps'] and not after['issues']
+            if better and (not missing or verified):
+                chosen = keep_seals(first, second)
+                trail.update(chosen='stamp', reason='表格异常减少，采用重读结果')
+            else:
+                trail['reason'] = '重读后少了原有金额，保留原结果' if better else '重读没有改善，保留原结果'
+            trail['missing'] = missing
+        trail['ms'] = int((time.monotonic() - started) * 1000)
+        logging.info('stamp_retry page_id=%s %s', page_id, json.dumps(trail, ensure_ascii=False))
         return chosen, trail
 
     def _band_retry(self, page_id, config, data, raw, first):
@@ -985,7 +1051,8 @@ class QueueWorker:
         return text, 'layout_fallback' if finish == 'stop' else finish, usage
 
     def finish(self, page_id, page, attempt, started, error, text, finish, status, regions=None,
-               new_label=None, compare_text=None, compare_label=None, trail=None, review=None, band_trail=None, across=None):
+               new_label=None, compare_text=None, compare_label=None, trail=None, review=None, band_trail=None, across=None,
+               stamp_trail=None):
         with self.db.transaction():
             current = self.db.one('SELECT * FROM pages WHERE id=?', (page_id,))
             if current['status'] != 'recognizing' or current['attempts'] != attempt:
@@ -1011,6 +1078,7 @@ class QueueWorker:
                         batch_id=page['batch_id'], document_id=page['document_id'], page_no=current['page_no'],
                         detail=dict({'code': error.code}, **({'boundary_recheck': across} if across else {})) if error else
                         dict({'status': status}, **({'table_retry': trail} if trail else {}),
+                             **({'stamp_retry': stamp_trail} if stamp_trail else {}),
                              **({'recheck': review} if review else {}),
                              **({'band_retry': band_trail} if band_trail else {}),
                              **({'boundary_recheck': across} if across else {})))

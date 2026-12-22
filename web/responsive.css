@@ -1292,17 +1292,29 @@ html {
 
 /* 契约修订 38：下载结果的文件类型列表，贴在工具栏右下方。 */
 .result-head { position: relative; }
-#export-menu { top: calc(100% + 6px); right: 12px; width: 200px; padding: 6px; border-radius: 10px; }
-#export-menu .menu-label { margin: 0; padding: 6px 10px 4px; font-size: 12px; line-height: 18px; color: var(--muted); }
+#export-menu {
+  top: calc(100% + 6px); right: 12px; width: 192px; padding: 4px;
+  border: 1px solid #eceef5; border-radius: 10px; box-shadow: 0 10px 30px #1f2a4a1f, 0 2px 6px #1f2a4a0d;
+}
 #export-menu button {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  height: 36px; padding: 0 10px; border-radius: 6px;
-  font: inherit; font-size: 13px; line-height: 20px; color: var(--ink);
+  display: flex; align-items: center; gap: 9px; padding: 5px 8px; border-radius: 7px;
+  font: inherit; color: var(--ink); background: transparent; transition: background .12s;
 }
 #export-menu button[hidden] { display: none; }
-#export-menu button small { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
-#export-menu button:hover, #export-menu button:focus-visible { background: #f1f2fe; color: var(--blue); outline: none; }
-#export-menu button:hover small, #export-menu button:focus-visible small { color: var(--blue); }
+#export-menu button:hover, #export-menu button:focus-visible { background: #f5f6fa; outline: none; filter: none; }
+#export-menu .ti {
+  flex: none; display: grid; place-items: center; width: 28px; height: 28px;
+  border-radius: 7px; font-size: 16px; color: #5b6480; background: #f0f2f7;
+}
+#export-menu b { display: block; font-size: 12px; font-weight: 500; line-height: 16px; }
+#export-menu small { display: block; font-size: 11px; line-height: 14px; color: var(--muted); }
+#export-xlsx .ti { color: #16834a; background: #e7f6ed; }
+#export-ledger .ti { color: #0f7f8c; background: #e4f5f7; }
+#export-txt .ti { color: #4b5bd6; background: #ebedfd; }
+#export-json .ti { color: #b86a08; background: #fdf1df; }
+.ti-file-spreadsheet:before { content: "\f03e"; }
+.ti-table:before { content: "\eba1"; }
+.ti-braces:before { content: "\ebcc"; }
 
 /* ===== 历史记录页（T24）：新用到的图标，码位取自 vendor/tabler-icons 3.49.0 ===== */
 .ti-plus:before { content: "\eb0b"; }
