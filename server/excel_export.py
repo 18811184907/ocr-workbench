@@ -1,5 +1,7 @@
 """契约修订 38：把一份材料导出为 Excel。
 
+契约修订 41：把多份材料合并导出为一个 Excel。
+
 银行流水出一张合并明细；其他材料每个表格一张工作表。金额、百分比和日期转成数字、日期单元格，
 账号、流水号等编号保留为文本；核验有问题的行加底色。只读，按当前正文计算。
 """
@@ -199,10 +201,9 @@ def _table_sheet(table, messages):
     return dict(rows=rows, head=head, merges=table['merges'], filter=False)
 
 
-def _ledger_sheets(merged):
-    columns, summary = merged['columns'], merged['summary']
+def _ledger_rows(merged):
+    columns, result = merged['columns'], []
     amounts = {ledger.LABELS[k] for k in ('income', 'expense', 'balance')}
-    rows = [[Cell(name, tone='head') for name in columns]]
     for source in merged['rows']:
         note = source[-1]
         tone = 'error' if '余额不连续' in note else 'warn' if note not in ('', '余额连续') else None
@@ -218,7 +219,13 @@ def _ledger_sheets(merged):
                 cell = Cell(value)      # 流水号、账号等其余列保持文本
             cell.tone = tone
             cells.append(cell)
-        rows.append(cells)
+        result.append(cells)
+    return result
+
+
+def _ledger_sheets(merged):
+    summary = merged['summary']
+    rows = [[Cell(name, tone='head') for name in merged['columns']]] + _ledger_rows(merged)
     money = lambda key: Cell(Decimal(summary[key]), '#,##0.00')
     info = [('交易笔数', Cell(summary['count'])), ('有交易的页数', Cell(summary['pages'])),
             ('起始日期', typed(summary['start'], '日期')), ('截止日期', typed(summary['end'], '日期')),
@@ -231,40 +238,182 @@ def _ledger_sheets(merged):
     return [('流水明细', dict(rows=rows, head=1, filter=True))], [[Cell(name), cell] for name, cell in info]
 
 
+def _page_tables(pages, warnings):
+    """→ ([(页码, 本页第几个, 本页表格数, 表格, 核验提示)], [(页码, 表格以外的一行文字)])。"""
+    found, outside = [], []
+    for page, notes in zip(pages, warnings):
+        part, others = tables(page['text'] or '')
+        outside += [(page['page_no'], line) for line in others]
+        messages = [w['message'] for w in notes if w['code'].startswith('check_')]
+        found += [(page['page_no'], number, len(part), table, messages) for number, table in enumerate(part, 1)]
+    return found, outside
+
+
+def _notes(merged, pages, warnings):
+    """→ 按页码排序的 [(页码, 提示)]；merged 为流水合并结果，没有时为 None。"""
+    notes = [(i['page'], i['message']) for i in merged['summary']['issues']] if merged else []
+    notes += [(page['page_no'], re.sub(r'^第 \d+ 页：', '', w['message']))
+              for page, found in zip(pages, warnings) for w in found if w.get('message')]
+    return sorted(notes, key=lambda note: note[0])
+
+
+def _incomplete(pages):
+    return '；'.join('第 {} 页{}'.format(p['page_no'], STATUS.get(p['status'], '识别中')) for p in pages if p['status'] != 'done')
+
+
 def build(doc, pages, warnings, bank, exported_at):
     """doc：name、category、review_status；pages：page_no、text、status；warnings 与 pages 同序。返回 xlsx 字节。"""
-    sheets, extra, used, outside = [], [], set(), []
+    sheets, extra, used = [], [], set()
     merged = ledger.merge(pages) if bank else None
     if merged and merged['summary']['count']:
         sheets, extra = _ledger_sheets(merged)
-        extra_notes = [[Cell(i['page']), Cell(i['message'])] for i in merged['summary']['issues']]
     else:
-        extra_notes, index = [], []
-        for page, notes in zip(pages, warnings):
-            found, others = tables(page['text'] or '')
-            outside += [[Cell(page['page_no']), Cell(line)] for line in others]
-            messages = [w['message'] for w in notes if w['code'].startswith('check_')]
-            for number, table in enumerate(found, 1):
-                name = '第{}页'.format(page['page_no']) + ('-{}'.format(number) if len(found) > 1 else '')
-                sheets.append((name, _table_sheet(table, messages)))
-                index.append([Cell(name, link=name), Cell(page['page_no']), Cell(table['title']), Cell(len(table['rows'])),
-                              Cell(len(table['rows'][0]))])
+        merged, index = None, []
+        found, outside = _page_tables(pages, warnings)
+        for page_no, number, count, table, messages in found:
+            name = '第{}页'.format(page_no) + ('-{}'.format(number) if count > 1 else '')
+            sheets.append((name, _table_sheet(table, messages)))
+            index.append([Cell(name, link=name), Cell(page_no), Cell(table['title']), Cell(len(table['rows'])),
+                          Cell(len(table['rows'][0]))])
         if len(sheets) > 1:
             head = [Cell(name, tone='head') for name in ('工作表', '页码', '表格前的文字', '行数', '列数')]
             sheets.insert(0, ('目录', dict(rows=[head] + index, head=1)))
         if outside:
             sheets.append(('表格外文字' if sheets else '全文', dict(
-                rows=[[Cell('页码', tone='head'), Cell('内容', tone='head')]] + outside, head=1)))
-    notes = extra_notes + [[Cell(page['page_no']), Cell(re.sub(r'^第 \d+ 页：', '', w['message']))]
-                           for page, found in zip(pages, warnings) for w in found if w.get('message')]
-    notes.sort(key=lambda row: row[0].value)
+                rows=[[Cell('页码', tone='head'), Cell('内容', tone='head')]] + [[Cell(no), Cell(line)] for no, line in outside], head=1)))
+    notes = [[Cell(no), Cell(message)] for no, message in _notes(merged, pages, warnings)]
     if notes:
         sheets.append(('核验提示', dict(rows=[[Cell('页码', tone='head'), Cell('提示', tone='head')]] + notes, head=1)))
-    abnormal = [p for p in pages if p['status'] != 'done']
+    abnormal = _incomplete(pages)
     info = [('材料', Cell(doc['name'])), ('类别', Cell(doc['category'] or '')), ('页数', Cell(len(pages))),
-            ('未完整识别的页', Cell('；'.join('第 {} 页{}'.format(p['page_no'], STATUS.get(p['status'], '识别中')) for p in abnormal) or '无',
-                             tone='warn' if abnormal else None)),
+            ('未完整识别的页', Cell(abnormal or '无', tone='warn' if abnormal else None)),
             ('人工核对', Cell('已核对' if doc['review_status'] == 'reviewed' else '未核对')), ('导出时间', Cell(exported_at))]
     sheets.append(('说明', dict(rows=[[Cell('项目', tone='head'), Cell('内容', tone='head')]] +
                               [[Cell(name), cell] for name, cell in info] + extra, head=1)))
     return write([dict(sheet, name=sheet_name(name, used)) for name, sheet in sheets])
+
+
+def collect(sources):
+    """sources：[(doc, pages, warnings, bank)] → 各份材料的导出内容。label 为来源文件名，同名的加序号区分。"""
+    names = [source[0]['name'] for source in sources]
+    result, seen = [], {}
+    for order, (doc, pages, warnings, bank) in enumerate(sources, 1):
+        merged = ledger.merge(pages) if bank else None
+        merged = merged if merged and merged['summary']['count'] else None
+        label = doc['name'] + ('（序号 {}）'.format(order) if names.count(doc['name']) > 1 else '')
+        item = dict(order=order, doc=doc, label=label, pages=pages, warnings=warnings, merged=merged,
+                    notes=_notes(merged, pages, warnings), incomplete=_incomplete(pages), repeats={})
+        if merged:
+            _mark_repeats(item, seen)
+        result.append(item)
+    return result
+
+
+def _mark_repeats(item, seen):
+    """与前面材料日期、收支金额、余额都相同（时间也相同，或有一方没有时间）的交易记入 repeats：{行号: 说明}。"""
+    columns, own = item['merged']['columns'], []
+    where = {key: columns.index(ledger.LABELS[key]) for key in ('page', 'date', 'time', 'income', 'expense', 'balance')}
+    for index, row in enumerate(item['merged']['rows']):
+        date, income, expense, balance = (row[where[key]] for key in ('date', 'income', 'expense', 'balance'))
+        if not date or not (income or expense):
+            continue
+        key, clock = (date, income, expense, balance), row[where['time']]
+        match = next((old for old in seen.get(key, ()) if not clock or not old[0] or clock == old[0]), None)
+        if match:
+            item['repeats'][index] = '疑似与“{}”第 {} 页重复'.format(*match[1:])
+        own.append((key, (clock, item['label'], row[where['page']])))
+    for key, value in own:      # 同一份材料内的不互相比较
+        seen.setdefault(key, []).append(value)
+
+
+def merge_summary(items):
+    return dict(documents=[dict(id=item['doc']['id'], name=item['label'], reviewed=item['doc']['review_status'] == 'reviewed',
+                                notes=len(item['notes']), incomplete=bool(item['incomplete']),
+                                transactions=item['merged']['summary']['count'] if item['merged'] else 0,
+                                repeats=len(item['repeats'])) for item in items])
+
+
+def _head(*names):
+    return [Cell(name, tone='head') for name in names]
+
+
+def _all_transactions(items):
+    """各份流水的列按名称对齐：共有的列在前，核对说明和重复提示在最后。"""
+    last = ledger.LABELS['check']
+    keyed, columns = [], []
+    for item in items:
+        keys, count = [], {}
+        for name in item['merged']['columns']:
+            count[name] = count.get(name, 0) + 1
+            keys.append((name, count[name]))      # 同一份里重名的列分开放
+        keyed.append(keys)
+        columns += [key for key in keys if key not in columns and key != (last, 1)]
+    columns.append((last, 1))
+    rows = [_head('来源文件', *(name for name, _ in columns), '重复提示')]
+    for item, keys in zip(items, keyed):
+        for index, cells in enumerate(_ledger_rows(item['merged'])):
+            tone, repeat = cells[0].tone, item['repeats'].get(index)
+            found = dict(zip(keys, cells))
+            row = [Cell(item['label'])] + [found.get(key) or Cell('') for key in columns] + [Cell(repeat or '')]
+            for cell in row:
+                cell.tone = tone or ('warn' if repeat else None)
+            rows.append(row)
+    return dict(rows=rows, head=1, filter=True)
+
+
+def _material_row(item, target):
+    summary = item['merged']['summary'] if item['merged'] else None
+    money = lambda key: Cell(Decimal(summary[key]), '#,##0.00') if summary else Cell('')
+    day = lambda key: typed(summary[key], '日期') if summary else Cell('')
+    doc, notes, repeats = item['doc'], len(item['notes']), len(item['repeats'])
+    reviewed = doc['review_status'] == 'reviewed'
+    return [Cell(item['order']), Cell(item['label']), Cell(doc['category'] or ''), Cell(len(item['pages'])),
+            Cell('已核对' if reviewed else '未核对', tone=None if reviewed else 'warn'),
+            Cell(notes, tone='warn' if notes else None),
+            Cell(item['incomplete'] or '无', tone='warn' if item['incomplete'] else None),
+            Cell(target, link=target) if target else Cell('无内容'),
+            Cell(summary['count']) if summary else Cell(''), day('start'), day('end'), money('opening'), money('income_total'),
+            money('expense_total'), money('closing'),
+            Cell(repeats, tone='warn' if repeats else None) if summary else Cell('')]
+
+
+def build_merged(items, exported_at):
+    """items 由 collect 得到。返回 xlsx 字节：材料清单、流水汇总、其他材料的表格、表格外文字、核验提示。"""
+    used, sheets, targets, index, outside = set(), [], {}, [], []
+    material_name, ledger_name, outside_name, note_name, index_name = (
+        sheet_name(name, used) for name in ('材料清单', '流水汇总', '表格外文字', '核验提示', '表格目录'))
+    statements = [item for item in items if item['merged']]
+    if statements:
+        sheets.append((ledger_name, _all_transactions(statements)))
+        targets.update((item['order'], ledger_name) for item in statements)
+    table_sheets = []
+    for item in items:
+        if item['merged']:
+            continue
+        found, others = _page_tables(item['pages'], item['warnings'])
+        outside += [[Cell(item['label']), Cell(no), Cell(line)] for no, line in others]
+        if others:
+            targets[item['order']] = outside_name
+        stem = re.sub(r'\.[^.]+$', '', item['doc']['name'])
+        for position, (page_no, number, count, table, messages) in enumerate(found):
+            tail = ' 第{}页'.format(page_no) + ('-{}'.format(number) if count > 1 else '')
+            name = sheet_name('{}.{}'.format(item['order'], stem)[:31 - len(tail)] + tail, used)
+            if not position:
+                targets[item['order']] = name
+            table_sheets.append((name, _table_sheet(table, messages)))
+            index.append([Cell(name, link=name), Cell(item['label']), Cell(page_no), Cell(table['title']),
+                          Cell(len(table['rows'])), Cell(len(table['rows'][0]))])
+    if len(index) > 1:
+        sheets.append((index_name, dict(rows=[_head('工作表', '来源文件', '页码', '表格前的文字', '行数', '列数')] + index, head=1)))
+    sheets += table_sheets
+    if outside:
+        sheets.append((outside_name, dict(rows=[_head('来源文件', '页码', '内容')] + outside, head=1, filter=True)))
+    notes = [[Cell(item['label']), Cell(no), Cell(message)] for item in items for no, message in item['notes']]
+    if notes:
+        sheets.append((note_name, dict(rows=[_head('来源文件', '页码', '提示')] + notes, head=1, filter=True)))
+    head = _head('序号', '来源文件', '类别', '页数', '人工核对', '疑点数', '未完整识别的页', '内容所在工作表', '交易笔数', '起始日期',
+                 '截止日期', '期初余额', '收入合计', '支出合计', '期末余额', '疑似重复笔数')
+    materials = [head] + [_material_row(item, targets.get(item['order'])) for item in items]
+    materials += [[], [None, Cell('导出时间：' + exported_at)]]
+    sheets.insert(0, (material_name, dict(rows=materials, head=1)))
+    return write([dict(sheet, name=name) for name, sheet in sheets])

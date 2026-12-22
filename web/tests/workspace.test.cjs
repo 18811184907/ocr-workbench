@@ -7,7 +7,7 @@ function harness(doc,overrides,environment){
  const api={getDocument:async()=>{calls.push('get');return {document:doc};},listDocuments:async()=>{calls.push('list');return {items:[],total:0};},registerExport:async()=>calls.push('export')};
  Object.assign(api,overrides);
  let clock=Date.now();
- const context={window:{},document:{addEventListener(){},querySelectorAll:()=>[],activeElement:null,createElementNS:(ns,tag)=>el(tag)},OCRCore:require('../core.js'),OCREditor:require('../editor.js'),OCRSamples:[{name:'示例.pdf',title:'样张',category:'合同',pages:['全文']}],OCRUI:{$,el,button,guard:f=>f,time:()=>'',toast(){},download(){},save:async()=>'downloaded',copy:async()=>{},confirm:async()=>false},Blob,Map,Set,setTimeout,clearTimeout,setInterval(){},
+ const context={window:{},document:{addEventListener(){},querySelectorAll:()=>[],activeElement:null,createElementNS:(ns,tag)=>el(tag)},OCRCore:require('../core.js'),OCREditor:require('../editor.js'),OCRMerge:require('../merge.js'),OCRSamples:[{name:'示例.pdf',title:'样张',category:'合同',pages:['全文']}],OCRUI:{$,el,button,guard:f=>f,time:()=>'',toast(){},download(){},save:async()=>'downloaded',copy:async()=>{},confirm:async()=>false},Blob,Map,Set,setTimeout,clearTimeout,setInterval(){},
   // 轮询有时间门槛；测试直接调定时器回调，时钟每次读取前进一分钟，保证每次调用都会真的查询。
   Date:class extends Date{static now(){return clock+=60000;}}};
  context.marked=require('../vendor/marked/marked.umd.js');
@@ -237,6 +237,19 @@ test('从首页打开示例仍显示服务器材料，示例排在最前',async(
  assert.equal(queries[0].mine,1);
 });
 
+test('列表勾选合并导出：示例和未完成的不可选，Shift 连选，清空后收起',async()=>{
+ const items=[1,2,3,4].map(id=>({id,name:id+'.png',page_count:1,recognition:id===3?'running':'done'})),asked=[];
+ const h=harness(null,{listDocuments:async()=>({items,total:4}),checkMerge:async ids=>{asked.push(Array.from(ids));return {merge:{documents:[]}};},
+  getMergedWorkbook:async()=>'blob',registerMergedExport:async ids=>asked.push(Array.from(ids))});
+ await h.work.addSample(0);const rows=h.nodes['document-list'].children,box=i=>rows[i].children[2];
+ assert.equal(box(0),undefined);assert.equal(box(3).disabled,true);
+ const tick=(i,shiftKey)=>{box(i).checked=true;box(i).onclick({shiftKey});};
+ tick(1,false);assert.equal(h.nodes['merge-bar'].hidden,false);assert.equal(h.nodes['merge-export'].disabled,true);
+ tick(4,true);assert.equal(h.nodes['merge-count'].textContent,'已选 3 份');assert.equal(box(2).checked,true);assert.equal(box(3).checked,false);
+ h.nodes['merge-clear'].onclick();assert.equal(h.nodes['merge-bar'].hidden,true);assert.equal(box(1).checked,false);
+ tick(4,false);tick(1,false);await h.nodes['merge-export'].onclick();
+ assert.deepEqual(asked,[[4,1],[4,1]]);assert.equal(h.nodes['merge-bar'].hidden,true);
+});
 test('mobile pane selection changes in memory and survives document rendering',async()=>{
  const h=harness();await h.work.addSample(0);
  for(const pane of ['original','text']){

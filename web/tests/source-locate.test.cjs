@@ -139,7 +139,7 @@ function workspaceHarness(page, data, exactOnly) {
   const context={window:{},Map,Set,setTimeout,clearTimeout,setInterval(){},Blob,
     document:{addEventListener(){},querySelectorAll:()=>[],activeElement:null,createElementNS:(ns,tag)=>el(tag)},
     marked:require('../vendor/marked/marked.umd.js'),DOMPurify:{sanitize:()=>el('div')},
-    OCREditor:require('../editor.js'),OCRSamples:[],
+    OCREditor:require('../editor.js'),OCRMerge:require('../merge.js'),OCRSamples:[],
     OCRUI:{$,el,button:(text,onclick)=>Object.assign(el('button',text),{onclick}),guard:f=>f,time:()=>'',toast(){}},
     OCRMedia:{imageInk:()=>{counts.ink++;if(exactOnly)assert.fail('exact regions must bypass pixels');return data;}},
     OCRCore:Object.assign({},core,{

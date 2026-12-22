@@ -153,7 +153,47 @@ async function listActionsFlow(b,p,temp,mainName){
 }
 // T28：页码条已去掉，页状态改在原件页脚显示；识别完成页不显示标签。
 const footStates=`Array.from(document.querySelectorAll('#original-stage .source-page-state'),e=>e.hidden?'':e.className+'|'+e.textContent)`;
+// 契约修订 42：用真实鼠标事件拖动列表与原件之间的分隔线。
+async function sidebarResize(b,p){
+  const width=()=>b.evaluate('Math.round(parseFloat(getComputedStyle(document.querySelector(".document-sidebar")).width))');
+  const mouse=(type,x,y,clickCount=1)=>b.send('Input.dispatchMouseEvent',{type,x,y,button:'left',buttons:type==='mouseReleased'?0:1,clickCount});
+  const spot=()=>b.evaluate(`(()=>{const r=document.querySelector('#sidebar-resizer').getBoundingClientRect();return [r.left+r.width/2,r.top+300]})()`);
+  const drag=async dx=>{const [x,y]=await spot();await mouse('mousePressed',x,y);await mouse('mouseMoved',x+dx/2,y);await mouse('mouseMoved',x+dx,y);await mouse('mouseReleased',x+dx,y);};
+  assert.equal(await width(),218);
+  await drag(150);assert.equal(await width(),368,'follows the pointer');
+  await p.shot('sidebar-wide',1536,900);
+  assert.equal(await b.evaluate('localStorage.getItem("ocr-side-width")'),'368','remembered');
+  assert.ok(await b.evaluate('document.documentElement.scrollWidth<=innerWidth'),'no page overflow');
+  await drag(-900);assert.equal(await width(),180,'minimum');
+  await drag(1300);assert.equal(await width(),768,'at most half');
+  const [x,y]=await spot();
+  for(const n of [1,2]){await mouse('mousePressed',x,y,n);await mouse('mouseReleased',x,y,n);}
+  assert.equal(await width(),218,'double click restores');assert.equal(await b.evaluate('localStorage.getItem("ocr-side-width")'),null);
+}
+// 契约修订 41：在工作台列表勾选两份，用真实点击和 Shift 连选。
+async function listMerge(b,p){
+  await p.shot('list-pick',1536,900);
+  const spots=await b.evaluate(`[...document.querySelectorAll('.doc-pick:not(:disabled)')].slice(0,2).map(e=>{
+    const r=e.getBoundingClientRect(),s=e.parentElement.querySelector('.doc-symbol').getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+    return {x,y,clear:document.elementFromPoint(x,y)===e&&r.top>=s.bottom&&Math.abs(x-s.left-s.width/2)<2}})`);
+  assert.equal(spots.length,2);assert.ok(spots.every(s=>s.clear),'checkbox sits under the type icon '+JSON.stringify(spots));
+  const name=await b.text('#current-name');
+  for(const [i,s] of spots.entries())for(const type of ['mousePressed','mouseReleased'])
+    await b.send('Input.dispatchMouseEvent',{type,x:s.x,y:s.y,button:'left',clickCount:1,modifiers:i?8:0});
+  assert.equal(await b.text('#merge-count'),'已选 2 份');assert.equal(await b.text('#current-name'),name,'ticking does not open');
+  assert.ok(await b.evaluate('(e=>e.scrollWidth<=e.clientWidth)(document.querySelector("#merge-bar"))'),'bar fits');
+  await p.shot('list-merge',1536,900);
+  await b.evaluate(`window.showSaveFilePicker=async o=>({createWritable:async()=>({
+    write:async v=>{window.__merged=o.suggestedName+' '+v.size},close:async()=>{}})})`);
+  await b.click('#merge-export');await wait(async()=>await b.visible('dialog[open]')||await b.evaluate('!!window.__merged'),'merge');
+  if(await b.visible('dialog[open]'))await b.clickText('dialog[open] button','确认继续');
+  await wait(()=>b.evaluate('/^合并导出_2份_/.test(window.__merged||"")'),'merged from list');
+  await wait(async()=>!await b.visible('#merge-bar'),'list selection cleared');
+  await b.evaluate('delete window.showSaveFilePicker');
+}
 async function workspaceLayoutFlow(b,p,pdf){
+  await listMerge(b,p);
+  await sidebarResize(b,p);
   assert.equal(await b.evaluate('document.querySelectorAll(".review-bottom,.text-foot").length'),0);
   assert.equal(await b.evaluate('document.querySelectorAll("#page-thumbs,.page-thumbs,.thumb").length'),0,'page strip removed');
   assert.equal(await b.evaluate('!!document.querySelector(".work-title #confirm-review")'),true);

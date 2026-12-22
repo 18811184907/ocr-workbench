@@ -149,6 +149,68 @@
         zoomTo(zoom * (event.deltaY < 0 ? 1.1 : 1 / 1.1), event.clientX - area.left, event.clientY - area.top);
       }
     };
+    // 契约修订 42：拖动分隔线调整材料列表宽度（方向键也可调），双击恢复默认；宽度记在本机浏览器。
+    const SIDE_KEY = 'ocr-side-width', resizer = $('sidebar-resizer');
+    let sideDrag = null;
+
+    function sideWidth() {
+      return parseFloat(getComputedStyle(resizer.previousElementSibling).width);
+    }
+
+    function setSideWidth(width, store) {
+      const root = $('workspace');
+      if(width)
+        root.style.setProperty('--side-width', Math.round(width) + 'px');
+      else
+        root.style.removeProperty('--side-width');
+      if(!store)
+        return;
+      try {
+        if(width)
+          localStorage.setItem(SIDE_KEY, String(Math.round(sideWidth())));
+        else
+          localStorage.removeItem(SIDE_KEY);
+      }
+      catch(error) { /* 浏览器禁用本地存储时只在本次有效。 */ }
+    }
+    try {
+      const saved = Number(localStorage.getItem(SIDE_KEY));
+      if(saved > 0)
+        setSideWidth(saved, false);
+    }
+    catch(error) { /* 同上。 */ }
+    resizer.onpointerdown = event => {
+      if(event.button !== 0)
+        return;
+      event.preventDefault();
+      const width = sideWidth();
+      // 大屏下页面整体放大，鼠标位移要按比例换算。
+      sideDrag = {id: event.pointerId, x: event.clientX, width,
+        scale: resizer.previousElementSibling.getBoundingClientRect().width / width || 1};
+      resizer.setPointerCapture(event.pointerId);
+      resizer.classList.add('is-dragging');
+    };
+    resizer.onpointermove = event => {
+      if(sideDrag && event.pointerId === sideDrag.id)
+        setSideWidth(Math.max(1, sideDrag.width + (event.clientX - sideDrag.x) / sideDrag.scale), false);
+    };
+    resizer.onpointerup = resizer.onpointercancel = event => {
+      if(!sideDrag || event.pointerId !== sideDrag.id)
+        return;
+      const moved = event.clientX !== sideDrag.x;
+      sideDrag = null;
+      resizer.classList.remove('is-dragging');
+      if(moved)
+        setSideWidth(sideWidth(), true);
+    };
+    resizer.ondblclick = () => setSideWidth(0, true);
+    resizer.onkeydown = event => {
+      const step = {ArrowLeft: -20, ArrowRight: 20}[event.key];
+      if(!step)
+        return;
+      event.preventDefault();
+      setSideWidth(sideWidth() + step, true);
+    };
     // 按住鼠标拖动原件；移动超过几像素才算拖动，拖完吞掉随后的点击，不误触页面上的按钮和高亮。
     let dragging = null;
     $('original-stage').onpointerdown = event => {
@@ -484,7 +546,46 @@
             .recognitionStatus(d.pages) === filter.recognition);
     }
 
+    // 契约修订 41：列表里勾选多份材料合并导出；勾选在换页签、搜索和刷新列表后保留。
+    let pickBoxes = [], pickAnchor = null;
+    const merge = OCRMerge.create({
+      api, core, confirm: ui.confirm, save: ui.save, toast: ui.toast, before: () => flush(),
+      limits: () => ((options.settings && options.settings()) || {}).limits || {},
+      onChange: () => updatePicks()
+    });
+
+    function updatePicks() {
+      for(const entry of pickBoxes)
+        entry.box.checked = merge.has(entry.id);
+      $('merge-bar').hidden = !merge.size();
+      $('merge-count').textContent = merge.text();
+      $('merge-export').disabled = merge.busy() || merge.size() < 2;
+      $('merge-export').title = merge.size() < 2 ? '再选一份即可合并' : '合并导出为一个 Excel';
+      $('merge-clear').disabled = merge.busy();
+    }
+
+    function pickBox(d) {
+      const box = el('input', undefined, 'doc-pick');
+      box.type = 'checkbox';
+      box.disabled = !merge.ready(d);
+      box.checked = merge.has(d.id);
+      box.title = merge.hint(d) + (box.disabled ? '' : '，按住 Shift 可连选');
+      box.setAttribute('aria-label', '选择 ' + d.name);
+      box.onclick = event => {
+        // 按住 Shift 时，从上次点的那份到这份一起勾选或取消。
+        const at = id => pickBoxes.findIndex(entry => entry.id === id), to = at(d.id), from = event.shiftKey ? at(pickAnchor) : -1;
+        const range = from < 0 ? [pickBoxes[to]] : pickBoxes.slice(Math.min(from, to), Math.max(from, to) + 1);
+        pickAnchor = d.id;
+        merge.pick(range.filter(entry => !entry.box.disabled).map(entry => entry.id), box.checked);
+      };
+      pickBoxes.push({id: d.id, box});
+      return box;
+    }
+    $('merge-clear').onclick = () => merge.clear();
+    $('merge-export').onclick = ui.guard(() => merge.run());
+
     function renderList() {
+      pickBoxes = [];
       $('document-list').textContent = '';
       const visible = samples.filter(sampleMatches).slice().reverse().concat(list);
       for(const d of visible) {
@@ -530,6 +631,8 @@
           actions.append(remove);
         }
         row.append(b, actions);
+        if(!d.sample)
+          row.append(pickBox(d));
         $('document-list').append(row);
       }
       if(!visible.length || listLoading || listError) {
@@ -1526,6 +1629,7 @@
         list = list.filter(item => item.id !== doc.id);
         cache.delete(doc.id);
         uploadStates.delete(doc.id);
+        merge.pick([doc.id], false);
         if(current && current.id === doc.id)
           current = null;
         deleteTarget = null;
@@ -1912,6 +2016,7 @@
         splitEpoch++;
         splitQueue.length = 0;
         splitPending.clear();
+        merge.clear();
         current = null;
         list = [];
         listSerial++;

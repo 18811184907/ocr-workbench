@@ -76,6 +76,7 @@ async function desktopHistory(b,p){
   assert.equal(await b.visible('#history .hxList'),false,'desktop card list hidden');
   await reviewSegments(b);
   await summaryAndRow(b);
+  await mergeHistory(b);
   await b.evaluate(`window.historyRequests=[];window.historyFetch=window.fetch;
     window.fetch=function(url,options){if(String(url).includes('/documents?'))window.historyRequests.push(String(url));
       return window.historyFetch.call(this,url,options)};`);
@@ -94,6 +95,31 @@ async function desktopHistory(b,p){
   }finally{
     await b.evaluate('window.fetch=window.historyFetch;delete window.historyFetch;delete window.historyRequests');
     await b.fill(preset,'all');
+  }
+}
+// 契约修订 41：真实勾选两份材料，生成的文件是合法 xlsx，保存后两份都登记导出。
+async function mergeHistory(b){
+  const q=await b.evaluate(`document.querySelector('#history [name="q"]').value`);
+  await b.fill('#history [name="q"]','');await segment(b,'all');
+  try{
+    const list=(await b.request('/documents?page=1&page_size=50')).items.filter(d=>['done','needs'].includes(d.recognition)).slice(0,2);
+    assert.equal(list.length,2);
+    await b.evaluate(`window.showSaveFilePicker=async o=>{window.__name=o.suggestedName;return {createWritable:async()=>({
+      write:async v=>{window.__head=Array.from(new Uint8Array(await v.arrayBuffer()).slice(0,2)).join()},close:async()=>{}})}}`);
+    for(const d of list)await b.click('[data-testid="history-pick-'+d.id+'"]');
+    assert.match(await b.text('[data-testid="history-pick-bar"]'),/已选 2 份/);
+    await screenshot(b,'history-merge-1536x900.png');
+    await b.click('[data-testid="history-merge"]');
+    await wait(async()=>await b.visible('dialog[open]')||await b.evaluate('!!window.__head'),'merge reminder or file');
+    if(await b.visible('dialog[open]'))await b.clickText('dialog[open] button','确认继续');
+    await wait(async()=>await b.evaluate('window.__head')==='80,75','merged workbook saved');
+    assert.match(await b.evaluate('window.__name'),/^合并导出_2份_\d{8}\.xlsx$/);
+    await wait(async()=>!await b.visible('[data-testid="history-pick-bar"]'),'selection cleared');
+    const after=(await b.request('/documents?page=1&page_size=50')).items;
+    for(const d of list)assert.equal(after.find(x=>x.id===d.id).export_count,d.export_count+1);
+  }finally{
+    await b.evaluate('delete window.showSaveFilePicker');
+    await b.fill('#history [name="q"]',q);await segment(b,'reviewed');
   }
 }
 async function mobileHistory(b,width,p){

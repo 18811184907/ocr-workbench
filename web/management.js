@@ -2,11 +2,11 @@
   "use strict";
   if(typeof module === "object" && module.exports)
     module.exports = factory(require('./management-common.js'), require(
-      './management-admin.js'));
+      './management-admin.js'), require('./merge.js'));
   else
-    root.OCRManagement = factory(root.OCRManagementCommon, root.OCRManagementAdmin);
+    root.OCRManagement = factory(root.OCRManagementCommon, root.OCRManagementAdmin, root.OCRMerge);
 })(typeof globalThis !== "undefined" ? globalThis : this, function(OCRManagementCommon,
-  OCRManagementAdmin) {
+  OCRManagementAdmin, OCRMerge) {
   "use strict";
   var common = OCRManagementCommon;
   var { canManage, el, button, values } = common;
@@ -176,15 +176,74 @@
     filters.addEventListener('input', updateFilters);
     updateFilters();
 
+    // 契约修订 41：勾选多份材料合并导出一个 Excel。勾选跨页、跨筛选条件保留；手机卡片列表不提供。
+    var boxes = [], merge = OCRMerge.create({
+      api: api, core: core, confirm: options.confirm, save: options.save, toast: options.toast, limits: options.limits,
+      onChange: updatePicks
+    }), pickAll = make('input');
+    pickAll.type = 'checkbox';
+    pickAll.className = 'hxPick';
+    pickAll.setAttribute('aria-label', '全选本页');
+    pickAll.setAttribute('data-testid', 'history-pick-all');
+    var pickBar = make('div', undefined, 'hxPickBar'), pickText = make('span', '');
+    pickBar.hidden = true;
+    pickBar.setAttribute('data-testid', 'history-pick-bar');
+    pickText.setAttribute('role', 'status');
+    var pickClear = btn('清空', merge.clear, 'secondary'), pickExport = btn('合并导出 Excel', merge.run, 'primary');
+    pickClear.setAttribute('data-testid', 'history-pick-clear');
+    pickExport.setAttribute('data-testid', 'history-merge');
+    [pickText, pickClear, pickExport].forEach(function(node) { pickBar.appendChild(node); });
+
+    function updatePicks() {
+      boxes.forEach(function(entry) { entry.box.checked = merge.has(entry.item.id); });
+      var ready = boxes.filter(function(entry) { return !entry.box.disabled; }), count = ready.filter(function(entry) {
+        return entry.box.checked;
+      }).length;
+      pickAll.disabled = !ready.length;
+      pickAll.checked = ready.length > 0 && count === ready.length;
+      pickAll.indeterminate = count > 0 && count < ready.length;
+      pickBar.hidden = !merge.size();
+      pickText.textContent = merge.text() + (merge.size() < 2 ? '，再选一份即可合并' : '');
+      pickExport.disabled = merge.busy() || merge.size() < 2;
+      pickClear.disabled = merge.busy();
+    }
+    pickAll.addEventListener('change', function() {
+      merge.pick(boxes.filter(function(entry) { return !entry.box.disabled; }).map(function(entry) {
+        return entry.item.id;
+      }), pickAll.checked);
+    });
+
+    function pickBox(item) {
+      var box = make('input'), ready = merge.ready(item);
+      box.type = 'checkbox';
+      box.className = 'hxPick';
+      box.disabled = !ready;
+      box.setAttribute('aria-label', '选择 ' + (item.name || '未命名'));
+      box.setAttribute('title', merge.hint(item));
+      box.setAttribute('data-testid', 'history-pick-' + item.id);
+      box.addEventListener('change', function() {
+        merge.pick([item.id], box.checked);
+      });
+      boxes.push({box: box, item: item});
+      return box;
+    }
+
     var columns = ['材料', '类别'].concat(isAdmin ? ['经办人'] : [], ['页数', '识别', '核对', '上传时间', '操作']);
     var card = make('section', undefined, 'hxCard'), scroll = make('div', undefined, 'hxScroll');
     card.setAttribute('aria-label', '材料列表');
     var tableNode = make('table', undefined, 'hxTable'), head = make('thead'), headRow = make('tr'),
       body = make('tbody');
-    columns.forEach(function(column) {
+    columns.forEach(function(column, index) {
       // 列宽与对齐按列名定（management.css 的 hxCol*），短内容列固定宽度，材料列占满剩余空间。
-      headRow.appendChild(make('th', column, {'操作': 'hxActions', '类别': 'hxColCategory', '经办人': 'hxColUser', '页数': 'hxColNum',
-        '识别': 'hxColStatus', '核对': 'hxColReview', '上传时间': 'hxColTime'}[column]));
+      var cell = make('th', index ? column : undefined, {'操作': 'hxActions', '类别': 'hxColCategory', '经办人': 'hxColUser', '页数': 'hxColNum',
+        '识别': 'hxColStatus', '核对': 'hxColReview', '上传时间': 'hxColTime'}[column]);
+      if(!index) {
+        var first = make('div', undefined, 'hxMaterial');
+        first.appendChild(pickAll);
+        first.appendChild(make('span', column));
+        cell.appendChild(first);
+      }
+      headRow.appendChild(cell);
     });
     head.appendChild(headRow);
     tableNode.appendChild(head);
@@ -227,6 +286,7 @@
     pager.appendChild(nav);
     card.appendChild(pager);
     history.appendChild(card);
+    history.appendChild(pickBar);
 
     function badge(item) {
       var info = core.fileBadge(item.name, item.kind);
@@ -275,6 +335,7 @@
     function tableRow(item) {
       var row = make('tr'), done = item.review_status === 'reviewed', material = make('div', undefined,
         'hxMaterial');
+      material.appendChild(pickBox(item));
       material.appendChild(badge(item));
       material.appendChild(nameBlock(item));
       // 类别单列显示，样式与工作台标题旁的类别标签一致（智能判断 / 手选 / 经办人确认）。
@@ -420,11 +481,13 @@
           return;
         body.textContent = '';
         list.textContent = '';
+        boxes = [];
         var items = response.items || [];
         items.forEach(function(item) {
           body.appendChild(tableRow(item));
           list.appendChild(mobileCard(item));
         });
+        updatePicks();
         empty.hidden = items.length > 0;
         renderPager();
         renderSummary(total, pendingTotal);

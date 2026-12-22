@@ -139,5 +139,90 @@ class Endpoint(unittest.TestCase):
         self.assertEqual(caught.exception.code, 'NOT_FOUND')
 
 
+STATEMENT = '| 日期 | 摘要 | 收入 | 支出 | 余额 |{0}\n|---|---|---|---|---|{1}\n'
+
+
+def merged(*materials):
+    """materials：(文件名, 是否流水, 正文)。"""
+    items = ex.collect([(dict(id=i, name=name, category='测试', review_status='pending'),
+                         [dict(page_no=1, text=text, status='done')], [[]], bank)
+                        for i, (name, bank, text) in enumerate(materials, 1)])
+    return items, read(ex.build_merged(items, '2026-12-21 10:00:00'))
+
+
+class Merged(unittest.TestCase):
+    def test_statements_share_one_sheet_with_aligned_columns(self):
+        head = STATEMENT.format('', '')
+        items, book = merged(
+            ('甲.pdf', True, STATEMENT.format(' 流水号 |', '---|') + '| 20240501 | 转入 | 100.00 |  | 600.00 | 0012 |\n'),
+            ('乙.pdf', True, head + '| 20240501 | 转入 | 100.00 |  | 600.00 |\n| 20240502 | 消费 |  | 50.00 | 550.00 |\n'),
+            ('表.pdf', False, '标题\n| 项目 | 金额 |\n|---|---|\n| 合计 | 1.00 |\n'))
+        self.assertEqual([n for n in book if n[0] != '_'], ['材料清单', '流水汇总', '3.表 第1页', '表格外文字'])
+        sheet = book['流水汇总']
+        titles = [sheet[c + '1'][1] for c in 'ABCDEFGHIJK']
+        self.assertEqual(titles, ['来源文件', '页码', '交易日期', '交易时间', '摘要', '收入', '支出', '余额', '流水号', '核对说明', '重复提示'])
+        self.assertEqual((sheet['A2'][1], sheet['I2'][:2], sheet['A3'][1]), ('甲.pdf', ('s', '0012'), '乙.pdf'))
+        self.assertEqual(sheet['F3'][:3], ('n', '100.00', '#,##0.00'))
+        # 重复的只标后一份，前一份和不重复的不标；一笔都不删。
+        self.assertEqual((sheet['K3'][1], sheet['A3'][3] > 0), ('疑似与“甲.pdf”第 1 页重复', True))
+        self.assertEqual(('K2' in sheet, 'K4' in sheet, sheet['A2'][3], sheet['A4'][1]), (False, False, 0, '乙.pdf'))
+        materials = book['材料清单']
+        self.assertEqual([materials[c + '3'][1] for c in 'ABEHIP'], ['2', '乙.pdf', '未核对', '流水汇总', '2', '1'])
+        self.assertEqual(materials['H4'][1], '3.表 第1页')
+        self.assertEqual([(d['id'], d['transactions'], d['repeats']) for d in ex.merge_summary(items)['documents']],
+                         [(1, 1, 0), (2, 2, 1), (3, 0, 0)])
+
+    def test_time_must_match_when_both_have_it_and_balance_is_per_material(self):
+        row = '| 日期 | 时间 | 摘要 | 收入 | 支出 | 余额 |\n|---|---|---|---|---|---|\n| 20240501 | {} | 转入 | 100.00 |  | {} |\n'
+        items, book = merged(('甲.pdf', True, row.format('10:00:00', '600.00')), ('乙.pdf', True, row.format('11:00:00', '600.00')),
+                             ('丙.pdf', True, row.format('10:00:00', '900.00')), ('丁.pdf', True, row.format('', '600.00')))
+        self.assertEqual([len(i['repeats']) for i in items], [0, 0, 0, 1])
+        notes = [v[1] for k, v in book['流水汇总'].items()]
+        self.assertFalse([n for n in notes if '余额不连续' in n])      # 不同材料之间不接余额
+
+    def test_same_and_long_names_stay_distinct(self):
+        table = '| 项目 | 金额 |\n|---|---|\n| 合计 | 1.00 |\n'
+        items, book = merged(('报表' * 20 + '.pdf', False, table + '\n文字\n' + table), ('报表' * 20 + '.pdf', False, table), ('空.pdf', False, ''))
+        names = [n for n in book if n[0] in '12']
+        self.assertEqual([n[-5:] for n in names], ['第1页-1', '第1页-2', '报 第1页'])
+        self.assertTrue(all(len(n) <= 31 for n in names))
+        self.assertTrue(items[1]['label'].endswith('（序号 2）'))
+        self.assertEqual(book['材料清单']['H4'][1], '无内容')
+        for part, name in (('sheet1', '材料清单'), ('sheet2', '表格目录')):
+            for link in book['_parts']['xl/worksheets/{}.xml'.format(part)].iterfind('.//m:hyperlink', NS):
+                self.assertIn(link.get('location')[1:-4], book, name)
+
+
+class MergedEndpoint(unittest.TestCase):
+    def test_rules_and_registration(self):
+        test_model_concurrency.ModelConcurrencyTests.setUp(self)
+        docs, user = Documents(self.db, self.worker), dict(id=1, role='operator')
+        ids = [row['id'] for row in self.db.query('SELECT id FROM documents ORDER BY id')][:1]
+        doc = self.db.one('SELECT * FROM documents WHERE id=?', (ids[0],))
+        columns = [c for c in doc if c != 'id' and doc[c] is not None]
+        ids.append(self.db.execute('INSERT INTO documents({}) VALUES({})'.format(','.join(columns), ','.join('?' * len(columns))),
+                                   tuple(doc[c] for c in columns)).lastrowid)
+        page = self.db.one('SELECT * FROM pages WHERE document_id=?', (ids[0],))
+        columns = [c for c in page if c != 'id' and page[c] is not None]
+        page['document_id'] = ids[1]
+        self.db.execute('INSERT INTO pages({}) VALUES({})'.format(','.join(columns), ','.join('?' * len(columns))),
+                        tuple(page[c] for c in columns))
+        self.db.execute("UPDATE pages SET status='done',text='正文'")
+
+        def code(chosen, who=user):
+            with self.assertRaises(ServiceError) as caught:
+                docs.merged_workbook(chosen, who)
+            return caught.exception.code
+        self.assertIn('表格外文字', read(docs.merged_workbook(ids, user)))
+        self.assertEqual([d['id'] for d in docs.merge_check(ids[::-1], user)['documents']], ids[::-1])
+        self.assertEqual((code(ids[:1]), code([ids[0]] * 2), code(ids, dict(id=2, role='operator')), code([ids[0], 99999])),
+                         ('BAD_REQUEST', 'BAD_REQUEST', 'NOT_FOUND', 'NOT_FOUND'))
+        self.assertEqual(code(list(range(1, 200))), 'TOO_LARGE')
+        self.db.execute("UPDATE pages SET status='queued' WHERE document_id=?", (ids[1],))
+        self.assertEqual(code(ids), 'NOT_READY')
+        for method, path in (('GET', 'merge'), ('GET', 'workbook'), ('POST', 'export')):
+            self.assertTrue(route_exists(method, '/api/documents/' + path))
+
+
 if __name__ == '__main__':
     unittest.main()

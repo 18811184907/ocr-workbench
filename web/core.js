@@ -627,6 +627,24 @@
     };
   }
 
+  // 契约修订 41：合并导出前的提醒；没有需要提醒的内容时返回空串。
+  function mergeNotice(documents) {
+    const names = items => items.slice(0, 3).map(item => '“' + item.name + '”').join('、') + (items.length > 3 ? ' 等' : '');
+    const pick = test => documents.filter(test), parts = [];
+    const pending = pick(item => !item.reviewed), noted = pick(item => item.notes), partial = pick(item => item.incomplete),
+      repeated = pick(item => item.repeats);
+    if(pending.length)
+      parts.push(pending.length + ' 份还没有人工核对：' + names(pending) + '。');
+    if(noted.length)
+      parts.push(noted.length + ' 份有核验疑点，共 ' + noted.reduce((sum, item) => sum + item.notes, 0) + ' 处：' + names(noted) + '。');
+    if(partial.length)
+      parts.push(partial.length + ' 份有页面没有完整识别：' + names(partial) + '。');
+    if(repeated.length)
+      parts.push('有 ' + repeated.reduce((sum, item) => sum + item.repeats, 0) +
+        ' 笔交易疑似在不同材料中重复，已在表中标出，没有删除，直接求和会重复计算。');
+    return parts.join('');
+  }
+
   // 设置页显示用：字节项按 MB 展示；服务端未给单位的计数项补一个量词。
   const SETTING_UNITS = {
     upstream_retries: '次', max_concurrency: '页', max_region_concurrency: '块', max_pages: '页',
@@ -1282,6 +1300,7 @@
     blockCopyText,
     resultFragment,
     validateSettings,
+    mergeNotice,
     settingUnit,
     settingRangeText,
     changedSettings,

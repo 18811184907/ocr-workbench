@@ -67,6 +67,9 @@
       el: ui.el,
       button: ui.button,
       toast: ui.toast,
+      confirm: ui.confirm,
+      save: ui.save,
+      limits: () => (session.settings() || {}).limits || {},
       user: user,
 
       onOpen: ui.guard(id => work.open(id)),

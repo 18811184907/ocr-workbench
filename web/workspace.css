@@ -6,13 +6,46 @@
 }
 
 .document-sidebar {
-  width: 218px;
+  width: clamp(180px, var(--side-width, 218px), 50%);
   flex-shrink: 0;
   border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   padding-top: 17px;
   background: #fdfdff;
+}
+
+/* 契约修订 42：材料列表与原件之间可拖动的分隔线。热区偏向右侧，不挡列表滚动条。 */
+#sidebar-resizer {
+  position: relative;
+  z-index: 4;
+  flex: none;
+  width: 9px;
+  margin: 0 -7px 0 -2px;
+  cursor: col-resize;
+  touch-action: none;
+  outline: 0;
+}
+
+#sidebar-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+}
+
+#sidebar-resizer:hover::after,
+#sidebar-resizer:focus-visible::after,
+#sidebar-resizer.is-dragging::after {
+  background: #535cf5;
+}
+
+@media (max-width: 760px) {
+  #sidebar-resizer {
+    display: none;
+  }
 }
 
 .side-title {
@@ -127,6 +160,60 @@
 .doc-row.active {
   background: #eeefff;
   border-left-color: var(--blue);
+}
+
+/* 契约修订 41：勾选框放在类型图标下方的空位，不占列表宽度。 */
+.doc-pick {
+  position: absolute;
+  left: 17px;
+  top: 42px;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: #535cf5;
+  cursor: pointer;
+}
+
+.doc-pick:disabled {
+  opacity: .4;
+  cursor: not-allowed;
+}
+
+#merge-bar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  background: #f5f6ff;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+#merge-bar[hidden] {
+  display: none;
+}
+
+#merge-count {
+  margin-right: auto;
+  color: #242943;
+}
+
+#merge-bar button {
+  padding: 6px 8px;
+  font-size: 11px;
+}
+
+#merge-clear {
+  color: #6b7089;
+}
+
+@media (max-width: 760px) {
+  .doc-pick,
+  #merge-bar {
+    display: none;
+  }
 }
 
 .doc-symbol {

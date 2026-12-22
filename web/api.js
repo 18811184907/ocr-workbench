@@ -367,6 +367,27 @@
         });
       },
 
+      // 契约修订 41：多份材料合并导出，先取提醒内容，再取文件，保存成功后登记。
+      checkMerge: function(ids) {
+        return get('/documents/merge', {
+          ids: ids.join(',')
+        });
+      },
+
+      getMergedWorkbook: function(ids) {
+        return get('/documents/workbook', {
+          ids: ids.join(',')
+        }, {
+          binary: true
+        });
+      },
+
+      registerMergedExport: function(ids) {
+        return send('/documents/export', 'POST', {
+          ids: ids
+        });
+      },
+
       registerExport: function(documentId, data) {
         return send('/documents/' + id(documentId) + '/export', 'POST', data);
       },

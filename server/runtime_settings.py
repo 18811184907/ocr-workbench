@@ -74,6 +74,7 @@ SPECS = {
     'max_pages': spec('image', '材料页数上限', 'integer', 1, 2000),
     'max_documents_per_batch': spec('quota', '每人每日材料数上限', 'integer', 1, 5000),
     'max_pages_per_batch': spec('quota', '每人每日页数上限', 'integer', 1, 50000),
+    'export_merge_limit': spec('quota', '每次合并导出材料数上限', 'integer', *CLASSIFY_LIMITS['export_merge_limit'], '份'),
     'min_free_disk_mb': spec('quota', '最小可用磁盘空间', 'integer', 100, 1048576, 'MiB'),
     'image_retention_days': spec('account', '原件保留天数', 'integer', 1, 3650, '天'),
     'session_idle_minutes': spec('account', '会话空闲时限', 'integer', 5, 480, '分钟'),
