@@ -90,6 +90,8 @@ async function classifyFlow(b, p, temp, fresh = false) {
   const dom = await b.send('DOM.getDocument');
   const input = await b.send('DOM.querySelector', {nodeId:dom.root.nodeId,selector:'#file-input'});
   await b.send('DOM.setFileInputFiles', {nodeId:input.nodeId, files});
+  await wait(() => b.visible('.choose-dialog'), '同图重复提醒');
+  await b.clickText('.choose-dialog button', '全部重新上传');
   await wait(() => b.visible('[data-testid="classify-batch"]'), '同批两份待确认');
   // 第二份可能仍在上传；两份都进入待确认后再刷新，避免刷新打断上传。
   await wait(async () => {

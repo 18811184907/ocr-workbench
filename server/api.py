@@ -30,14 +30,17 @@ from .maintenance import operation_guard
 from .storage import Storage
 from .pdf_jobs import PdfSplitter
 from .runtime_settings import RuntimeSettings
+from .workbook import MIME as WORKBOOK_MIME
 
 
 ROUTES = {
-    'GET': (r'health', r'auth/me', r'batches/current', r'documents', r'documents/\d+', r'pages/\d+/image',
+    'GET': (r'health', r'auth/me', r'batches/current', r'documents', r'documents/(merge|workbook)', r'documents/\d+',
+            r'documents/\d+/(ledger|workbook)', r'pages/\d+/image',
             r'admin/users', r'admin/audit', r'admin/audit/export', r'admin/settings', r'admin/stats', r'admin/models',
             r'categories', r'admin/categories', r'admin/api-clients', r'v1/categories', r'v1/jobs', r'v1/jobs/\d+'),
     'POST': (r'auth/login', r'auth/logout', r'auth/password', r'batches/\d+/close', r'documents',
              r'documents/\d+/(cancel|review|export|recognize|classification|pdf)', r'documents/classification/batch',
+             r'documents/(export|duplicates)',
              r'documents/\d+/pages/\d+/(restore|retry|region|split)',
              r'admin/users', r'admin/users/\d+/reset-password', r'admin/settings/test-model', r'admin/models', r'admin/models/test',
              r'admin/categories', r'admin/api-clients', r'admin/api-clients/\d+/rotate', r'v1/jobs', r'v1/jobs/\d+/cancel'),
@@ -114,7 +117,8 @@ class Application:
                     image_retention_days=self.config.image_retention_days, session_idle_minutes=self.config.session_idle_minutes,
                     capabilities=dict(server_pdf=self.pdf.available(), layout=self.layout_available()),
                     limits={k: getattr(self.config, k) for k in ('max_image_bytes', 'max_pages', 'max_file_bytes',
-                        'pdf_long_edge', 'image_long_edge', 'password_min_length', 'password_require_mix')})), None, user
+                        'pdf_long_edge', 'image_long_edge', 'password_min_length', 'password_require_mix',
+                        'export_merge_limit')})), None, user
             if method == 'POST' and parts == ['auth', 'logout']:
                 self.security.logout(token)
                 return dict(ok=True), '', user
@@ -145,6 +149,18 @@ class Application:
                     raise ServiceError('BUSY', '系统维护中，请稍后重试', 429, True)
                 result = self.upload_staged(parts, raw, mime, user, ip)
             return result, None, user
+        if (method == 'GET' and len(parts) == 3 and parts[0] == 'documents' and parts[2] == 'workbook'
+                and parts[1].isdigit()):
+            # 大材料生成 Excel 要几秒，只在取数时持有数据库锁。
+            return (200, self.documents.workbook(parts[1], user), WORKBOOK_MIME), None, user
+        if method == 'GET' and parts in (['documents', 'merge'], ['documents', 'workbook']):
+            ids = query.get('ids', '').split(',')
+            if not all(re.fullmatch(r'[1-9][0-9]{0,17}', v) for v in ids):
+                fail()
+            ids = [int(v) for v in ids]
+            if parts[1] == 'merge':
+                return dict(ok=True, merge=self.documents.merge_check(ids, user)), None, user
+            return (200, self.documents.merged_workbook(ids, user), WORKBOOK_MIME), None, user
         with self.db.transaction():
             if parts[:1] == ['admin']:
                 return self.admin.dispatch(method, parts[1:], data, query, user, ip), None, user
@@ -261,6 +277,17 @@ class Application:
             return Categories(self.config).listing(enabled_only=True)
         if parts == ['documents', 'classification', 'batch'] and method == 'POST':
             return dict(ok=True, ids=self.classifier.batch(data, user, ip))
+        if parts == ['documents', 'duplicates'] and method == 'POST':
+            return dict(ok=True, duplicates=docs.duplicates(data.get('hashes'), user))
+        if parts == ['documents', 'export'] and method == 'POST':
+            ids = data.get('ids')
+            if type(ids) is not list or any(type(v) is not int for v in ids):
+                fail()
+            chosen = docs.merge_documents(ids, user)
+            for doc in chosen:
+                self.db.execute('UPDATE documents SET export_count=export_count+1 WHERE id=?', (doc['id'],))
+                docs.event('export', doc, user, ip, detail={'format': 'xlsx', 'masked': False, 'merged': len(chosen)})
+            return dict(ok=True)
         if parts == ['documents']:
             if method == 'POST':
                 return dict(ok=True, document=docs.create(data, user, ip, self.config))
@@ -294,6 +321,8 @@ class Application:
                 action = parts[2]
                 if method == 'POST' and action == 'classification':
                     return dict(ok=True, document=self.classifier.answer(doc['id'], data, user, ip))
+                if method == 'GET' and action == 'ledger':
+                    return dict(ok=True, ledger=docs.ledger(doc))
                 if method == 'PUT' and action == 'favorite':
                     favorite = data.get('favorite')
                     if type(favorite) is not bool:
@@ -330,7 +359,7 @@ class Application:
                     docs.event('review_confirm', doc, user, ip)
                     return dict(ok=True, document=docs.summary(docs.get(doc['id'], user), user, True))
                 if method == 'POST' and action == 'export':
-                    if data.get('format') not in ('txt', 'md', 'json', 'fields', 'tables') or type(data.get('masked')) is not bool:
+                    if data.get('format') not in ('txt', 'md', 'json', 'fields', 'tables', 'ledger', 'xlsx') or type(data.get('masked')) is not bool:
                         fail()
                     self.db.execute('UPDATE documents SET export_count=export_count+1 WHERE id=?', (doc['id'],))
                     docs.event('export', doc, user, ip, detail={'format': data['format'], 'masked': data['masked']})

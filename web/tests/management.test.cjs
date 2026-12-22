@@ -188,7 +188,7 @@ test('编辑抽屉：超时与并发留空沿用全局，Esc 与遮罩关闭前�
  assert.equal(Object.hasOwn(h.saved[1].body,'timeout_seconds'),false);
  assert.equal(Object.hasOwn(h.saved[1].body,'max_concurrency'),false);
 });
-function harness(role,overrides){
+function harness(role,overrides,extra){
  const nodes={history:new Element('main'),settings:new Element('main')};
  global.document={getElementById:k=>nodes[k],createElement:t=>new Element(t),body:new Element('body')};
  const removed=[];global.window={confirm:()=>true,addEventListener(){},removeEventListener(name){removed.push(name);}};
@@ -198,7 +198,7 @@ function harness(role,overrides){
  const el=(t,s,c)=>{const n=new Element(t);if(s!==undefined)n.textContent=s;if(c)n.className=c;return n;};
  const button=(s,f,c)=>{const n=el('button',s,c);n.type='button';n.addEventListener('click',f);return n;};
  const core=Object.assign({},require('../core.js'));
- const opened=[];const management=require('../management.js').create({api,core,el,button,user:{role},onOpen:id=>opened.push(id),toast(){}});
+ const opened=[];const management=require('../management.js').create({api,core,el,button,user:{role},onOpen:id=>opened.push(id),toast(){},...extra});
  return {management,nodes,calls,opened,core,removed};
 }
 
@@ -307,6 +307,27 @@ test('operators cannot load settings',async()=>{
  let count=0;const h=harness('operator',{getSettings:async()=>{count++;return {};}});h.management.showSettings();await settle();assert.equal(count,0);assert.equal(h.nodes.settings.hidden,true);
 });
 
+test('历史记录勾选多份材料合并导出：未完成的不可选、有上限、取消不登记',async()=>{
+ const docs=[1,2,3,4].map(id=>({id,name:'材料'+id+'.pdf',page_count:1,recognition:id===4?'running':'done',review_status:'pending'}));
+ const log=[];let agree=false,saved='';const toasts=[];
+ const h=harness('operator',{listDocuments:async()=>({items:docs,total:4}),
+  checkMerge:async ids=>{log.push('check '+ids);return {merge:{documents:ids.map(id=>({id,name:'材料'+id,reviewed:false,notes:0,repeats:0}))}};},
+  getMergedWorkbook:async ids=>{log.push('get '+ids);return 'blob';},registerMergedExport:async ids=>{log.push('register '+ids);}},
+  {limits:()=>({export_merge_limit:2}),toast:m=>toasts.push(m),confirm:async m=>{log.push(m);return agree;},
+   save:async(blob,name)=>{log.push(name.replace(/\d{8}/,'日期'));return saved;}});
+ await h.management.showHistory();
+ const root=h.nodes.history,box=id=>findTest(root,'history-pick-'+id),bar=findTest(root,'history-pick-bar'),go=findTest(root,'history-merge');
+ const tick=(node,on)=>{node.checked=on;node.handlers.change();};
+ assert.equal(bar.hidden,true);assert.equal(box(4).disabled,true);
+ tick(box(3),true);assert.equal(bar.hidden,false);assert.equal(go.disabled,true);
+ tick(box(1),true);assert.equal(go.disabled,false);
+ tick(box(2),true);assert.equal(box(2).checked,false);assert.match(toasts[0],/最多合并 2 份/);
+ await go.click();assert.equal(log[0],'check 3,1');assert.match(log[1],/2 份还没有人工核对/);assert.equal(log.length,2);
+ agree=true;await go.click();assert.deepEqual(log.slice(-2),['get 3,1','合并导出_2份_日期.xlsx']);
+ saved='saved';await go.click();assert.equal(log.at(-1),'register 3,1');assert.equal(bar.hidden,true);assert.equal(box(1).checked,false);
+ tick(findTest(root,'history-pick-all'),true);assert.match(bar.textContent,/已选 2 份/);
+ findTest(root,'history-pick-clear').click();assert.equal(bar.hidden,true);h.management.hide();
+});
 test('history cells expose labels for both operator and administrator mobile cards',async()=>{
  for(const role of ['operator','admin']){
   const h=harness(role);await h.management.showHistory();

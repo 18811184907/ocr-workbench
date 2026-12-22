@@ -24,7 +24,10 @@ class ProtoPage {
   // 刷新后要等新文档登录完成：登录遮罩由脚本创建，未创建时「遮罩不可见」不代表已登录。
   async reload(){const b=this.b;await b.evaluate('window.__beforeReload=true');await b.send('Page.reload');await wait(()=>b.evaluate('!window.__beforeReload&&document.body.classList.contains("authenticated")'),'reloaded and authenticated');}
   async route(name){await this.b.click('[data-route="'+name+'"]');await wait(()=>this.b.visible('#'+name),'route '+name);}
-  async importFile(file){const b=this.b,dom=await b.send('DOM.getDocument');const input=await b.send('DOM.querySelector',{nodeId:dom.root.nodeId,selector:'#file-input'});await b.send('DOM.setFileInputFiles',{nodeId:input.nodeId,files:[file]});await wait(async()=>(await b.text('#current-name'))===path.basename(file),'imported file');}
+  async importFile(file){const b=this.b,dom=await b.send('DOM.getDocument');const input=await b.send('DOM.querySelector',{nodeId:dom.root.nodeId,selector:'#file-input'});await b.send('DOM.setFileInputFiles',{nodeId:input.nodeId,files:[file]});
+    // 走查用同一张图换名反复上传，会弹出重复提醒（契约修订 46），这里一律选仍然上传。
+    await wait(async()=>{if(await b.visible('.choose-dialog'))await b.clickText('.choose-dialog button','仍然上传');
+      return (await b.text('#current-name'))===path.basename(file);},'imported file');}
   async detail(name){const docs=await this.b.request('/documents?mine=1&page_size=100');const summary=docs.items.find(d=>d.name===name);return summary&&(await this.b.request('/documents/'+summary.id)).document;}
   async finished(name,status='done'){return wait(async()=>{const d=await this.detail(name);return d&&d.pages.length&&d.pages.every(p=>p.status===status)&&d;},'recognition '+name+' '+status,60000);}
   async edit(text){if(!await this.b.visible('#text-editor'))await this.b.click('#edit-toggle');await this.b.fill('#text-editor',text);await wait(async()=>/已保存/.test(await this.b.text('#save-hint')),'autosave');}
@@ -56,7 +59,7 @@ async function start(){
   const config=path.join(temp,'config.json');fs.writeFileSync(config,JSON.stringify({host:'127.0.0.1',port:8801,data_dir:path.join(temp,'data'),mock:true,min_free_disk_mb:100,seed_categories:false,
     // 显式附加配置（如 MySQL 走查）；OCR_* 环境变量仍被清除，避免本机配置混入
     ...(process.env.E2E_EXTRA_CONFIG?JSON.parse(process.env.E2E_EXTRA_CONFIG):{})}),{encoding:'utf8'});
-  async function close(){if(browser)browser.socket.close();for(const child of children.reverse())if(child.exitCode===null)child.kill();await pause(400);const target=path.resolve(temp);assert.ok(target.startsWith(path.resolve(os.tmpdir())+path.sep)&&path.basename(target).startsWith('ocr-proto-e2e-'));try{fs.rmSync(target,{recursive:true,force:true,maxRetries:3,retryDelay:100});}catch(_){console.warn('Temporary fixture retained: '+target);}}
+  async function close(){if(browser){browser.send('Browser.close').catch(()=>{});await pause(600);browser.socket.close();}for(const child of children.reverse())if(child.exitCode===null)child.kill();await pause(400);const target=path.resolve(temp);assert.ok(target.startsWith(path.resolve(os.tmpdir())+path.sep)&&path.basename(target).startsWith('ocr-proto-e2e-'));try{fs.rmSync(target,{recursive:true,force:true,maxRetries:3,retryDelay:100});}catch(_){console.warn('Temporary fixture retained: '+target);}}
   try{
     let serverLog='';const server=cp.spawn(process.env.PYTHON||'python',['web/tests/e2e-proto-server.py','--mock','--config',config,'--port','8801'],{cwd:root,env,windowsHide:true,stdio:['ignore','pipe','pipe']});children.push(server);server.stdout.on('data',d=>{serverLog+=d;fs.appendFileSync(process.env.E2E_SERVER_LOG||path.join(temp,'server.log'),d);});server.stderr.on('data',d=>{serverLog+=d;fs.appendFileSync(process.env.E2E_SERVER_LOG||path.join(temp,'server.log'),d);});server.on('error',e=>{serverLog+=e.message;});
     try{await wait(async()=>{const r=await fetch(url+'/api/health',{signal:AbortSignal.timeout(1000)});return r.ok&&(await r.json()).mode==='mock';},'local mock server');}catch(e){throw new Error(e.message+' '+serverLog.slice(-1500));}
@@ -64,7 +67,10 @@ async function start(){
     const edge=cp.spawn(binary,['--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check','--remote-debugging-port=9251','--remote-allow-origins=*','--user-data-dir='+path.join(temp,'profile'),'about:blank'],{windowsHide:true,stdio:'ignore'});children.push(edge);
     const target=await wait(async()=>{const r=await fetch('http://127.0.0.1:9251/json');return(await r.json()).find(t=>t.type==='page');},'CDP');const socket=new WebSocket(target.webSocketDebuggerUrl);await new Promise((resolve,reject)=>{socket.onopen=resolve;socket.onerror=reject;});browser=new Browser(socket);
     browser.handlers.set('Runtime.exceptionThrown',e=>browser.errors.push(e.exceptionDetails.text));browser.handlers.set('Runtime.consoleAPICalled',e=>{if(e.type==='error')browser.errors.push(e.args.map(a=>a.value||a.description).join(' '));});
-    await browser.send('Page.enable');await browser.send('Runtime.enable');await browser.send('DOM.enable');fs.mkdirSync(path.join(temp,'downloads'));await browser.send('Page.setDownloadBehavior',{behavior:'allow',downloadPath:path.join(temp,'downloads')});await browser.send('Emulation.setDeviceMetricsOverride',{width:1536,height:900,deviceScaleFactor:1,mobile:false});await browser.send('Page.navigate',{url});
+    await browser.send('Page.enable');await browser.send('Runtime.enable');await browser.send('DOM.enable');
+    // 系统“另存为”窗口无法自动操作：默认按不支持处理（普通下载），由走查中的替身单独验证。
+    await browser.send('Page.addScriptToEvaluateOnNewDocument',{source:'delete Window.prototype.showSaveFilePicker;delete window.showSaveFilePicker;'});
+    fs.mkdirSync(path.join(temp,'downloads'));await browser.send('Page.setDownloadBehavior',{behavior:'allow',downloadPath:path.join(temp,'downloads')});await browser.send('Emulation.setDeviceMetricsOverride',{width:1536,height:900,deviceScaleFactor:1,mobile:false});await browser.send('Page.navigate',{url});
     return{browser,page:new ProtoPage(browser),temp,url,close};
   }catch(e){await close();throw e;}
 }

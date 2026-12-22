@@ -104,6 +104,8 @@ test('v2 核对放行列出异常页且不接受空文稿',()=>{
  a.deepEqual(c.reviewReadiness([{page_no:2,status:'truncated',text:'补全'},{page_no:3,status:'done',text:''}]),{allowed:false,warnings:[2],blocked:[3]});
  a.deepEqual(c.reviewReadiness([{status:'empty',text:' '},{status:'cancelled',text:'a'}]),{allowed:false,warnings:[],blocked:[1,2]});
  a.equal(c.reviewReadiness([]).allowed,false);
+ a.deepEqual(c.reviewReadiness([{status:'done',text:'流水',warnings:[{code:'check_balance'},{code:'check_date'}]}]),
+   {allowed:true,warnings:[1],blocked:[]});
 });
 test('v2 文件必须为有限正数字节，魔数识别不接受短签名',()=>{
  for(const size of [-1,NaN,Infinity,'10'])a.equal(c.validateFile({name:'x.png',size},limits).ok,false);
@@ -269,4 +271,20 @@ test('轮询间隔：有进度回到起始，没变化逐步放慢到上限',()=
  a.notEqual(c.progressKey(doc),c.progressKey({...doc,pages:[{status:'recognizing'},{status:'done'}]}));
  a.notEqual(c.progressKey({id:1,pages_done:1}),c.progressKey({id:1,pages_done:2}));
  a.equal(c.progressKey(null),'');
+});
+
+test('account line skips missing items and merge notice lists account gaps',()=>{
+ a.equal(c.accountText({name:'张三',number:'622200001111',bank:'',issuer:'样例银行',currency:'',start:'2024-01-01',end:'2024-03-31'}),
+  '户名 张三 · 账号 622200001111 · 样例银行 · 2024-01-01 至 2024-03-31');
+ a.equal(c.accountText(null),'');
+ a.equal(c.mergeNotice([],[{number:'622200001111',notes:['甲','乙','丙']},{number:'',notes:['丁']},{number:'1',notes:[]}]),
+  '尾号 1111 的账户：甲；乙 等 3 处。未读到账号的流水：丁。');
+ a.equal(c.mergeNotice([]),'');
+});
+
+test('ledger CSV quotes separators and guards formula-like text but not numbers',()=>{
+ const csv=c.ledgerCSV({columns:['日期','支出','摘要','附言'],rows:[
+  ['2024-05-01','-12.50','=SUM(A1)','a,"b"'],
+  [1,'','@x','+86 138']]});
+ a.equal(csv,'日期,支出,摘要,附言\r\n2024-05-01,-12.50,\'=SUM(A1),"a,""b"""\r\n1,,\'@x,\'+86 138\r\n');
 });

@@ -34,6 +34,8 @@
     // 契约修订 24：编码与复杂版面服务。
     if(form.code)
       values.code = form.code.value.trim();
+    if(form.compareModel)
+      values.compare_model_id = form.compareModel.value === '' ? null : Number(form.compareModel.value);
     if(form.layoutModel)
       values.layout_model_id = form.layoutModel.value === '' ? null : Number(form.layoutModel.value);
     return values;
@@ -112,6 +114,8 @@
     description.rows = 5;
     const model = field('识别模型', el('select'));
     model.name = 'category_model';
+    const compareModel = field('交叉比对模型', el('select'), '每页多识别一次，耗时约增加一倍');
+    compareModel.name = 'category_compare_model';
     const prompt = field('识别提示词（选填）', el('textarea'),
       '留空则使用所选模型自己的提示词。默认模型 PaddleOCR-VL 只认「OCR:」指令，请留空；通用视觉模型可填入本类建议提示词。');
     prompt.name = 'category_prompt';
@@ -163,9 +167,9 @@
     });
     layout.appendChild(form);
 
-    function fillModels(selected) {
+    function fillModels(model, selected, placeholder) {
       model.textContent = '';
-      const follow = el('option', '跟随当前启用模型');
+      const follow = el('option', placeholder);
       follow.value = '';
       model.appendChild(follow);
       models.filter(item => item.protocol !== 'paddlex_layout').forEach(item => {
@@ -200,7 +204,8 @@
       sort.value = String(item ? item.sort : (items.length ? items[items.length - 1].sort + 1 : 0));
       enabled.checked = item ? item.enabled : true;
       layoutMode.checked = !!(item && item.layout_mode);
-      fillModels(item ? item.model_id : null);
+      fillModels(model, item ? item.model_id : null, '跟随当前启用模型');
+      fillModels(compareModel, item ? item.compare_model_id : null, '不比对');
       fillLayoutModels(item ? item.layout_model_id : null);
       syncLayout();
       form.hidden = false;
@@ -215,7 +220,7 @@
     }
 
     async function submit() {
-      const values = formValues({name, code, description, model, prompt, enabled, sort, layout: layoutMode, layoutModel});
+      const values = formValues({name, code, description, model, compareModel, prompt, enabled, sort, layout: layoutMode, layoutModel});
       if(!values.layout_mode)
         values.layout_model_id = null;
       if(!values.name) {

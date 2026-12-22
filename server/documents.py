@@ -3,7 +3,7 @@ import json
 import difflib
 import re
 
-from . import audit
+from . import account, audit, checks, excel_export, ledger
 from .db import now
 from .ocr_client import ServiceError
 
@@ -71,7 +71,11 @@ PAGE_WARNINGS = {
     'length': '模型输出达到长度上限，内容可能不完整',
     'near_limit': '模型输出接近长度上限，内容可能不完整',
     'repetition': '模型输出出现重复循环，已压缩，内容可能不完整',
+    'loop_fallback': '原模型输出重复循环，本页已改用备用模型识别',
+    'table_sparse': '表格内容疑似缺失，请对照原件核对或重新识别',
     'layout_fallback': '版面分析失败，本页已按常规识别',
+    'band_split': '整页输出过长或循环，本页已自动分条带识别并拼接，请留意切缝处',
+    'band_partial': '分条带识别后仍有部分条带不完整，请对照原件核对',
     'empty_merged_cell': '表格有空的合并单元格，请对照原件核对',
 }
 
@@ -97,6 +101,33 @@ def page_warnings(finish_reason, text=None):
     if text and _has_empty_merged_cell(text):
         codes.append('empty_merged_cell')
     return [dict(code=code, message=PAGE_WARNINGS[code]) for code in codes if code in PAGE_WARNINGS]
+
+
+def category_code(db, doc):
+    strategy = load_strategy(doc)
+    if strategy is None:
+        strategy = db.one('SELECT code FROM categories WHERE name=?', (doc['category'],)) or {}
+    return strategy.get('code')
+
+
+def check_options(db, config, doc):
+    """→ (流水核验, 财务报表核验, 表格合计核对)，次序同 checks.evaluate。"""
+    strategy = load_strategy(doc)
+    if strategy is None:
+        strategy = db.one('SELECT code FROM categories WHERE name=?', (doc['category'],)) or {}
+    bank = strategy.get('code') == 'bank_statement' and getattr(config, 'statement_check', True)
+    enabled = getattr(config, 'financial_check', True)
+    return bank, strategy.get('code') == 'financial_statement' and enabled, strategy.get('code') != 'bank_statement' and enabled
+
+
+# 契约修订 41：一次合并导出的总页数上限，防止文件过大、生成过久。
+MERGE_PAGES = 2000
+FILE_HASH = re.compile(r'[0-9a-f]{64}')
+DUPLICATE_FILES = 500      # 一次最多查这么多个文件
+
+
+def document_checks(db, config, doc, pages):
+    return checks.evaluate(pages, *check_options(db, config, doc))
 
 
 def fail(code='BAD_REQUEST', message='请求参数无效', status=400):
@@ -142,17 +173,95 @@ class Documents:
                       split_error=doc.get('split_error'),
                       **layout_state(self.db, doc),
                       image_purged=any(p['image_purged_at'] for p in pages),
+                      ledger=category_code(self.db, doc) == 'bank_statement',
                       editable=doc['user_id'] == user['id'] and not doc['deleted_at'])
         if detail:
+            warnings = document_checks(self.db, self.worker.config, doc, pages)
+            if result['ledger']:
+                result['account'] = account.extract(pages)
             result.update(fields=json.loads(doc['fields_json']), checklist=json.loads(doc['checklist_json']),
-                          pages=[self.page_detail(p) for p in pages])
+                          pages=[self.project_page(p, w) for p, w in zip(pages, warnings)])
         return result
 
+    def ledger(self, doc):
+        """契约修订 32：银行流水跨页合并（只读，按当前正文计算）。"""
+        if category_code(self.db, doc) != 'bank_statement':
+            fail('NOT_SUPPORTED', '只有银行流水类材料可以合并交易明细', 409)
+        pages = self.db.query('SELECT page_no,text,status FROM pages WHERE document_id=? ORDER BY page_no', (doc['id'],))
+        return ledger.merge(pages)
+
+    def workbook(self, document_id, user):
+        """契约修订 38：按当前正文生成 Excel。权限同查看材料。"""
+        with self.db.lock:
+            source = self._workbook_source(self.get(document_id, user))
+        return excel_export.build(*self._with_warnings(*source), now()[:19].replace('T', ' '))
+
+    def _workbook_source(self, doc):
+        pages = self.db.query('SELECT page_no,text,compare_text,status,finish_reason FROM pages '
+                              'WHERE document_id=? ORDER BY page_no', (doc['id'],))
+        return (doc, pages, check_options(self.db, self.worker.config, doc),
+                category_code(self.db, doc) == 'bank_statement')
+
     @staticmethod
-    def page_detail(page):
+    def _with_warnings(doc, pages, options, bank):
+        warnings = [page_warnings(page['finish_reason'], page['text']) + found
+                    for page, found in zip(pages, checks.evaluate(pages, *options))]
+        return doc, pages, warnings, bank
+
+    def merge_documents(self, ids, user):
+        """契约修订 41：合并导出的材料（按所给次序）。份数、权限和识别状态不符时整体拒绝。"""
+        limit = getattr(self.worker.config, 'export_merge_limit', 20)
+        if len(set(ids)) != len(ids) or len(ids) < 2:
+            fail('BAD_REQUEST', '请选择两份以上的材料')
+        if len(ids) > limit:
+            fail('TOO_LARGE', '一次最多合并 {} 份材料'.format(limit), 413)
+        chosen = []
+        for document_id in ids:
+            try:
+                doc = self.get(document_id, user)
+            except ServiceError:
+                fail('NOT_FOUND', '所选材料中有已删除或无权查看的，请刷新后重新选择', 404)
+            state = self.db.one('SELECT ' + RECOGNITION_SQL + ' recognition FROM pages WHERE document_id=?', (doc['id'],))
+            if state['recognition'] in ('waiting', 'running'):
+                fail('NOT_READY', '“{}”还没有识别完，请稍后再合并导出'.format(doc['name']), 409)
+            chosen.append(doc)
+        if sum(doc['page_count'] or 0 for doc in chosen) > MERGE_PAGES:
+            fail('TOO_LARGE', '所选材料合计超过 {} 页，请分次导出'.format(MERGE_PAGES), 413)
+        return chosen
+
+    def _merge_materials(self, ids, user):
+        with self.db.lock:
+            sources = [self._workbook_source(doc) for doc in self.merge_documents(ids, user)]
+        return excel_export.collect([self._with_warnings(*source) for source in sources])
+
+    def merge_check(self, ids, user):
+        """导出前的提醒：未核对、有疑点、未完整识别的材料和疑似重复的交易。"""
+        return excel_export.merge_summary(self._merge_materials(ids, user))
+
+    def merged_workbook(self, ids, user):
+        return excel_export.build_merged(self._merge_materials(ids, user), now()[:19].replace('T', ' '))
+
+    def page_detail(self, page):
+        doc = self.db.one('SELECT category,strategy FROM documents WHERE id=?', (page['document_id'],))
+        bank, financial, totals = check_options(self.db, self.worker.config, doc)
+        # 合计提示记在合计所在页，本页没有合计行就不必取全部页。
+        totals = totals and bool(re.search(r'[合总]\s*计', page['text'] or ''))
+        if financial or totals:
+            pages = self.db.query('SELECT page_no,text,status FROM pages WHERE document_id=? AND page_no<>?',
+                                  (page['document_id'], page['page_no']))
+            pages = sorted([*pages, page], key=lambda p: p['page_no'])
+            groups = checks.evaluate(pages, bank, financial, totals)
+            return self.project_page(page, groups[pages.index(page)])
+        previous = self.db.one('SELECT page_no,text,status FROM pages WHERE document_id=? AND page_no=?',
+                               (page['document_id'], page['page_no'] - 1))
+        pages = [previous, page] if previous else [page]
+        return self.project_page(page, checks.evaluate(pages, bank)[-1])
+
+    @staticmethod
+    def project_page(page, warnings=()):
         keys = ('id', 'page_no', 'status', 'finish_reason', 'latency_ms', 'error_code', 'error_message', 'attempts', 'version', 'model_label')
         result = {key: page[key] for key in keys}
-        result['warnings'] = page_warnings(page['finish_reason'], page['text'])
+        result['warnings'] = page_warnings(page['finish_reason'], page['text']) + list(warnings)
         regions = None
         if page['text'] == page['model_text'] and page.get('regions'):
             try:
@@ -182,6 +291,12 @@ class Documents:
         return batch
 
     def event(self, action, doc, user, ip, page=None, detail=None):
+        # 这些事件与重识别请求或分段结果在同一事务内提交。
+        if action == 'recognize_request':
+            self.db.execute("UPDATE pages SET compare_text=NULL,compare_label=NULL "
+                            "WHERE document_id=? AND status='queued'", (doc['id'],))
+        elif action == 'recognize_split':
+            self.db.execute('UPDATE pages SET compare_text=NULL,compare_label=NULL WHERE id=?', (page['id'],))
         audit.write(self.db, action, user, ip, batch_id=doc['batch_id'], document_id=doc['id'],
                     page_no=page['page_no'] if page else None, detail=detail)
 
@@ -213,13 +328,30 @@ class Documents:
             self.db.execute("UPDATE documents SET category_status='classifying',classify_result=NULL,"
                             "version=version+1,updated_at=? WHERE id=?", (now(), doc['id']))
             doc['category_status'] = 'classifying'
-        self.db.execute("UPDATE pages SET image_path=?,image_mime=?,image_bytes=?,image_sha256=?,image_purged_at=NULL,"
+        self.db.execute("UPDATE pages SET image_path=?,image_mime=?,image_bytes=?,image_sha256=?,image_purged_at=NULL,compare_text=NULL,compare_label=NULL,"
                         "status=?,version=version+1,updated_at=? WHERE id=?",
                         (path, mime, raw_size, sha, 'queued' if routed else 'waiting', now(), page['id']))
         self.reset_review(doc, user, ip)
         self.event('page_upload', doc, user, ip, page)
         storage.commit(temporary, path)
         return routed
+
+    def duplicates(self, hashes, user):
+        """契约修订 46：本人未删除、内容与这些文件相同的材料，每个文件给最近一份。没传上原件的不算。"""
+        if (not isinstance(hashes, list) or not 1 <= len(hashes) <= DUPLICATE_FILES or
+                not all(isinstance(h, str) and FILE_HASH.fullmatch(h) for h in hashes)):
+            fail()
+        found = []
+        for file_hash in dict.fromkeys(hashes):
+            rows = self.db.query(
+                "SELECT id,name,category,page_count,review_status,created_at FROM documents d WHERE user_id=? AND file_sha256=? "
+                "AND deleted_at IS NULL AND (split_status IN ('queued','splitting') OR EXISTS(SELECT 1 FROM pages p "
+                'WHERE p.document_id=d.id AND (p.image_path IS NOT NULL OR p.image_purged_at IS NOT NULL))) ORDER BY id DESC',
+                (user['id'], file_hash))
+            if rows:
+                state = self.db.one('SELECT ' + RECOGNITION_SQL + ' recognition FROM pages WHERE document_id=?', (rows[0]['id'],))
+                found.append(dict(sha256=file_hash, count=len(rows), document=dict(rows[0], recognition=state['recognition'])))
+        return found
 
     def create(self, data, user, ip, config, api_client_id=None, external_id=None):
         if hasattr(config, 'snapshot'):
@@ -241,6 +373,9 @@ class Documents:
             count = 0
         name, category = data.get('name'), data.get('category', '未分类')
         if not isinstance(name, str) or not name.strip() or len(name) > 1024 or not isinstance(category, str) or len(category) > 256:
+            fail()
+        file_hash = data.get('file_sha256')
+        if file_hash is not None and not (isinstance(file_hash, str) and FILE_HASH.fullmatch(file_hash)):
             fail()
         note = data.get('note', '')
         if not isinstance(note, str) or len(note.strip()) > 200:
@@ -278,12 +413,12 @@ class Documents:
                 fail('QUOTA_EXCEEDED', '今日新建材料份数或页数超过限制，请明日重试或联系管理员', 413)
         cursor = self.db.execute('INSERT INTO documents(batch_id,user_id,name,category,page_count,created_at,updated_at,'
                                  'category_status,category_source,user_note,api_client_id,external_id,split_status,layout_mode,layout_source,'
-                                 'model_override) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                                 'model_override,file_sha256) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                                  (batch['id'], user['id'], name, category, count, stamp, stamp, category_status,
                                   'user' if category_status == 'routed' else None, note.strip() or None, api_client_id, external_id,
                                   'uploading' if server_split else None,
                                   None if layout is None else int(layout), None if layout is None else 'user',
-                                  model_override))
+                                  model_override, file_hash))
         document_id = cursor.lastrowid
         if category_status == 'routed':
             save_strategy(self.db, self.worker.config, document_id, category, layout)

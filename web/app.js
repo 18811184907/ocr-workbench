@@ -43,8 +43,6 @@
     $('upload-model-label').textContent = settings.model_label || '未配置模型';
     $('upload-limits').textContent = '单文件 ≤ ' + (settings.limits.max_file_bytes / 1048576) +
       ' MB，PDF ≤ ' + settings.limits.max_pages + ' 页';
-    $('retention-hint').textContent = '文件上传至行内服务器识别，原件保留 ' + settings.image_retention_days +
-      ' 天';
   }
 
   function onAuthenticated(user, settings) {
@@ -67,6 +65,9 @@
       el: ui.el,
       button: ui.button,
       toast: ui.toast,
+      confirm: ui.confirm,
+      save: ui.save,
+      limits: () => (session.settings() || {}).limits || {},
       user: user,
 
       onOpen: ui.guard(id => work.open(id)),
@@ -123,6 +124,14 @@
   });
   for(const b of document.querySelectorAll('[data-route]'))
     b.onclick = ui.guard(() => route(b.dataset.route));
+  // 2026-12-17 使用者要求：工作台「上传材料」回到首页上传区，便于选择类别、复杂版面和补充说明。
+  $('upload-work').onclick = ui.guard(async () => {
+    await route('home');
+    if(routeName !== 'home')
+      return;
+    $('drop-zone').scrollIntoView({block: 'center'});
+    $('upload-home').focus();
+  });
   $('user-menu-btn').onclick = () => {
     const menu = $('user-menu');
     menu.hidden = !menu.hidden;
@@ -147,6 +156,10 @@
     // 按钮内是图标元素，点中图标时 target 不是按钮本身，须用 contains 判断。
     if(!$('display-options').contains(e.target) && !$('display-toggle').contains(e.target))
       $('display-options').hidden = true;
+    if(!$('export-menu').contains(e.target) && !$('export-toggle').contains(e.target)) {
+      $('export-menu').hidden = true;
+      $('export-toggle').setAttribute('aria-expanded', 'false');
+    }
   });
   window.addEventListener('beforeunload', event => {
     if(work.dirty() || uploads.busy()) {

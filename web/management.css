@@ -1157,6 +1157,62 @@
   font-weight: 600;
 }
 
+/* 契约修订 41：勾选合并导出。操作条贴在窗口底部，列表再长也看得到。 */
+#history .hxPick {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: #535cf5;
+  cursor: pointer;
+}
+
+#history .hxPick:disabled {
+  opacity: .4;
+  cursor: not-allowed;
+}
+
+#history .hxPickBar {
+  position: sticky;
+  bottom: 16px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  margin: 12px auto 0;
+  padding: 8px 8px 8px 16px;
+  background: #fff;
+  border: 1px solid #e8eaf2;
+  border-radius: 12px;
+  box-shadow: 0 8px 28px rgba(36, 41, 67, .16);
+  color: #242943;
+  font-size: 12px;
+}
+
+#history .hxPickBar[hidden] {
+  display: none;
+}
+
+#history .hxPickBar span {
+  margin-right: 8px;
+}
+
+#history .hxPickBar button {
+  min-height: 32px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+@media(max-width:760px) {
+  #history .hxPickBar {
+    display: none;
+  }
+}
+
 /* T26：标题摘要与单行筛选条。摘要样式手机端共用；其余只在桌面宽度生效，手机布局保持 T24。 */
 #history .hxSummary {
   font-size: 12px;

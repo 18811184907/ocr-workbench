@@ -6,13 +6,56 @@
 }
 
 .document-sidebar {
-  width: 218px;
+  width: clamp(180px, var(--side-width, 218px), 50%);
   flex-shrink: 0;
   border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   padding-top: 17px;
   background: #fdfdff;
+}
+
+/* 契约修订 42、43：可拖动的分隔线。热区偏向右侧，不挡左边一栏的滚动条。 */
+.pane-resizer {
+  position: relative;
+  z-index: 4;
+  flex: none;
+  width: 9px;
+  margin: 0 -7px 0 -2px;
+  cursor: col-resize;
+  touch-action: none;
+  outline: 0;
+}
+
+.pane-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+}
+
+.pane-resizer:hover::after,
+.pane-resizer:focus-visible::after,
+.pane-resizer.is-dragging::after {
+  background: #535cf5;
+}
+
+/* 原件与文本之间：放在原件栏内，贴右边线。 */
+.original-column>.pane-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -7px;
+  margin: 0;
+}
+
+@media (max-width: 760px) {
+  .pane-resizer,
+  .original-column>.pane-resizer {
+    display: none;
+  }
 }
 
 .side-title {
@@ -129,6 +172,101 @@
   border-left-color: var(--blue);
 }
 
+/* 契约修订 41：勾选框放在类型图标下方的空位，不占列表宽度。 */
+.doc-pick {
+  -webkit-appearance: none;
+  appearance: none;
+  position: absolute;
+  left: 19px;
+  top: 43px;
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  margin: 0;
+  border: 1px solid #a9afc6;
+  border-radius: 3px;
+  background: #fff;
+  cursor: pointer;
+}
+
+/* 框小，点击范围仍比框大一圈 */
+.doc-pick::before {
+  content: "";
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  bottom: -7px;
+  left: -7px;
+}
+
+.doc-pick:hover,
+.doc-pick:checked {
+  border-color: #535cf5;
+}
+
+.doc-pick:checked {
+  background: #535cf5;
+}
+
+.doc-pick:checked::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 0;
+  width: 3px;
+  height: 6px;
+  border: solid #fff;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+
+.doc-pick:focus-visible {
+  outline: 2px solid #535cf5;
+  outline-offset: 2px;
+}
+
+.doc-pick:disabled {
+  opacity: .4;
+  cursor: not-allowed;
+}
+
+#merge-bar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  background: #f5f6ff;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+#merge-bar[hidden] {
+  display: none;
+}
+
+#merge-count {
+  margin-right: auto;
+  color: #242943;
+}
+
+#merge-bar button {
+  padding: 6px 8px;
+  font-size: 11px;
+}
+
+#merge-clear {
+  color: #6b7089;
+}
+
+@media (max-width: 760px) {
+  .doc-pick,
+  #merge-bar {
+    display: none;
+  }
+}
+
 .doc-symbol {
   font-size: 9px;
   background: #fff;
@@ -214,6 +352,20 @@
   color: #7578bd;
 }
 
+/* 流水账户信息：一行放不下时截断，悬停看全文 */
+.file-meta .account-info {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: #3f4868;
+}
+
+.file-meta .account-info.warn {
+  color: #ba8744;
+}
+
 .status.warn {
   background: #fff4e5;
   color: #ba8744;
@@ -259,7 +411,7 @@
 
 .compare {
   display: grid;
-  grid-template-columns: minmax(0,1fr) minmax(0,1fr);
+  grid-template-columns: clamp(min(320px, 50%), var(--pane-width, 50%), calc(100% - min(440px, 50%))) minmax(0,1fr);
   flex: 1;
   min-height: 0;
 }
@@ -525,7 +677,62 @@
 }
 
 .page-status-line #page-hint {
+  white-space: pre-line;
+  max-height: 16em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.5;
   color: #ba8744;
+}
+
+/* 自动核对疑点：标题一行，逐条为「类型标签 + 说明」，正文用深灰便于阅读。 */
+.page-status-line .check-panel {
+  white-space: normal;
+  margin-top: 2px;
+}
+
+.page-status-line .check-summary {
+  font-size: 12px;
+  font-weight: 600;
+  color: #b0742a;
+  padding: 0;
+  min-height: 0;
+  text-align: left;
+}
+
+.page-status-line .check-rows {
+  margin-top: 4px;
+  border-left: 2px solid #f0d9b5;
+  padding-left: 8px;
+}
+
+.page-status-line .check-row {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 3px 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #4a5163;
+}
+
+.page-status-line .check-row + .check-row {
+  border-top: 1px dashed #eceef4;
+}
+
+.page-status-line .check-tag {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 3px;
+  background: #fdf3e3;
+  color: #a86a1f;
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+.page-status-line .check-text {
+  min-width: 0;
 }
 
 .page-status-line #text-origin {
@@ -726,6 +933,19 @@ dialog p {
   font-size: 12px;
   line-height: 1.9;
   color: #8b94ab;
+}
+
+.choose-dialog ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.choose-dialog li {
+  margin-bottom: 8px;
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
 }
 
 .dialog-actions,

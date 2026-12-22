@@ -255,12 +255,6 @@ a:focus-visible {
   border-radius: 12px;
 }
 
-.home-hint {
-  font-size: 10px;
-  color: #9ba4ba;
-  margin: 12px 0 6px;
-}
-
 .samples {
   max-width: 1060px;
   margin: 18px auto 0;
@@ -572,15 +566,3 @@ footer button {
   white-space: nowrap;
 }
 
-.upload-category-mini {
-  flex: 1 1 auto;
-  width: auto;
-  min-width: 0;
-  height: 32px;
-  padding: 0 8px;
-  border: 1px solid #e8eaf2;
-  border-radius: 8px;
-  background: #fff;
-  color: #242943;
-  font-size: 13px;
-}

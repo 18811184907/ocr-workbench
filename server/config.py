@@ -28,9 +28,20 @@ MAX_CONCURRENCY = 128
 
 CLASSIFY_LIMITS = {'classify_model_id': (-1, 2147483647), 'classify_threshold': (50, 99),
                    'classify_option_min': (0, 50), 'classify_timeout': (5, 120),
-                   'classify_await_minutes': (0, 1440), 'layout_model_id': (-1, 2147483647)}
+                   'classify_await_minutes': (0, 1440), 'layout_model_id': (-1, 2147483647),
+                   'loop_fallback_model_id': (-1, 2147483647), 'table_retry_limit': (0, 3), 'band_retry_depth': (0, 2),
+                   'recheck_model_id': (-1, 2147483647), 'export_merge_limit': (2, 100)}
 # 契约修订 23：复杂版面模式所用的版面分析服务（-1 未启用）与失败回退。
 # 契约修订 24：版面分析失败不静默降级（默认关闭回退）；首次启动补建预置九类材料。
+DEFAULTS.update(loop_fallback_model_id=-1, statement_check=True, financial_check=True)
+# 契约修订 29：版面分析表格缺失或报表勾稽不通过时，用增强图重识别的最多次数（0 不重试）。
+DEFAULTS.update(table_retry_limit=3)
+# 契约修订 31：常规识别输出过长或循环时分条带重识别，失败条带再对半切的最多层数（0 不分条带）。
+DEFAULTS.update(band_retry_depth=2)
+# 契约修订 41：一次合并导出的材料数上限。
+DEFAULTS.update(export_merge_limit=20)
+# 契约修订 30：财务报表勾稽不符时局部复核所用模型（-1 不启用；须为能按提示词作答的视觉模型）。
+DEFAULTS.update(recheck_model_id=-1)
 DEFAULTS.update(layout_model_id=-1, layout_fallback=False, layout_orientation=True, layout_seal=True,
                 layout_image_ocr=True, layout_keep_header=True, layout_keep_footer=True,
                 layout_keep_number=False, seed_categories=True)

@@ -387,7 +387,8 @@
     const warnings = [], blocked = [];
     pages.forEach((p, index) => {
       const n = p.page_no || index + 1;
-      if(['empty', 'truncated'].includes(p.status) && String(p.text || '').trim())
+      if((['empty', 'truncated'].includes(p.status) || (p.status === 'done' &&
+          (p.warnings || []).some(w => w.code.startsWith('check_')))) && String(p.text || '').trim())
         warnings.push(n);
       else if(p.status !== 'done' || !String(p.text || '').trim())
         blocked.push(n);
@@ -416,6 +417,18 @@
         '已核对' : '未核对');
     return header + '\n\n' + pages.map((p, index) => '第 ' + (p.page_no || index + 1) +
       ' 页 · ' + (statusNames[p.status] || '未知状态') + '\n' + plainTables(p.text || '')).join('\n\n');
+  }
+
+  // 契约修订 32：合并流水 → CSV（UTF-8 BOM 由调用方加）。文本格以 = + - @ 等开头时前置单引号，防公式注入；
+  // 纯数字（金额、日期）不加。
+  function ledgerCSV(ledger) {
+    const cell = value => {
+      let text = value === null || value === undefined ? '' : String(value);
+      if(/^[=+\-@\t\r\n]/.test(text.trimStart()) && !/^-?\d+(\.\d+)?$/.test(text))
+        text = "'" + text;
+      return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+    };
+    return [ledger.columns || [], ...(ledger.rows || [])].map(row => row.map(cell).join(',')).join('\r\n') + '\r\n';
   }
 
   function resultJSON(doc, exportedAt) {
@@ -612,6 +625,44 @@
       values,
       reset: resets
     };
+  }
+
+  // 契约修订 41：合并导出前的提醒；没有需要提醒的内容时返回空串。
+  // 契约修订 45：流水账户信息的一行说明，没读到的项不写。
+  function accountText(account) {
+    const item = account || {}, parts = [];
+    if(item.name)
+      parts.push('户名 ' + item.name);
+    if(item.number)
+      parts.push('账号 ' + item.number);
+    if(item.bank || item.issuer)
+      parts.push(item.bank || item.issuer);
+    if(item.currency)
+      parts.push(item.currency);
+    if(item.start && item.end)
+      parts.push(item.start + ' 至 ' + item.end);
+    return parts.join(' · ');
+  }
+
+  function mergeNotice(documents, accounts) {
+    const names = items => items.slice(0, 3).map(item => '“' + item.name + '”').join('、') + (items.length > 3 ? ' 等' : '');
+    const pick = test => documents.filter(test), parts = [];
+    const pending = pick(item => !item.reviewed), noted = pick(item => item.notes), partial = pick(item => item.incomplete),
+      repeated = pick(item => item.repeats);
+    if(pending.length)
+      parts.push(pending.length + ' 份还没有人工核对：' + names(pending) + '。');
+    if(noted.length)
+      parts.push(noted.length + ' 份有核验疑点，共 ' + noted.reduce((sum, item) => sum + item.notes, 0) + ' 处：' + names(noted) + '。');
+    if(partial.length)
+      parts.push(partial.length + ' 份有页面没有完整识别：' + names(partial) + '。');
+    if(repeated.length)
+      parts.push('有 ' + repeated.reduce((sum, item) => sum + item.repeats, 0) +
+        ' 笔交易疑似在不同材料中重复，已在表中标出，没有删除，直接求和会重复计算。');
+    const noticed = (accounts || []).filter(item => item.notes.length);
+    if(noticed.length)
+      parts.push(noticed.slice(0, 3).map(item => (item.number ? '尾号 ' + item.number.slice(-4) + ' 的账户' : '未读到账号的流水') + '：' +
+        item.notes.slice(0, 2).join('；') + (item.notes.length > 2 ? ' 等 ' + item.notes.length + ' 处' : '') + '。').join(''));
+    return parts.join('');
   }
 
   // 设置页显示用：字节项按 MB 展示；服务端未给单位的计数项补一个量词。
@@ -1264,10 +1315,13 @@
     scaleToFit,
     combinedText,
     resultJSON,
+    ledgerCSV,
     resultBlocks,
     blockCopyText,
     resultFragment,
     validateSettings,
+    accountText,
+    mergeNotice,
     settingUnit,
     settingRangeText,
     changedSettings,

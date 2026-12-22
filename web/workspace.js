@@ -149,6 +149,84 @@
         zoomTo(zoom * (event.deltaY < 0 ? 1.1 : 1 / 1.1), event.clientX - area.left, event.clientY - area.top);
       }
     };
+    // 契约修订 42、43：拖动分隔线调整左侧一栏的宽度（方向键也可调），双击恢复默认；宽度记在本机浏览器。
+    // options：pane() 被调整的栏；host 设置 CSS 变量 name 的元素；key 存储键；ratio 为真时按占父元素的百分比记。
+    function resizable(handle, options) {
+      const root = options.host, unit = options.ratio ? '%' : 'px';
+      let drag = null;
+
+      function width() {
+        return parseFloat(getComputedStyle(options.pane()).width);
+      }
+
+      function amount(pixels) {
+        return options.ratio ? Math.round(pixels / parseFloat(getComputedStyle(options.pane().parentElement).width) * 1e4) / 100 :
+          Math.round(pixels);
+      }
+
+      function remember() {
+        try {
+          localStorage.setItem(options.key, String(amount(width())));
+        }
+        catch(error) { /* 浏览器禁用本地存储时只在本次有效。 */ }
+      }
+
+      function set(pixels) {
+        root.style.setProperty(options.name, amount(Math.max(1, pixels)) + unit);
+      }
+      try {
+        const saved = Number(localStorage.getItem(options.key));
+        if(saved > 0)
+          root.style.setProperty(options.name, saved + unit);
+      }
+      catch(error) { /* 同上。 */ }
+      handle.onpointerdown = event => {
+        if(event.button !== 0)
+          return;
+        event.preventDefault();
+        const start = width();
+        // 大屏下页面整体放大，鼠标位移要按比例换算。
+        drag = {id: event.pointerId, x: event.clientX, width: start,
+          scale: options.pane().getBoundingClientRect().width / start || 1};
+        handle.setPointerCapture(event.pointerId);
+        handle.classList.add('is-dragging');
+      };
+      handle.onpointermove = event => {
+        if(drag && event.pointerId === drag.id)
+          set(drag.width + (event.clientX - drag.x) / drag.scale);
+      };
+      handle.onpointerup = handle.onpointercancel = event => {
+        if(!drag || event.pointerId !== drag.id)
+          return;
+        const moved = event.clientX !== drag.x;
+        drag = null;
+        handle.classList.remove('is-dragging');
+        if(moved) {
+          set(width());
+          remember();
+        }
+      };
+      handle.ondblclick = () => {
+        root.style.removeProperty(options.name);
+        try {
+          localStorage.removeItem(options.key);
+        }
+        catch(error) { /* 同上。 */ }
+      };
+      handle.onkeydown = event => {
+        const step = {ArrowLeft: -20, ArrowRight: 20}[event.key];
+        if(!step)
+          return;
+        event.preventDefault();
+        set(width() + step);
+        set(width());
+        remember();
+      };
+    }
+    resizable($('sidebar-resizer'), {pane: () => $('sidebar-resizer').previousElementSibling, host: $('workspace'),
+      name: '--side-width', key: 'ocr-side-width'});
+    resizable($('pane-resizer'), {pane: () => $('pane-resizer').parentElement, host: $('workspace'),
+      name: '--pane-width', key: 'ocr-pane-ratio', ratio: true});
     // 按住鼠标拖动原件；移动超过几像素才算拖动，拖完吞掉随后的点击，不误触页面上的按钮和高亮。
     let dragging = null;
     $('original-stage').onpointerdown = event => {
@@ -318,12 +396,51 @@
       Promise.resolve().then(drainSplits);
     }
 
+    const tableObservers = [];
+    const CHECK_TAGS = {check_sum: '勾稽', check_footing: '明细加总', check_cross: '跨表', check_duplicate: '重复行',
+      check_missing: '缺项', check_balance: '余额', check_date: '日期', check_char: '异常字符', check_compare: '两模型差异'};
+
+    // 宽表的横向滚动条浮在文本区可视范围底部（粘性定位），与表格本身的横向滚动双向同步。
+    function floatScroll(content) {
+      const rail = el('div', undefined, 'table-float-scroll'), track = el('div');
+      rail.setAttribute('aria-hidden', 'true');
+      rail.append(track);
+      const fit = () => {
+        track.style.width = content.scrollWidth + 'px';
+        rail.hidden = content.scrollWidth <= content.clientWidth + 1;
+        rail.scrollLeft = content.scrollLeft;
+      };
+      rail.onscroll = () => {
+        if(content.scrollLeft !== rail.scrollLeft)
+          content.scrollLeft = rail.scrollLeft;
+      };
+      content.onscroll = () => {
+        if(rail.scrollLeft !== content.scrollLeft)
+          rail.scrollLeft = content.scrollLeft;
+      };
+      rail.hidden = true;
+      requestAnimationFrame(fit);
+      if(window.ResizeObserver) {
+        const observer = new ResizeObserver(fit);
+        // 表格本身也观察：字号变化等只让表格变宽、容器尺寸不变时同样要更新滚动条。
+        for(const node of [content, content.querySelector('table')])
+          if(node)
+            observer.observe(node);
+        tableObservers.push(observer);
+      }
+      return rail;
+    }
+
+    function canAutoSplit(page) {
+      // 重复循环和疑似缺表页保留版面结果与警告，避免常规分段覆盖。
+      return page.status === 'truncated' && !['split', 'repetition', 'table_sparse', 'band_partial'].includes(page.finish_reason);
+    }
+
     function autoSplit(doc) {
       if(!active || !doc || doc.sample || !doc.editable)
         return;
-      // 重复循环页（修订 25）不自动分段：分段走常规识别，会丢掉版面分析的表格与定位。
       for(const page of doc.pages)
-        if(page.status === 'truncated' && !['split', 'repetition'].includes(page.finish_reason))
+        if(canAutoSplit(page))
           queueSplit(doc, page, true);
     }
 
@@ -345,7 +462,7 @@
             applyRemote(doc, (await api.getDocument(doc.id)).document);
             const page = doc.pages.find(x => x.id === item.pageId);
             if(!page || !doc.editable || !page.image_url || page.image_purged ||
-              item.automatic && (page.status !== 'truncated' || ['split', 'repetition'].includes(page.finish_reason)))
+              item.automatic && !canAutoSplit(page))
               continue;
             if(current === doc)
               render();
@@ -445,7 +562,46 @@
             .recognitionStatus(d.pages) === filter.recognition);
     }
 
+    // 契约修订 41：列表里勾选多份材料合并导出；勾选在换页签、搜索和刷新列表后保留。
+    let pickBoxes = [], pickAnchor = null;
+    const merge = OCRMerge.create({
+      api, core, confirm: ui.confirm, save: ui.save, toast: ui.toast, before: () => flush(),
+      limits: () => ((options.settings && options.settings()) || {}).limits || {},
+      onChange: () => updatePicks()
+    });
+
+    function updatePicks() {
+      for(const entry of pickBoxes)
+        entry.box.checked = merge.has(entry.id);
+      $('merge-bar').hidden = !merge.size();
+      $('merge-count').textContent = merge.text();
+      $('merge-export').disabled = merge.busy() || merge.size() < 2;
+      $('merge-export').title = merge.size() < 2 ? '再选一份即可合并' : '合并导出为一个 Excel';
+      $('merge-clear').disabled = merge.busy();
+    }
+
+    function pickBox(d) {
+      const box = el('input', undefined, 'doc-pick');
+      box.type = 'checkbox';
+      box.disabled = !merge.ready(d);
+      box.checked = merge.has(d.id);
+      box.title = merge.hint(d) + (box.disabled ? '' : '，按住 Shift 可连选');
+      box.setAttribute('aria-label', '选择 ' + d.name);
+      box.onclick = event => {
+        // 按住 Shift 时，从上次点的那份到这份一起勾选或取消。
+        const at = id => pickBoxes.findIndex(entry => entry.id === id), to = at(d.id), from = event.shiftKey ? at(pickAnchor) : -1;
+        const range = from < 0 ? [pickBoxes[to]] : pickBoxes.slice(Math.min(from, to), Math.max(from, to) + 1);
+        pickAnchor = d.id;
+        merge.pick(range.filter(entry => !entry.box.disabled).map(entry => entry.id), box.checked);
+      };
+      pickBoxes.push({id: d.id, box});
+      return box;
+    }
+    $('merge-clear').onclick = () => merge.clear();
+    $('merge-export').onclick = ui.guard(() => merge.run());
+
     function renderList() {
+      pickBoxes = [];
       $('document-list').textContent = '';
       const visible = samples.filter(sampleMatches).slice().reverse().concat(list);
       for(const d of visible) {
@@ -491,6 +647,8 @@
           actions.append(remove);
         }
         row.append(b, actions);
+        if(!d.sample)
+          row.append(pickBox(d));
         $('document-list').append(row);
       }
       if(!visible.length || listLoading || listError) {
@@ -722,8 +880,11 @@
         box.childNodes[0] === pendingNode && pendingNode.dataset.animated === String(pending.animated);
       if(kept)
         setPendingLabel(pendingNode, pending);
-      else
+      else {
         box.textContent = '';
+        for(const observer of tableObservers.splice(0))
+          observer.disconnect();
+      }
       const regions = pageRegions();
       if(sourceFrame)
         sourceFrame.classList.toggle('source-locatable', regions.some(Boolean));
@@ -782,6 +943,8 @@
         const content = el('div', undefined, 'result-block-content');
         content.append(core.resultFragment(block, marked, DOMPurify));
         card.append(head, content);
+        if(block.type === 'table')
+          card.append(floatScroll(content));
         $('parsed-text').append(card);
       }
       pendingNode = kept ? pendingNode : null;
@@ -1008,10 +1171,17 @@
       $('category-badge').setAttribute('title', editable ? '点击修改类别' : '');
       $('category-edit-hint').hidden = !editable;
       renderClassification();
+      $('export-xlsx').hidden = !!doc.sample;
+      $('export-ledger').hidden = !doc.ledger || !!doc.sample;
       $('current-meta').textContent = doc.pages.length + ' 页 · ' +
         (doc.sample ? '示例，不保存' : ui.time(doc.created_at)) + (options.user()
           .role === 'admin' && !doc
             .editable ? ' · 经办：' + (doc.display_name || doc.username || '—') : '');
+      const owner = core.accountText(doc.account), doubts = (doc.account && doc.account.notes || []).map(n => n.message);
+      $('account-info').hidden = !owner && !doubts.length;
+      $('account-info').textContent = owner + (doubts.length ? (owner ? ' · ' : '') + '账户信息有 ' + doubts.length + ' 处不一致' : '');
+      $('account-info').className = 'account-info' + (doubts.length ? ' warn' : '');
+      $('account-info').title = [owner, ...doubts].filter(Boolean).join('\n');
       const state = core.recognitionStatus(doc.pages);
       $('doc-status').hidden = !!classificationPending(doc);
       $('doc-status').textContent = core.recognitionName(state);
@@ -1020,10 +1190,39 @@
       $('review-status').textContent = doc.review_status === 'reviewed' ? '已核对' : '待核对';
       $('favorite-current').textContent = doc.favorite ? '★ 已收藏' : '☆ 收藏';
       $('page-status').textContent = '第 ' + page.page_no + ' 页 · ' + pageStatus(doc, page);
-      // 修订 26：页状态之外的核对提示（目前只有空的合并单元格；截断类已体现在页状态里）。
-      const hints = (page.warnings || []).filter(w => w.code === 'empty_merged_cell');
-      $('page-hint').hidden = !hints.length;
-      $('page-hint').textContent = hints.map(w => w.message).join('；');
+      const hint = $('page-hint'), warnings = page.warnings || [];
+      const checks = warnings.filter(w => w.code.startsWith('check_'));
+      hint.textContent = warnings.filter(w => ['empty_merged_cell', 'loop_fallback', 'table_sparse', 'band_split', 'band_partial'].includes(w.code))
+        .map(w => w.message).join('\n');
+      if(checks.length) {
+        const box = el('div', undefined, 'check-panel'), rows = el('div', undefined, 'check-rows');
+        const summary = '自动核对发现 ' + checks.length + ' 处疑点，请对照原件确认';
+        if(checks.length > 3) {
+          rows.hidden = true;
+          const toggle = button('', () => {
+            rows.hidden = !rows.hidden;
+            update();
+          }, 'btn link check-summary');
+          function update() {
+            toggle.textContent = summary + (rows.hidden ? ' · 展开 ▾' : ' · 收起 ▴');
+            toggle.setAttribute('aria-expanded', String(!rows.hidden));
+          }
+          update();
+          box.append(toggle);
+        }
+        else
+          box.append(el('div', summary, 'check-summary'));
+        for(const w of checks) {
+          const row = el('div', undefined, 'check-row');
+          // 当前页已在状态行标明，逐条去掉服务端消息里的「第 N 页：」前缀。
+          row.append(el('span', CHECK_TAGS[w.code] || '核对', 'check-tag'),
+            el('span', w.message.replace(/^第 \d+ 页：/, ''), 'check-text'));
+          rows.append(row);
+        }
+        box.append(rows);
+        hint.append(box);
+      }
+      hint.hidden = !checks.length && !hint.textContent;
       $('text-origin').textContent = doc.sample ? '示例，不保存' : !doc.editable ?
         '只读：仅可查看与导出' : page.text !== page.model_text ? '人工修改' : '模型识别结果';
       $('page-model-label').textContent = doc.sample ? '原型样张' : core.shortModelLabel(page.model_label);
@@ -1089,11 +1288,26 @@
       autoSplit(current);
     }
 
+    // 单页保存只返回当前页，改动末笔余额也会影响下一页。
+    const refreshChecks = new WeakSet();
+    async function refreshAfterEdit(doc) {
+      if(!refreshChecks.has(doc))
+        return;
+      const remote = (await api.getDocument(doc.id)).document;
+      if(!editor.dirty(doc)) {
+        applyRemote(doc, remote);
+        refreshChecks.delete(doc);
+        if(current === doc)
+          renderMeta();
+      }
+    }
+
     async function switchPage(index, fromScroll) {
       if(!current || index < 0 || index >= current.pages.length)
         return;
       const doc = current, serial = ++switchSerial;
       await flush();
+      await refreshAfterEdit(doc);
       if(current !== doc || serial !== switchSerial)
         return;
       pageIndex = index;
@@ -1293,7 +1507,7 @@
       let acknowledged = false;
       if(ready.warnings.length) {
         acknowledged = await ui.confirm('第 ' + ready.warnings.join('、') +
-          ' 页为空结果或可能截断。请确认已对照原件补全内容，再确认整份核对。', '确认异常页已补全');
+          ' 页为空、可能截断或有核验提示。请对照原件确认内容。', '确认异常页已核对');
         if(!acknowledged)
           return;
       }
@@ -1314,19 +1528,83 @@
       ui.toast(current.sample ? '示例核对完成，不保存' : '已确认整份核对');
     }
 
-    async function exportResult() {
+    function savedToast(saved, label) {
+      ui.toast(saved === 'saved' ? '已保存' + label : '已下载' + label + '，在浏览器的下载文件夹中');
+    }
+
+    async function exportResult(json) {
       await flush();
-      const json = mode === 'json', text = json ? core.resultJSON(current) : core
+      await refreshAfterEdit(current);
+      const flagged = current.pages.filter(page =>
+        (page.warnings || []).some(w => w.code.startsWith('check_'))).map(page => page.page_no);
+      if(flagged.length && !await ui.confirm('第 ' + flagged.join('、') +
+        ' 页有核验提示，请对照原件核实。是否继续导出？', '确认导出'))
+        return;
+      const text = json ? core.resultJSON(current) : core
         .combinedText(current);
-      ui.download(new Blob([json ? text : '\ufeff' + text], {
+      const doc = current, saved = await ui.save(new Blob([json ? text : '\ufeff' + text], {
         type: json ? 'application/json' : 'text/plain;charset=utf-8'
-      }), current.name.replace(/\.[^.]+$/, '') + (json ? '_识别结果.json' : '_全文.txt'));
-      if(!current.sample)
-        await api.registerExport(current.id, {
+      }), doc.name.replace(/\.[^.]+$/, '') + (json ? '_识别结果.json' : '_全文.txt'));
+      if(!saved)
+        return;
+      if(!doc.sample)
+        await api.registerExport(doc.id, {
           format: json ? 'json' : 'txt',
           masked: false
         });
-      ui.toast('已导出' + (json ? ' JSON' : ' TXT'));
+      savedToast(saved, json ? ' JSON' : '纯文本');
+    }
+    // 流水合并结果的确认说明：笔数、收支合计，以及余额不连续和可能漏笔的页。
+    function ledgerSummary(s, account) {
+      const owner = core.accountText(account);
+      const lines = [(owner ? owner + '。' : '') + '共 ' + s.count + ' 笔（' + s.pages + ' 页），收入 ' + s.income_count + ' 笔 ' + s.income_total +
+        '，支出 ' + s.expense_count + ' 笔 ' + s.expense_total + '。'];
+      if(s.breaks.length)
+        lines.push('有 ' + s.breaks.length + ' 处余额不连续（' + s.breaks.slice(0, 5).map(b => '第 ' + b.page + ' 页 ' +
+          b.date).join('、') + (s.breaks.length > 5 ? ' 等' : '') + '），请对照原件核实。');
+      if(s.issues.length)
+        lines.push('有 ' + s.issues.length + ' 页可能漏笔：' + s.issues.slice(0, 5).map(i => '第 ' + i.page + ' 页' +
+          i.message).join('；') + (s.issues.length > 5 ? ' 等' : '') + '。合计可能不完整，请对照原件核实。');
+      if(account && account.notes.length)
+        lines.push('账户信息：' + account.notes.slice(0, 3).map(n => n.message).join('；') + (account.notes.length > 3 ? ' 等' : '') + '。');
+      return lines.join('');
+    }
+
+    // 契约修订 38：流水导出合并明细，其他材料每个表格一张工作表。
+    async function exportWorkbook() {
+      await flush();
+      await refreshAfterEdit(current);
+      const doc = current, ledger = doc.ledger ? (await api.getLedger(doc.id)).ledger : null, summary = ledger && ledger.summary;
+      const flagged = doc.pages.filter(page =>
+        (page.warnings || []).some(w => w.code.startsWith('check_'))).map(page => page.page_no);
+      const message = summary && summary.count ? ledgerSummary(summary, ledger.account) : flagged.length ? '第 ' + flagged.join('、') +
+        ' 页有核验提示，请对照原件核实。' : '';
+      if(message && !await ui.confirm(message + '是否下载？', '下载 Excel'))
+        return;
+      const saved = await ui.save(await api.getWorkbook(doc.id), doc.name.replace(/\.[^.]+$/, '') + '_识别结果.xlsx');
+      if(!saved)
+        return;
+      await api.registerExport(doc.id, {format: 'xlsx', masked: false});
+      savedToast(saved, ' Excel');
+    }
+
+    // 契约修订 32：银行流水各页交易合成一张表下载；余额不连续时先提示。
+    async function exportLedger() {
+      await flush();
+      await refreshAfterEdit(current);
+      const doc = current, ledger = (await api.getLedger(doc.id)).ledger;
+      if(!ledger.summary.count) {
+        ui.toast('没有识别出交易明细');
+        return;
+      }
+      if(!await ui.confirm(ledgerSummary(ledger.summary, ledger.account) + '是否下载？', '下载流水明细'))
+        return;
+      const saved = await ui.save(new Blob(['\ufeff' + core.ledgerCSV(ledger)], {type: 'text/csv;charset=utf-8'}),
+        doc.name.replace(/\.[^.]+$/, '') + '_流水明细.csv');
+      if(!saved)
+        return;
+      await api.registerExport(doc.id, {format: 'ledger', masked: false});
+      savedToast(saved, '流水明细');
     }
     async function toggleFavorite(doc) {
       const value = doc.sample ? !doc.favorite :
@@ -1377,6 +1655,7 @@
         list = list.filter(item => item.id !== doc.id);
         cache.delete(doc.id);
         uploadStates.delete(doc.id);
+        merge.pick([doc.id], false);
         if(current && current.id === doc.id)
           current = null;
         deleteTarget = null;
@@ -1443,6 +1722,8 @@
       renderText();
       if(mode === 'edit')
         $('text-editor').focus();
+      else if(current)
+        await refreshAfterEdit(current);
     });
     $('original-toggle').onclick = ui.guard(async () => {
       await flush();
@@ -1454,9 +1735,13 @@
         await flush();
         mode = b.dataset.mode;
         renderText();
+        if(current)
+          await refreshAfterEdit(current);
       });
     $('text-editor').oninput = e => {
       if(current && current.editable && !e.target.readOnly) {
+        if(!current.sample && (current.ledger || pageIndex < current.pages.length - 1))
+          refreshChecks.add(current);
         editor.change(current, p(), e.target.value);
         renderMeta();
       }
@@ -1510,7 +1795,25 @@
     $('apply-recognize').onclick = ui.guard(applyRecognize);
     $('retry').onclick = ui.guard(() => recognize('abnormal'));
     $('confirm-review').onclick = ui.guard(confirmReview);
-    $('export-txt').onclick = ui.guard(exportResult);
+    const exportMenu = open => {
+      $('export-menu').hidden = !open;
+      $('export-toggle').setAttribute('aria-expanded', String(open));
+    };
+    $('export-toggle').onclick = () => exportMenu($('export-menu').hidden);
+    $('export-menu').onkeydown = $('export-toggle').onkeydown = event => {
+      if(event.key !== 'Escape' || $('export-menu').hidden)
+        return;
+      exportMenu(false);
+      $('export-toggle').focus();
+    };
+    const exportAs = handler => ui.guard(async () => {
+      exportMenu(false);
+      await handler();
+    });
+    $('export-xlsx').onclick = exportAs(exportWorkbook);
+    $('export-txt').onclick = exportAs(() => exportResult(false));
+    $('export-json').onclick = exportAs(() => exportResult(true));
+    $('export-ledger').onclick = exportAs(exportLedger);
     $('copy-text').onclick = ui.guard(async () => {
       await flush();
       await ui.copy(mode === 'json' ? core.resultJSON(current) : core.combinedText(current));
@@ -1743,6 +2046,7 @@
         splitEpoch++;
         splitQueue.length = 0;
         splitPending.clear();
+        merge.clear();
         current = null;
         list = [];
         listSerial++;

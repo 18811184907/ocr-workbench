@@ -28,6 +28,7 @@
     "max_documents_per_batch": "每人每日材料数上限",
     "max_pages_per_batch": "每人每日页数上限",
 
+    "export_merge_limit": "每次合并导出材料数上限",
     "min_free_disk_mb": "最低可用磁盘空间",
     "image_retention_days": "原件保留天数",
     "session_idle_minutes": "会话空闲分钟",
@@ -163,7 +164,7 @@
         '，增 ' + (detail.added_lines || 0) + ' 行、删 ' + (detail.removed_lines || 0) + ' 行';
     if(action === 'export' && detail.format)
       return '格式 ' + String(detail.format).toUpperCase() + '，' + (detail.masked ? '已脱敏' :
-        '未脱敏');
+        '未脱敏') + (detail.merged ? '，' + detail.merged + ' 份合并导出' : '');
     if(action === 'login_failed')
       return '密码错误';
     if(action === 'image_purge')

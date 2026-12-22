@@ -250,6 +250,13 @@
         return send('/batches/' + id(batchId) + '/close', 'POST', data || {});
       },
 
+      // 契约修订 46：按文件内容查是否上传过。
+      checkDuplicates: function(hashes) {
+        return send('/documents/duplicates', 'POST', {
+          hashes: hashes
+        });
+      },
+
       createDocument: function(data) {
         return send('/documents', 'POST', data);
       },
@@ -353,6 +360,39 @@
 
       reviewDocument: function(documentId, data) {
         return send('/documents/' + id(documentId) + '/review', 'POST', data);
+      },
+
+      // 契约修订 32：银行流水跨页合并的交易明细。
+      getLedger: function(documentId) {
+        return get('/documents/' + id(documentId) + '/ledger');
+      },
+
+      // 契约修订 38：按当前正文生成的 Excel 文件。
+      getWorkbook: function(documentId) {
+        return request('/documents/' + id(documentId) + '/workbook', {
+          binary: true
+        });
+      },
+
+      // 契约修订 41：多份材料合并导出，先取提醒内容，再取文件，保存成功后登记。
+      checkMerge: function(ids) {
+        return get('/documents/merge', {
+          ids: ids.join(',')
+        });
+      },
+
+      getMergedWorkbook: function(ids) {
+        return get('/documents/workbook', {
+          ids: ids.join(',')
+        }, {
+          binary: true
+        });
+      },
+
+      registerMergedExport: function(ids) {
+        return send('/documents/export', 'POST', {
+          ids: ids
+        });
       },
 
       registerExport: function(documentId, data) {

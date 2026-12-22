@@ -53,7 +53,7 @@
         resolve(value);
       }
       const yes = button('确认继续', () => done(true), 'primary');
-      if(title === '确认异常页已补全') {
+      if(title === '确认异常页已核对') {
         d.id = 'review-dialog';
         yes.id = 'apply-review';
       }
@@ -68,6 +68,28 @@
     });
   }
 
+  // 多个选项的弹窗。lines 逐行显示；actions 为 [{text, value, primary}]，按 Esc 返回空串。
+  function choose(title, lines, actions) {
+    return new Promise(resolve => {
+      const d = el('dialog', undefined, 'choose-dialog'), list = el('ul'), row = el('div', undefined, 'dialog-actions');
+
+      function done(value) {
+        d.close();
+        d.remove();
+        resolve(value);
+      }
+      lines.forEach(line => list.append(el('li', line)));
+      actions.forEach(item => row.append(button(item.text, () => done(item.value), item.primary ? 'primary' : 'secondary')));
+      d.append(el('h2', title), list, row);
+      d.addEventListener('cancel', e => {
+        e.preventDefault();
+        done('');
+      });
+      document.body.append(d);
+      d.showModal();
+    });
+  }
+
   function download(blob, name) {
     const url = URL.createObjectURL(blob), a = el('a');
     a.href = url;
@@ -76,6 +98,50 @@
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+
+  // 契约修订 40：先弹“另存为”由用户选位置和文件名；浏览器不支持（非 HTTPS 访问等）时按普通下载。
+  // 返回 'saved'（存到所选位置）、'downloaded'（浏览器默认位置）或 ''（用户取消）。
+  async function save(blob, name) {
+    if(!window.isSecureContext || !window.showSaveFilePicker) {
+      download(blob, name);
+      return 'downloaded';
+    }
+    const extension = name.slice(name.lastIndexOf('.'));
+    const pick = () => window.showSaveFilePicker({
+      id: 'ocr-export',
+      suggestedName: name,
+      types: [{accept: {[blob.type.split(';')[0] || 'application/octet-stream']: [extension]}}]
+    });
+    let handle;
+    try {
+      try {
+        handle = await pick();
+      }
+      catch(error) {
+        // 生成文件较久时点击已失效，浏览器不允许直接弹窗，再点一次即可。
+        if(error.name !== 'SecurityError')
+          throw error;
+        if(!await confirm('文件已准备好，点“确认继续”选择保存位置。', '保存文件'))
+          return '';
+        handle = await pick();
+      }
+    }
+    catch(error) {
+      if(error.name === 'AbortError')
+        return '';
+      download(blob, name);
+      return 'downloaded';
+    }
+    try {
+      const stream = await handle.createWritable();
+      await stream.write(blob);
+      await stream.close();
+    }
+    catch(error) {
+      throw new Error('文件没有保存成功。如果同名文件正在 Excel 等程序中打开，请先关闭；也可以换个位置再试。');
+    }
+    return 'saved';
   }
 
   async function copy(text) {
@@ -119,7 +185,9 @@
     showDialog: showDialog,
 
     confirm: confirm,
+    choose: choose,
     download: download,
+    save: save,
     copy: copy,
     time: time
   };

@@ -6,6 +6,7 @@ another child process.  Every finished page is stored and queued exactly like an
 page image, so recognition starts before the whole file is split.  The database is the
 queue: documents with split_status queued/splitting resume after a restart.
 """
+import hashlib
 import json
 import logging
 import os
@@ -121,6 +122,11 @@ class PdfSplitter:
             fail('BAD_REQUEST', '文件不是有效的 PDF')
         if shutil.disk_usage(str(self.root)).free < config.min_free_disk_mb * 1024 * 1024:
             fail('DISK_FULL', '数据目录可用空间不足，请联系管理员', 507)
+        digest = hashlib.sha256()
+        with upload.path.open('rb') as handle:
+            for block in iter(lambda: handle.read(1 << 20), b''):
+                digest.update(block)
+        upload.sha256 = digest.hexdigest()
         count = self.count_pages(upload.path)
         if count < 1:
             fail('PDF_INVALID', 'PDF 没有页面')
@@ -143,8 +149,8 @@ class PdfSplitter:
         name = '{}.pdf'.format(doc['id'])
         stamp = now()
         self.db.execute('UPDATE documents SET page_count=?,split_status=?,split_done=0,split_error=NULL,'
-                        'pdf_path=?,updated_at=?,version=version+1 WHERE id=?',
-                        (count, 'queued', name, stamp, doc['id']))
+                        'pdf_path=?,file_sha256=?,updated_at=?,version=version+1 WHERE id=?',
+                        (count, 'queued', name, upload.sha256, stamp, doc['id']))
         for number in range(1, count + 1):
             self.db.execute("INSERT INTO pages(document_id,page_no,status,updated_at) VALUES(?,?,'waiting',?)",
                             (doc['id'], number, stamp))
