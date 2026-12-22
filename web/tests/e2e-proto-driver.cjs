@@ -24,7 +24,10 @@ class ProtoPage {
   // 刷新后要等新文档登录完成：登录遮罩由脚本创建，未创建时「遮罩不可见」不代表已登录。
   async reload(){const b=this.b;await b.evaluate('window.__beforeReload=true');await b.send('Page.reload');await wait(()=>b.evaluate('!window.__beforeReload&&document.body.classList.contains("authenticated")'),'reloaded and authenticated');}
   async route(name){await this.b.click('[data-route="'+name+'"]');await wait(()=>this.b.visible('#'+name),'route '+name);}
-  async importFile(file){const b=this.b,dom=await b.send('DOM.getDocument');const input=await b.send('DOM.querySelector',{nodeId:dom.root.nodeId,selector:'#file-input'});await b.send('DOM.setFileInputFiles',{nodeId:input.nodeId,files:[file]});await wait(async()=>(await b.text('#current-name'))===path.basename(file),'imported file');}
+  async importFile(file){const b=this.b,dom=await b.send('DOM.getDocument');const input=await b.send('DOM.querySelector',{nodeId:dom.root.nodeId,selector:'#file-input'});await b.send('DOM.setFileInputFiles',{nodeId:input.nodeId,files:[file]});
+    // 走查用同一张图换名反复上传，会弹出重复提醒（契约修订 46），这里一律选仍然上传。
+    await wait(async()=>{if(await b.visible('.choose-dialog'))await b.clickText('.choose-dialog button','仍然上传');
+      return (await b.text('#current-name'))===path.basename(file);},'imported file');}
   async detail(name){const docs=await this.b.request('/documents?mine=1&page_size=100');const summary=docs.items.find(d=>d.name===name);return summary&&(await this.b.request('/documents/'+summary.id)).document;}
   async finished(name,status='done'){return wait(async()=>{const d=await this.detail(name);return d&&d.pages.length&&d.pages.every(p=>p.status===status)&&d;},'recognition '+name+' '+status,60000);}
   async edit(text){if(!await this.b.visible('#text-editor'))await this.b.click('#edit-toggle');await this.b.fill('#text-editor',text);await wait(async()=>/已保存/.test(await this.b.text('#save-hint')),'autosave');}

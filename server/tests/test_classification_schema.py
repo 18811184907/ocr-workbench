@@ -55,7 +55,7 @@ class ClassificationSchemaTests(unittest.TestCase):
             db.execute('UPDATE schema_version SET version=5')
             db.migrate()
             db.migrate()
-            self.assertEqual(db.one('SELECT version FROM schema_version')['version'], 13)
+            self.assertEqual(db.one('SELECT version FROM schema_version')['version'], 14)
             self.assertTrue({'compare_text', 'compare_label'} <= db._columns('pages'))
             self.assertIn('compare_model_id', db._columns('categories'))
             old = db.one('SELECT category,category_source,category_status,classify_result,classify_ms,user_note FROM documents')

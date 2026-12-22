@@ -935,6 +935,19 @@ dialog p {
   color: #8b94ab;
 }
 
+.choose-dialog ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.choose-dialog li {
+  margin-bottom: 8px;
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
 .dialog-actions,
 dialog form {
   display: flex;

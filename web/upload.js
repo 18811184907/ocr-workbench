@@ -298,18 +298,88 @@
       return doc;
     }
 
+    // 契约修订 46：上传前按文件内容查重。查不了（读取失败、断网）时不拦上传。
+    // 返回 {hashes: 文件→SHA-256, skip: 不传的文件, open: 要打开的已有材料, cancel}。
+    async function screen(files) {
+      const hashes = new Map(), first = new Map(), repeated = [];
+      const limits = options.settings().limits, valid = files.filter(file => OCRCore.validateFile(file, limits).ok);
+      const none = {hashes: hashes, skip: new Set()};
+      try {
+        if(valid.reduce((sum, file) => sum + file.size, 0) > 20 * 1048576)
+          ui.toast('正在检查是否上传过…');
+        for(const file of valid)
+          hashes.set(file, await OCRDigest.sha256(file));
+        if(!hashes.size)
+          return none;
+        const found = new Map();
+        const all = Array.from(new Set(hashes.values()));
+        for(let i = 0;i < all.length;i += 500)
+          (await api.checkDuplicates(all.slice(i, i + 500))).duplicates.forEach(item => found.set(item.sha256, item));
+        for(const file of valid) {
+          const hash = hashes.get(file), old = found.get(hash);
+          if(old)
+            repeated.push({file: file, old: old});
+          else if(first.has(hash))
+            repeated.push({file: file, twin: first.get(hash)});
+          else
+            first.set(hash, file);
+        }
+      }
+      catch(error) {
+        return none;
+      }
+      if(!repeated.length)
+        return none;
+      const rest = valid.length - repeated.length, known = repeated.find(item => item.old), actions = [
+        {text: '取消', value: ''}, {text: valid.length > 1 ? '全部重新上传' : '仍然上传', value: 'all'}];
+      if(rest)
+        actions.push({text: '只传其余 ' + rest + ' 份', value: 'rest', primary: true});
+      else
+        actions.push({text: '打开已有材料', value: 'open', primary: true});
+      const lines = repeated.slice(0, 6).map(describe);
+      if(repeated.length > 6)
+        lines.push('等 ' + repeated.length + ' 份');
+      const choice = await ui.choose(valid.length > 1 ? repeated.length + ' 份文件重复' : '这份文件已经上传过', lines, actions);
+      if(choice === 'all')
+        return none;
+      if(choice === 'rest')
+        return {hashes: hashes, skip: new Set(repeated.map(item => item.file))};
+      return {hashes: hashes, skip: new Set(valid), cancel: true, open: choice === 'open' ? known.old.document.id : null};
+    }
+
+    function describe(item) {
+      if(item.twin)
+        return '“' + item.file.name + '”与本次所选的“' + item.twin.name + '”内容相同';
+      const doc = item.old.document;
+      return '“' + item.file.name + '”已于 ' + ui.time(doc.created_at) + ' 上传' +
+        (doc.name === item.file.name ? '' : '，当时名为“' + doc.name + '”') + '（' + doc.category + '，' +
+        OCRCore.recognitionName(doc.recognition) + '，' + (doc.review_status === 'reviewed' ? '已核对' : '待核对') + '）' +
+        (item.old.count > 1 ? '，共传过 ' + item.old.count + ' 次' : '');
+    }
+
     async function importFiles(files) {
       if(busy) {
         ui.toast('正在上传材料，请等待本次上传完成');
         return;
       }
       busy = true;
-      const selected = Array.from(files), errors = [];
+      let selected = Array.from(files), known;
+      const errors = [];
+      let cancelled = false;
       const batch = [];
       let count = 0;
       ui.$('file-input').value = '';
       try {
         await loadingCategories;
+        const checked = await screen(selected);
+        known = checked.hashes;
+        if(checked.cancel) {
+          cancelled = true;
+          if(checked.open)
+            await work.open(checked.open);
+          return;
+        }
+        selected = selected.filter(file => !checked.skip.has(file));
         const chosen = ui.$('upload-category').value;
         const note = chosen === '智能识别' && !ui.$('home').hidden ? (ui.$('upload-note').value || '').trim() : '';
         const layout = layoutChoice(), model = modelChoice();
@@ -328,6 +398,7 @@
                 category: chosen || fileCategory,
                 page_count: total
               };
+              if(known.has(file)) body.file_sha256 = known.get(file);
               if(layout !== null) body.layout = layout;
               if(model !== null) body.model_id = model;
               if(chosen === '智能识别') {
@@ -347,6 +418,7 @@
                 category: chosen || 'PDF 文档',
                 server_split: true
               };
+              if(known.has(file)) body.file_sha256 = known.get(file);
               if(layout !== null) body.layout = layout;
               if(model !== null) body.model_id = model;
               if(chosen === '智能识别') {
@@ -381,7 +453,7 @@
       }
       finally {
         busy = false;
-        if(!errors.length) {
+        if(!errors.length && !cancelled) {      // 取消的留着说明和选项，改选文件后还能用
           ui.$('upload-note').value = '';
           updateNote();
           layoutTouched = false;

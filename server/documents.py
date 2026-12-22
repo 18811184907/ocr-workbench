@@ -121,6 +121,8 @@ def check_options(db, config, doc):
 
 # 契约修订 41：一次合并导出的总页数上限，防止文件过大、生成过久。
 MERGE_PAGES = 2000
+FILE_HASH = re.compile(r'[0-9a-f]{64}')
+DUPLICATE_FILES = 500      # 一次最多查这么多个文件
 
 
 def document_checks(db, config, doc, pages):
@@ -331,6 +333,23 @@ class Documents:
         storage.commit(temporary, path)
         return routed
 
+    def duplicates(self, hashes, user):
+        """契约修订 46：本人未删除、内容与这些文件相同的材料，每个文件给最近一份。没传上原件的不算。"""
+        if (not isinstance(hashes, list) or not 1 <= len(hashes) <= DUPLICATE_FILES or
+                not all(isinstance(h, str) and FILE_HASH.fullmatch(h) for h in hashes)):
+            fail()
+        found = []
+        for file_hash in dict.fromkeys(hashes):
+            rows = self.db.query(
+                "SELECT id,name,category,page_count,review_status,created_at FROM documents d WHERE user_id=? AND file_sha256=? "
+                "AND deleted_at IS NULL AND (split_status IN ('queued','splitting') OR EXISTS(SELECT 1 FROM pages p "
+                'WHERE p.document_id=d.id AND (p.image_path IS NOT NULL OR p.image_purged_at IS NOT NULL))) ORDER BY id DESC',
+                (user['id'], file_hash))
+            if rows:
+                state = self.db.one('SELECT ' + RECOGNITION_SQL + ' recognition FROM pages WHERE document_id=?', (rows[0]['id'],))
+                found.append(dict(sha256=file_hash, count=len(rows), document=dict(rows[0], recognition=state['recognition'])))
+        return found
+
     def create(self, data, user, ip, config, api_client_id=None, external_id=None):
         if hasattr(config, 'snapshot'):
             config = config.snapshot()
@@ -351,6 +370,9 @@ class Documents:
             count = 0
         name, category = data.get('name'), data.get('category', '未分类')
         if not isinstance(name, str) or not name.strip() or len(name) > 1024 or not isinstance(category, str) or len(category) > 256:
+            fail()
+        file_hash = data.get('file_sha256')
+        if file_hash is not None and not (isinstance(file_hash, str) and FILE_HASH.fullmatch(file_hash)):
             fail()
         note = data.get('note', '')
         if not isinstance(note, str) or len(note.strip()) > 200:
@@ -388,12 +410,12 @@ class Documents:
                 fail('QUOTA_EXCEEDED', '今日新建材料份数或页数超过限制，请明日重试或联系管理员', 413)
         cursor = self.db.execute('INSERT INTO documents(batch_id,user_id,name,category,page_count,created_at,updated_at,'
                                  'category_status,category_source,user_note,api_client_id,external_id,split_status,layout_mode,layout_source,'
-                                 'model_override) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                                 'model_override,file_sha256) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                                  (batch['id'], user['id'], name, category, count, stamp, stamp, category_status,
                                   'user' if category_status == 'routed' else None, note.strip() or None, api_client_id, external_id,
                                   'uploading' if server_split else None,
                                   None if layout is None else int(layout), None if layout is None else 'user',
-                                  model_override))
+                                  model_override, file_hash))
         document_id = cursor.lastrowid
         if category_status == 'routed':
             save_strategy(self.db, self.worker.config, document_id, category, layout)

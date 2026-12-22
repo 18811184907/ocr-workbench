@@ -68,6 +68,28 @@
     });
   }
 
+  // 多个选项的弹窗。lines 逐行显示；actions 为 [{text, value, primary}]，按 Esc 返回空串。
+  function choose(title, lines, actions) {
+    return new Promise(resolve => {
+      const d = el('dialog', undefined, 'choose-dialog'), list = el('ul'), row = el('div', undefined, 'dialog-actions');
+
+      function done(value) {
+        d.close();
+        d.remove();
+        resolve(value);
+      }
+      lines.forEach(line => list.append(el('li', line)));
+      actions.forEach(item => row.append(button(item.text, () => done(item.value), item.primary ? 'primary' : 'secondary')));
+      d.append(el('h2', title), list, row);
+      d.addEventListener('cancel', e => {
+        e.preventDefault();
+        done('');
+      });
+      document.body.append(d);
+      d.showModal();
+    });
+  }
+
   function download(blob, name) {
     const url = URL.createObjectURL(blob), a = el('a');
     a.href = url;
@@ -163,6 +185,7 @@
     showDialog: showDialog,
 
     confirm: confirm,
+    choose: choose,
     download: download,
     save: save,
     copy: copy,

@@ -233,7 +233,7 @@ MYSQL_CATEGORIES = """CREATE TABLE IF NOT EXISTS categories(id INTEGER PRIMARY K
 MYSQL_SCHEMA = [sql + ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci'
                 for sql in MYSQL_SCHEMA]
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 CLASSIFY_COLUMNS = (('category_source', 'VARCHAR(16)'), ('category_status', 'VARCHAR(16)'),
                     ('classify_result', 'TEXT'), ('classify_ms', 'INTEGER'), ('user_note', 'TEXT'))
 
@@ -299,6 +299,8 @@ class Database:
                 self._migrate_model_override()
             if version < 13:
                 self._migrate_crosscheck()
+            if version < 14:
+                self._migrate_file_hash()
             return
         with self.transaction():
             self.conn.execute('CREATE TABLE IF NOT EXISTS schema_version(version INTEGER NOT NULL)')
@@ -348,11 +350,23 @@ class Database:
                 self._migrate_model_override()
             if version < 13:
                 self._migrate_crosscheck()
+            if version < 14:
+                self._migrate_file_hash()
 
     def _columns(self, table):
         if self.backend == 'mysql':
             return {row['Field'] for row in self.query('SHOW COLUMNS FROM ' + table)}
         return {row['name'] for row in self.query('PRAGMA table_info(' + table + ')')}
+
+    def _migrate_file_hash(self):
+        """契约修订 46：原文件的 SHA-256，用于重复上传提醒。以前的材料没有，留空。"""
+        if 'file_sha256' not in self._columns('documents'):
+            self.execute('ALTER TABLE documents ADD COLUMN file_sha256 VARCHAR(64) NULL')
+        if self.backend != 'mysql':
+            self.execute('CREATE INDEX IF NOT EXISTS documents_file ON documents(user_id,file_sha256)')
+        elif not self.one("SHOW INDEX FROM documents WHERE Key_name='documents_file'"):      # MySQL 没有 IF NOT EXISTS
+            self.execute('CREATE INDEX documents_file ON documents(user_id,file_sha256)')
+        self.execute('UPDATE schema_version SET version=14')
 
     def _migrate_crosscheck(self):
         for table, name, kind in (('categories', 'compare_model_id', 'INTEGER'),

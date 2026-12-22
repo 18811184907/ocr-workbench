@@ -39,7 +39,8 @@ ROUTES = {
             r'admin/users', r'admin/audit', r'admin/audit/export', r'admin/settings', r'admin/stats', r'admin/models',
             r'categories', r'admin/categories', r'admin/api-clients', r'v1/categories', r'v1/jobs', r'v1/jobs/\d+'),
     'POST': (r'auth/login', r'auth/logout', r'auth/password', r'batches/\d+/close', r'documents',
-             r'documents/\d+/(cancel|review|export|recognize|classification|pdf)', r'documents/classification/batch', r'documents/export',
+             r'documents/\d+/(cancel|review|export|recognize|classification|pdf)', r'documents/classification/batch',
+             r'documents/(export|duplicates)',
              r'documents/\d+/pages/\d+/(restore|retry|region|split)',
              r'admin/users', r'admin/users/\d+/reset-password', r'admin/settings/test-model', r'admin/models', r'admin/models/test',
              r'admin/categories', r'admin/api-clients', r'admin/api-clients/\d+/rotate', r'v1/jobs', r'v1/jobs/\d+/cancel'),
@@ -276,6 +277,8 @@ class Application:
             return Categories(self.config).listing(enabled_only=True)
         if parts == ['documents', 'classification', 'batch'] and method == 'POST':
             return dict(ok=True, ids=self.classifier.batch(data, user, ip))
+        if parts == ['documents', 'duplicates'] and method == 'POST':
+            return dict(ok=True, duplicates=docs.duplicates(data.get('hashes'), user))
         if parts == ['documents', 'export'] and method == 'POST':
             ids = data.get('ids')
             if type(ids) is not list or any(type(v) is not int for v in ids):

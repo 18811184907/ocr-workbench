@@ -188,6 +188,24 @@ async function sidebarResize(b,p){
   await again();assert.equal(await width(),half);assert.equal(await b.evaluate('localStorage.getItem("ocr-pane-ratio")'),null);
 }
 // 契约修订 41：在工作台列表勾选两份，用真实点击和 Shift 连选。
+// 契约修订 46：换个文件名再传同一内容，先提示；可打开已有材料，不新建。
+async function repeatUpload(b,p,temp,source){
+  const copy=path.join(temp,'repeat-copy'+path.extname(source));fs.copyFileSync(source,copy);
+  const total=async()=>(await b.request('/documents?mine=1&page_size=100')).items.length,before=await total();
+  const pick=async()=>{
+    const dom=await b.send('DOM.getDocument'),input=await b.send('DOM.querySelector',{nodeId:dom.root.nodeId,selector:'#file-input'});
+    await b.send('DOM.setFileInputFiles',{nodeId:input.nodeId,files:[copy]});
+    await wait(()=>b.visible('.choose-dialog'),'repeat dialog');
+  };
+  await pick();
+  const text=await b.text('.choose-dialog');
+  assert.ok(text.includes('这份文件已经上传过')&&text.includes('当时名为“'+path.basename(source)+'”'),text);
+  await p.shot('repeat-upload',1536,900);
+  await b.clickText('.choose-dialog button','取消');await wait(async()=>!await b.visible('.choose-dialog'),'repeat cancelled');
+  await pick();await b.clickText('.choose-dialog button','打开已有材料');
+  await wait(async()=>(await b.text('#current-name'))===path.basename(source),'existing opened');
+  assert.equal(await total(),before,'nothing created');
+}
 async function listMerge(b,p){
   await p.shot('list-pick',1536,900);
   const spots=await b.evaluate(`[...document.querySelectorAll('.doc-pick:not(:disabled)')].slice(0,2).map(e=>{
@@ -456,7 +474,7 @@ async function main(){
     const names=['proto-main.png','blank-proto.png','long-proto.png','fail-proto.png'];
     for(const name of names)fs.copyFileSync(path.join(__dirname,'fixtures','sample.png'),path.join(temp,name));
     fs.copyFileSync(path.join(__dirname,'fixtures','three-pages.pdf'),path.join(temp,'proto-three.pdf'));
-    await p.importFile(path.join(temp,names[0]));const first=await p.finished(names[0]);
+    await p.importFile(path.join(temp,names[0]));const first=await p.finished(names[0]);await repeatUpload(b,p,temp,path.join(temp,names[0]));
     await wait(async()=>/完成/.test(await b.text('#doc-status')),'PNG complete UI');
     await listActionsFlow(b,p,temp,names[0]);
     await resultViewFlow(b,p,temp);

@@ -250,6 +250,13 @@
         return send('/batches/' + id(batchId) + '/close', 'POST', data || {});
       },
 
+      // 契约修订 46：按文件内容查是否上传过。
+      checkDuplicates: function(hashes) {
+        return send('/documents/duplicates', 'POST', {
+          hashes: hashes
+        });
+      },
+
       createDocument: function(data) {
         return send('/documents', 'POST', data);
       },
