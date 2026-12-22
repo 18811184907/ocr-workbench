@@ -143,10 +143,10 @@ STATEMENT = '| 日期 | 摘要 | 收入 | 支出 | 余额 |{0}\n|---|---|---|---
 
 
 def merged(*materials):
-    """materials：(文件名, 是否流水, 正文)。"""
+    """materials：(文件名, 是否流水, 各页正文…)。"""
     items = ex.collect([(dict(id=i, name=name, category='测试', review_status='pending'),
-                         [dict(page_no=1, text=text, status='done')], [[]], bank)
-                        for i, (name, bank, text) in enumerate(materials, 1)])
+                         [dict(page_no=n, text=t, status='done') for n, t in enumerate(texts, 1)], [[] for _ in texts], bank)
+                        for i, (name, bank, *texts) in enumerate(materials, 1)])
     return items, read(ex.build_merged(items, '2026-12-21 10:00:00'))
 
 

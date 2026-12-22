@@ -10,7 +10,7 @@ import re
 from decimal import Decimal
 from html import unescape
 
-from . import account, checks, ledger
+from . import account, checks, continued, ledger
 from .workbook import Cell, sheet_name, write
 
 NUMBER = re.compile(r'(?P<open>[(（])?(?P<sign>[+-])?(?P<currency>[¥￥$])?(?P<body>\d{1,3}(?:,\d{3})+|0|[1-9]\d*)'
@@ -114,7 +114,7 @@ def _markdown_cells(line):
 
 
 def tables(text):
-    """一页正文 → ([dict(rows, merges, title)], [表格以外的各行文字])。title 为表格前最近的一行文字。"""
+    """一页正文 → ([dict(rows, merges, title, at)], [表格以外的各行文字])。title 为表格前最近的一行文字，at 为表格前共有几行。"""
     found, outside, last = [], [], ''
 
     def words(part):
@@ -127,7 +127,8 @@ def tables(text):
             if len(rows) > 1 or any(SEPARATOR.fullmatch(line) for line in pending):
                 width = max(len(row) for row in rows) if rows else 0
                 if rows:
-                    found.append(dict(rows=[row + [''] * (width - len(row)) for row in rows], merges=[], title=last))
+                    found.append(dict(rows=[row + [''] * (width - len(row)) for row in rows], merges=[], title=last,
+                                      at=len(outside)))
                     last = ''
             else:
                 outside.extend(' '.join(cell for cell in row if cell) for row in rows)
@@ -150,7 +151,7 @@ def tables(text):
         position = match.end()
         rows, merges = _html_table(match.group(1))
         if any(any(row) for row in rows):
-            found.append(dict(rows=rows, merges=merges, title=last))
+            found.append(dict(rows=rows, merges=merges, title=last, at=len(outside)))
             last = ''
     words(text[position:])
     return found, outside
@@ -181,13 +182,21 @@ def _marked(rows, messages):
     return found
 
 
-def _table_sheet(table, messages):
-    head, marked = _head_rows(table), _marked(table['rows'], messages)
+def _table_sheet(item):
+    """跨页接成的表在最右加一列原件页码；核验提示只标提示所在页的行。"""
+    table, sources = item['table'], item['sources']
+    head, marked = table['head'], set()
+    for page_no, messages in item['messages'].items():
+        own = [r for r, source in enumerate(sources) if source == page_no]
+        marked |= {own[i] for i in _marked([table['rows'][r] for r in own], messages)}
+    joined = item['last'] != item['page']
     titles = [' '.join(row[c] for row in table['rows'][:head]) for c in range(len(table['rows'][0]))]
     rows = []
     for r, row in enumerate(table['rows']):
         if r < head:
             rows.append([Cell(cell, tone='head') for cell in row])
+            if joined:
+                rows[-1].append(Cell('' if r else '原件页码', tone='head'))
             continue
         cells, label = [], ''
         for c, text in enumerate(row):
@@ -198,6 +207,8 @@ def _table_sheet(table, messages):
                 label = text
             elif text:
                 label = ''
+        if joined:
+            cells.append(Cell(sources[r], tone='warn' if r in marked else None))
         rows.append(cells)
     return dict(rows=rows, head=head, merges=table['merges'], filter=False)
 
@@ -244,14 +255,29 @@ def _ledger_sheets(merged):
 
 
 def _page_tables(pages, warnings):
-    """→ ([(页码, 本页第几个, 本页表格数, 表格, 核验提示)], [(页码, 表格以外的一行文字)])。"""
-    found, outside = [], []
+    """→ ([表格], [(页码, 表格以外的一行文字)])。跨页的同一个表已接成一个，见 continued.join；
+    每个表另有 last（末页）、span（页码文字）、name（工作表名）、messages（页码 → 核验提示）。"""
+    parts, outside, messages = [], [], {}
     for page, notes in zip(pages, warnings):
         part, others = tables(page['text'] or '')
         outside += [(page['page_no'], line) for line in others]
-        messages = [w['message'] for w in notes if w['code'].startswith('check_')]
-        found += [(page['page_no'], number, len(part), table, messages) for number, table in enumerate(part, 1)]
+        messages[page['page_no']] = [w['message'] for w in notes if w['code'].startswith('check_')]
+        parts.append(dict(no=page['page_no'], complete=page['status'] == 'done', outside=others,
+                          tables=[dict(table, head=_head_rows(table)) for table in part]))
+    found = continued.join(parts)
+    for item in found:
+        item['last'] = max(item['sources'][-1:] + [item['page']])
+        item['span'] = str(item['page']) + ('-{}'.format(item['last']) if item['last'] != item['page'] else '')
+        item['name'] = '第{}页'.format(item['span']) + ('-{}'.format(item['number']) if item['count'] > 1 else '')
+        item['messages'] = {no: messages[no] for no in set(item['sources'])}
     return found, outside
+
+
+def _index_row(name, item):
+    joined = item['last'] != item['page']
+    remark = '跨页合并' + ('，去掉重印的 {} 行'.format(item['reprinted']) if item['reprinted'] else '') if joined else ''
+    return [Cell(name, link=name), Cell(item['span'] if joined else item['page']), Cell(item['table']['title']),
+            Cell(len(item['table']['rows'])), Cell(len(item['table']['rows'][0])), Cell(remark)]
 
 
 def _notes(merged, pages, warnings):
@@ -275,13 +301,11 @@ def build(doc, pages, warnings, bank, exported_at):
     else:
         merged, index = None, []
         found, outside = _page_tables(pages, warnings)
-        for page_no, number, count, table, messages in found:
-            name = '第{}页'.format(page_no) + ('-{}'.format(number) if count > 1 else '')
-            sheets.append((name, _table_sheet(table, messages)))
-            index.append([Cell(name, link=name), Cell(page_no), Cell(table['title']), Cell(len(table['rows'])),
-                          Cell(len(table['rows'][0]))])
-        if len(sheets) > 1:
-            head = [Cell(name, tone='head') for name in ('工作表', '页码', '表格前的文字', '行数', '列数')]
+        for item in found:
+            sheets.append((item['name'], _table_sheet(item)))
+            index.append(_index_row(item['name'], item))
+        if len(sheets) > 1 or any(item['last'] != item['page'] for item in found):
+            head = [Cell(name, tone='head') for name in ('工作表', '页码', '表格前的文字', '行数', '列数', '备注')]
             sheets.insert(0, ('目录', dict(rows=[head] + index, head=1)))
         if outside:
             sheets.append(('表格外文字' if sheets else '全文', dict(
@@ -488,16 +512,16 @@ def build_merged(items, exported_at):
         if others:
             targets[item['order']] = outside_name
         stem = re.sub(r'\.[^.]+$', '', item['doc']['name'])
-        for position, (page_no, number, count, table, messages) in enumerate(found):
-            tail = ' 第{}页'.format(page_no) + ('-{}'.format(number) if count > 1 else '')
+        for position, table in enumerate(found):
+            tail = ' ' + table['name']
             name = sheet_name('{}.{}'.format(item['order'], stem)[:31 - len(tail)] + tail, used)
             if not position:
                 targets[item['order']] = name
-            table_sheets.append((name, _table_sheet(table, messages)))
-            index.append([Cell(name, link=name), Cell(item['label']), Cell(page_no), Cell(table['title']),
-                          Cell(len(table['rows'])), Cell(len(table['rows'][0]))])
-    if len(index) > 1:
-        sheets.append((index_name, dict(rows=[_head('工作表', '来源文件', '页码', '表格前的文字', '行数', '列数')] + index, head=1)))
+            table_sheets.append((name, _table_sheet(table)))
+            row = _index_row(name, table)
+            index.append(row[:1] + [Cell(item['label'])] + row[1:])
+    if len(index) > 1 or any(row[-1].value for row in index):
+        sheets.append((index_name, dict(rows=[_head('工作表', '来源文件', '页码', '表格前的文字', '行数', '列数', '备注')] + index, head=1)))
     sheets += table_sheets
     if outside:
         sheets.append((outside_name, dict(rows=[_head('来源文件', '页码', '内容')] + outside, head=1, filter=True)))
